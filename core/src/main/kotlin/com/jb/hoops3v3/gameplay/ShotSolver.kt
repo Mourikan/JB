@@ -8,40 +8,40 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Convierte el timing del release en velocidad y spin del balón. Sin aleatoriedad:
- * mismo punto, misma velocidad del jugador y mismo timing dan siempre el mismo tiro.
+ * Convierte el timing del release en velocidad, dirección y spin del balón. Sin aleatoriedad:
+ * el mismo estado y el mismo timing dan siempre el mismo tiro.
  */
 class ShotSolver {
     private val probe = BallBody()
     private val spinAxis = Vector3()
 
-    /** 1 = release en el ápice exacto, 0 = muy lejos de él. */
-    var cleanliness = 0f
-        private set
-
-    /** Escribe en [ball] el lanzamiento. [timingError] en segundos: negativo = pronto, positivo = tarde. */
-    fun launch(ball: BallBody, playerVel: Vector3, timingError: Float) {
+    /**
+     * Escribe en [ball] el lanzamiento.
+     * [timingError] en segundos: negativo = pronto, positivo = tarde.
+     * [contest] 0..1: presión del rival con las manos arriba. [contestSide]: signo lateral en que empuja.
+     */
+    fun launch(ball: BallBody, playerVel: Vector3, timingError: Float, contest: Float, contestSide: Float) {
         val dx = Court.HOOP_X - ball.pos.x
         val dz = Court.HOOP_Z - ball.pos.z
         val distance = sqrt(dx * dx + dz * dz)
         val heading = if (distance > 1e-3f) atan2(dx, dz) else MathUtils.PI
-        val dirX = sin(heading)
-        val dirZ = cos(heading)
+        var dirX = sin(heading)
+        var dirZ = cos(heading)
 
-        val e = timingError / CLEAN_WINDOW
-        cleanliness = exp(-e * e)
-        val spin = MIN_SPIN + (MAX_SPIN - MIN_SPIN) * cleanliness
+        val e = timingError * difficulty(distance, contest) / CLEAN_WINDOW
+        val spin = MIN_SPIN + (MAX_SPIN - MIN_SPIN) * exp(-e * e)
         // Backspin: omega = dir x up, de modo que omega x v apunta hacia arriba.
         spinAxis.set(-dirZ, 0f, dirX).scl(spin)
 
         var angle = (BASE_ANGLE + STEEP_ANGLE * exp(-distance / STEEP_RANGE)) * MathUtils.degreesToRadians
         var speed = solveSpeed(ball.pos, dirX, dirZ, angle, distance)
 
-        val x = MathUtils.clamp(timingError / Player.APEX_TIME, -1f, 1f)
+        val x = MathUtils.clamp(timingError * difficulty(distance, contest) / Player.APEX_TIME, -1f, 1f)
         val magnitude = abs(x)
         val deviation = LINEAR_ERROR * magnitude + QUADRATIC_ERROR * magnitude * magnitude
         if (x < 0f) {
@@ -50,6 +50,21 @@ class ShotSolver {
         } else {
             speed *= 1f - deviation
         }
+
+        // Desvío lateral: lo causa el error y lo amplifican la carrera lateral y el punteo.
+        val lateralSpeed = playerVel.x * -dirZ + playerVel.z * dirX
+        val side = when {
+            abs(lateralSpeed) > 0.3f -> if (lateralSpeed > 0f) 1f else -1f
+            contest > 0f -> contestSide
+            else -> if (x < 0f) -1f else 1f
+        }
+        val sideways = side * LATERAL_ANGLE * MathUtils.degreesToRadians * magnitude *
+            (1f + 0.6f * abs(lateralSpeed) + 1.2f * contest)
+        val c = cos(sideways)
+        val s = sin(sideways)
+        val aimX = dirX * c - dirZ * s
+        dirZ = dirZ * c + dirX * s
+        dirX = aimX
 
         val horizontal = cos(angle) * speed
         ball.vel.set(
@@ -96,6 +111,13 @@ class ShotSolver {
     }
 
     companion object {
+        /** Multiplicador del error: crece con la distancia y con el punteo. */
+        fun difficulty(distance: Float, contest: Float) = 1f + 0.07f * max(0f, distance - 3f) + 1.1f * contest
+
+        /** Media ventana verde en segundos. */
+        fun greenHalf(distance: Float, contest: Float) = BASE_GREEN / difficulty(distance, contest)
+
+        private const val BASE_GREEN = 0.034f
         private const val MIN_SPIN = 12f
         private const val MAX_SPIN = 18f
         private const val CLEAN_WINDOW = 0.07f
@@ -105,7 +127,8 @@ class ShotSolver {
         private const val LINEAR_ERROR = 0.06f
         private const val QUADRATIC_ERROR = 0.30f
         private const val FLATTEN_ANGLE = 14f
-        private const val DRIFT_TRANSFER = 0.35f
+        private const val LATERAL_ANGLE = 4f
+        private const val DRIFT_TRANSFER = 0.22f
         private const val BISECTIONS = 22
         private const val MAX_STEPS = 960
     }

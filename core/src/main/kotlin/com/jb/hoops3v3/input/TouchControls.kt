@@ -4,14 +4,17 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.math.Vector2
 import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.gameplay.Phase
 import kotlin.math.min
 
-/** Joystick flotante a la izquierda y botones TIRO / RESET a la derecha. Coordenadas virtuales con y hacia arriba. */
+/**
+ * Joystick flotante a la izquierda y tres botones en arco a la derecha:
+ * TIRO/SALTO, FINTA/ROBO y CUERPO. Coordenadas virtuales con y hacia arriba.
+ */
 class TouchControls(private val session: GameSession) : InputAdapter() {
     var width = 1280f
         private set
     private var pixelsToVirtual = 1f
-    private var insetRight = 0f
 
     val stickOrigin = Vector2()
     val stickKnob = Vector2()
@@ -19,36 +22,47 @@ class TouchControls(private val session: GameSession) : InputAdapter() {
     /** Vector del joystick: x derecha, y adelante, magnitud 0..1. */
     val stick = Vector2()
 
-    val shootCenter = Vector2()
-    val resetCenter = Vector2()
+    val primaryCenter = Vector2()
+    val secondaryCenter = Vector2()
+    val bodyCenter = Vector2()
 
     private var stickPointer = NONE
-    private var shootPointer = NONE
-    private var resetPointer = NONE
-    private var shootDownNanos = 0L
+    private var primaryPointer = NONE
+    private var secondaryPointer = NONE
+    private var bodyPointer = NONE
+    private var primaryDownNanos = 0L
 
     val stickActive: Boolean get() = stickPointer != NONE
-    val shootPressed: Boolean get() = shootPointer != NONE
-    val resetPressed: Boolean get() = resetPointer != NONE
+    val primaryPressed: Boolean get() = primaryPointer != NONE
+    val secondaryPressed: Boolean get() = secondaryPointer != NONE
+    val bodyPressed: Boolean get() = bodyPointer != NONE
 
     fun resize(pixelWidth: Int, pixelHeight: Int) {
         pixelsToVirtual = HEIGHT / pixelHeight
         width = pixelWidth * pixelsToVirtual
-        insetRight = Gdx.graphics.safeInsetRight * pixelsToVirtual
-        shootCenter.set(width - insetRight - 150f, 155f)
-        resetCenter.set(width - insetRight - 315f, 95f)
+        val edge = width - Gdx.graphics.safeInsetRight * pixelsToVirtual
+        // Arco alrededor del pulgar derecho apoyado en la esquina.
+        primaryCenter.set(edge - 135f, 140f)
+        secondaryCenter.set(edge - 312f, 112f)
+        bodyCenter.set(edge - 225f, 285f)
         releaseAll()
     }
 
     /** Suelta todo sin disparar (pausa, cambio de superficie). */
     fun releaseAll() {
         stickPointer = NONE
-        shootPointer = NONE
-        resetPointer = NONE
+        primaryPointer = NONE
+        secondaryPointer = NONE
+        bodyPointer = NONE
         stick.setZero()
     }
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        if (session.match.phase == Phase.OVER) {
+            // Breve espera para que un botón aún en uso no lance la revancha sin querer.
+            if (session.match.phaseTime > 0.8f) session.restart()
+            return true
+        }
         val x = screenX * pixelsToVirtual
         val y = HEIGHT - screenY * pixelsToVirtual
         if (x < width * 0.5f) {
@@ -58,13 +72,27 @@ class TouchControls(private val session: GameSession) : InputAdapter() {
                 stickKnob.set(x, y)
                 stick.setZero()
             }
-        } else if (resetPointer == NONE && resetCenter.dst(x, y) < RESET_RADIUS * TOUCH_SLOP) {
-            resetPointer = pointer
-            session.resetBall()
-        } else if (shootPointer == NONE && shootCenter.dst(x, y) < SHOOT_RADIUS * TOUCH_SLOP) {
-            shootPointer = pointer
-            shootDownNanos = Gdx.input.currentEventTime
-            session.pressShoot()
+            return true
+        }
+        // Gana el botón más cercano en proporción a su radio.
+        val p = primaryCenter.dst(x, y) / PRIMARY_RADIUS
+        val s = secondaryCenter.dst(x, y) / SECONDARY_RADIUS
+        val b = bodyCenter.dst(x, y) / SECONDARY_RADIUS
+        val nearest = min(p, min(s, b))
+        if (nearest > TOUCH_SLOP) return true
+        if (nearest == p) {
+            if (primaryPointer == NONE) {
+                primaryPointer = pointer
+                primaryDownNanos = Gdx.input.currentEventTime
+                session.pressPrimary(session.human)
+            }
+        } else if (nearest == s) {
+            if (secondaryPointer == NONE) {
+                secondaryPointer = pointer
+                session.pressSecondary(session.human)
+            }
+        } else if (bodyPointer == NONE) {
+            bodyPointer = pointer
         }
         return true
     }
@@ -88,38 +116,36 @@ class TouchControls(private val session: GameSession) : InputAdapter() {
     }
 
     override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-        when (pointer) {
-            stickPointer -> {
-                stickPointer = NONE
-                stick.setZero()
-            }
-            shootPointer -> {
-                shootPointer = NONE
-                session.releaseShoot((Gdx.input.currentEventTime - shootDownNanos) * 1e-9f)
-            }
-            resetPointer -> resetPointer = NONE
+        if (pointer == primaryPointer) {
+            session.releasePrimary(session.human, (Gdx.input.currentEventTime - primaryDownNanos) * 1e-9f)
         }
+        lift(pointer)
         return true
     }
 
     override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        lift(pointer)
+        return true
+    }
+
+    private fun lift(pointer: Int) {
         when (pointer) {
             stickPointer -> {
                 stickPointer = NONE
                 stick.setZero()
             }
-            shootPointer -> shootPointer = NONE
-            resetPointer -> resetPointer = NONE
+            primaryPointer -> primaryPointer = NONE
+            secondaryPointer -> secondaryPointer = NONE
+            bodyPointer -> bodyPointer = NONE
         }
-        return true
     }
 
     companion object {
         const val HEIGHT = 720f
         const val STICK_RADIUS = 95f
-        const val SHOOT_RADIUS = 88f
-        const val RESET_RADIUS = 48f
-        private const val TOUCH_SLOP = 1.2f
+        const val PRIMARY_RADIUS = 84f
+        const val SECONDARY_RADIUS = 62f
+        private const val TOUCH_SLOP = 1.25f
         private const val DEAD_ZONE = 0.12f
         private const val NONE = -1
     }

@@ -14,6 +14,10 @@ class PhysicsWorld {
     var floorHits = 0
         private set
 
+    /** Contador monótono de impactos contra aro o tablero. */
+    var hoopHits = 0
+        private set
+
     private val normal = Vector3()
     private val arm = Vector3()
     private val tangent = Vector3()
@@ -26,6 +30,7 @@ class PhysicsWorld {
             collideBackboard()
             collideRim()
             collidePole()
+            collideFence()
             collideFloor(dt)
         } else {
             ball.omega.scl(HELD_SPIN_DECAY)
@@ -57,7 +62,7 @@ class PhysicsWorld {
         val p = ball.pos
         val cx = MathUtils.clamp(p.x, -Court.BOARD_HALF_WIDTH, Court.BOARD_HALF_WIDTH)
         val cy = MathUtils.clamp(p.y, Court.BOARD_MIN_Y, Court.BOARD_MAX_Y)
-        collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, BOARD_E, BOARD_MU)
+        if (collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, BOARD_E, BOARD_MU)) hoopHits++
     }
 
     private fun collideRim() {
@@ -66,10 +71,25 @@ class PhysicsWorld {
         val radial = sqrt(dx * dx + dz * dz)
         if (radial < 1e-5f) return
         val k = Court.R_RIM / radial
-        collidePoint(
+        val hit = collidePoint(
             Court.HOOP_X + dx * k, Court.HOOP_Y, Court.HOOP_Z + dz * k,
             Court.R_BALL + Court.R_TUBE, RIM_E, RIM_MU
         )
+        if (hit) hoopHits++
+    }
+
+    private fun collideFence() {
+        val p = ball.pos
+        collidePlane(1f, 0f, p.x + Court.FENCE_X)
+        collidePlane(-1f, 0f, Court.FENCE_X - p.x)
+        collidePlane(0f, 1f, p.z - Court.FENCE_BACK_Z)
+        collidePlane(0f, -1f, Court.FENCE_FRONT_Z - p.z)
+    }
+
+    private fun collidePlane(nx: Float, nz: Float, distance: Float) {
+        if (distance >= Court.R_BALL) return
+        normal.set(nx, 0f, nz)
+        resolve(normal, Court.R_BALL - distance, FENCE_E, FENCE_MU)
     }
 
     private fun collidePole() {
@@ -77,10 +97,10 @@ class PhysicsWorld {
         collidePoint(0f, cy, Court.POLE_Z, Court.R_BALL + Court.POLE_RADIUS, POLE_E, POLE_MU)
     }
 
-    private fun collidePoint(cx: Float, cy: Float, cz: Float, minDist: Float, e: Float, mu: Float) {
+    private fun collidePoint(cx: Float, cy: Float, cz: Float, minDist: Float, e: Float, mu: Float): Boolean {
         normal.set(ball.pos).sub(cx, cy, cz)
         val d2 = normal.len2()
-        if (d2 >= minDist * minDist) return
+        if (d2 >= minDist * minDist) return false
         val d = sqrt(d2)
         if (d > 1e-5f) {
             normal.scl(1f / d)
@@ -89,6 +109,7 @@ class PhysicsWorld {
             if (normal.isZero(1e-6f)) normal.set(0f, 0f, 1f) else normal.nor()
         }
         resolve(normal, minDist - d, e, mu)
+        return true
     }
 
     /** Impulso normal con restitución + fricción de Coulomb con transferencia velocidad/spin. */
@@ -125,6 +146,8 @@ class PhysicsWorld {
         const val RIM_MU = 0.55f
         const val POLE_E = 0.55f
         const val POLE_MU = 0.45f
+        const val FENCE_E = 0.45f
+        const val FENCE_MU = 0.30f
 
         /** Por debajo de esta velocidad normal el contacto es de reposo (sin rebote). */
         const val REST_SPEED = 0.15f

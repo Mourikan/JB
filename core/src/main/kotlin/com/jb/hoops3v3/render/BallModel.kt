@@ -15,10 +15,10 @@ object BallModel {
     private const val SEAM_RADIUS = Court.R_BALL * 1.006f
 
     fun build(): Model = FlatModel()
-        .part(FlatMesh.diffuse(Palette.BALL)) {
+        .lit(Palette.BALL) {
             icosphere(Vector3(), Vector3(Court.R_BALL, Court.R_BALL, Court.R_BALL), 2)
         }
-        .part(FlatMesh.diffuse(Palette.BALL_SEAM)) {
+        .lit(Palette.BALL_SEAM) {
             seam { a, out -> out.set(cos(a), sin(a), 0f) }
             seam { a, out -> out.set(0f, sin(a), cos(a)) }
             // Curvas laterales: círculos menores a cada lado del meridiano.

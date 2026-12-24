@@ -9,6 +9,11 @@ object Court {
     const val HALF_WIDTH = 7.5f
     const val LENGTH = 11.0f
 
+    /** Reja perimetral: el balón rebota en ella y nunca sale del juego. */
+    const val FENCE_X = 8.7f
+    const val FENCE_BACK_Z = -1.5f
+    const val FENCE_FRONT_Z = 12.3f
+
     const val HOOP_X = 0f
     const val HOOP_Y = 3.05f
     const val HOOP_Z = 1.575f

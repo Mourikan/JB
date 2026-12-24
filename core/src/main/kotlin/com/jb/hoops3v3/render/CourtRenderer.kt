@@ -1,42 +1,100 @@
 package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.g3d.Environment
 import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.ModelBatch
+import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.BlendingAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.IntAttribute
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
+import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.acos
 
-/** Media cancha 3x3, soporte, aro y ciudad de fondo. */
-object CourtModel {
-    private const val LINE = 0.05f
-    private const val Y_COURT = 0f
-    private const val Y_KEY = 0.004f
-    private const val Y_LINE = 0.008f
+/** Media cancha 3x3 y su entorno callejero: reja, gradas, farolas y ciudad de fondo. */
+class CourtRenderer : Disposable {
+    private val sceneModel = buildScene()
+    private val glassModel = buildGlass()
+    private val sideModel = buildSide()
+    private val frontModel = buildFront()
 
-    fun buildScene(): Model = FlatModel()
-        .part(FlatMesh.diffuse(Palette.APRON)) { apron() }
-        .part(FlatMesh.diffuse(Palette.ASPHALT)) {
-            floorRect(-Court.HALF_WIDTH - 1.2f, -1.6f, Court.HALF_WIDTH + 1.2f, Court.LENGTH + 1.2f, Y_COURT)
+    private val scene = ModelInstance(sceneModel)
+    private val glass = ModelInstance(glassModel)
+    private val right = ModelInstance(sideModel)
+    private val left = ModelInstance(sideModel).apply { transform.setToRotation(Vector3.Y, 180f).setTranslation(0f, 0f, SIDE_CENTER * 2f) }
+    private val front = ModelInstance(frontModel)
+
+    /** Las caras de la jaula que quedan entre la cámara y la cancha no se dibujan. */
+    fun renderOpaque(batch: ModelBatch, environment: Environment) {
+        val eye = batch.camera.position
+        batch.render(scene, environment)
+        if (eye.x < Court.FENCE_X - CULL_MARGIN) batch.render(right, environment)
+        if (eye.x > -Court.FENCE_X + CULL_MARGIN) batch.render(left, environment)
+        if (eye.z < Court.FENCE_FRONT_Z - CULL_MARGIN) batch.render(front, environment)
+    }
+
+    fun renderGlass(batch: ModelBatch, environment: Environment) = batch.render(glass, environment)
+
+    override fun dispose() {
+        sceneModel.dispose()
+        glassModel.dispose()
+        sideModel.dispose()
+        frontModel.dispose()
+    }
+
+    private fun buildScene(): Model = FlatModel()
+        .lit(Palette.APRON) { apron() }
+        .lit(Palette.ASPHALT) {
+            floorRect(-Court.FENCE_X, Court.FENCE_BACK_Z, Court.FENCE_X, Court.FENCE_FRONT_Z, Y_COURT)
         }
-        .part(FlatMesh.diffuse(Palette.KEY)) {
+        .lit(Palette.KEY) {
             floorRect(-Court.KEY_HALF_WIDTH, 0f, Court.KEY_HALF_WIDTH, Court.KEY_LENGTH, Y_KEY)
         }
-        .part(FlatMesh.diffuse(Palette.IVORY)) { lines() }
-        .part(FlatMesh.diffuse(Palette.STEEL)) { support() }
-        .part(FlatMesh.diffuse(Palette.RIM)) { rim() }
-        .part(FlatMesh.diffuse(Palette.IVORY)) { boardFrame() }
+        .lit(Palette.IVORY) { lines() }
+        .lit(Palette.STEEL) {
+            support()
+            fence(Court.FENCE_BACK_Z)
+            for (x in LAMP_X) lampPost(x)
+        }
+        .lit(Palette.RIM) { rim() }
+        .lit(Palette.IVORY) { boardFrame() }
         .part(FlatMesh.emissive(Palette.BUILDING_FAR)) { skyline(-52f, 15, 9f, 7f, 71) }
         .part(FlatMesh.emissive(Palette.BUILDING_NEAR)) { skyline(-36f, 13, 8f, 3.5f, 23) }
         .part(FlatMesh.emissive(Palette.WINDOW)) { windows() }
-        .part(FlatMesh.diffuse(Palette.STEEL)) { fence() }
+        .part(FlatMesh.emissive(Palette.LAMP)) {
+            for (x in LAMP_X) box(x * LAMP_INSET, LAMP_Y - 0.10f, LAMP_Z + 0.35f, 0.42f, 0.06f, 0.26f)
+        }
         .end()
 
-    fun buildGlass(): Model {
+    /** Lateral derecho: reja y grada. El izquierdo es el mismo modelo girado. */
+    private fun buildSide(): Model = FlatModel()
+        .lit(Palette.STEEL) {
+            val length = Court.FENCE_FRONT_Z - Court.FENCE_BACK_Z
+            val x = Court.FENCE_X
+            for (i in 0..6) prism(0f, FENCE_HEIGHT, 0.045f, 0.045f, 5, cx = x, cz = Court.FENCE_BACK_Z + length * i / 6f)
+            for (y in RAILS) box(x, y, SIDE_CENTER, 0.05f, 0.05f, length)
+            val wires = (length / WIRE_SPACING).toInt()
+            for (i in 1 until wires) {
+                box(x, FENCE_HEIGHT / 2, Court.FENCE_BACK_Z + length * i / wires, WIRE, FENCE_HEIGHT, WIRE)
+            }
+        }
+        .lit(Palette.CONCRETE) {
+            val x = Court.FENCE_X + 0.75f
+            for (step in 0..2) {
+                val h = 0.42f * (step + 1)
+                box(x + step * 0.7f, h / 2, SIDE_CENTER, 0.7f, h, 7.5f)
+            }
+        }
+        .lit(Palette.CORAL) { box(Court.FENCE_X + 0.75f, 0.43f, SIDE_CENTER, 0.55f, 0.03f, 7.3f) }
+        .end()
+
+    private fun buildFront(): Model = FlatModel().lit(Palette.STEEL) { fence(Court.FENCE_FRONT_Z) }.end()
+
+    private fun buildGlass(): Model {
         val material = Material(
             ColorAttribute.createDiffuse(Palette.GLASS),
             BlendingAttribute(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA, 0.28f),
@@ -148,9 +206,37 @@ object CourtModel {
         }
     }
 
-    private fun FlatMesh.fence() {
-        val z = -5f
-        for (i in -8..8) prism(0f, 3.2f, 0.04f, 0.04f, 5, cx = i * 2f, cz = z)
-        for (y in floatArrayOf(0.15f, 1.65f, 3.2f)) box(0f, y, z, 32f, 0.05f, 0.05f)
+    private fun FlatMesh.fence(z: Float) {
+        val width = Court.FENCE_X * 2f
+        for (i in 0..8) prism(0f, FENCE_HEIGHT, 0.045f, 0.045f, 5, cx = -Court.FENCE_X + width * i / 8f, cz = z)
+        for (y in RAILS) box(0f, y, z, width, 0.05f, 0.05f)
+        val wires = (width / WIRE_SPACING).toInt()
+        for (i in 1 until wires) box(-Court.FENCE_X + width * i / wires, FENCE_HEIGHT / 2, z, WIRE, FENCE_HEIGHT, WIRE)
+    }
+
+    private fun FlatMesh.lampPost(x: Float) {
+        prism(0f, 0.5f, 0.16f, 0.12f, 6, cx = x, cz = LAMP_Z)
+        prism(0.5f, LAMP_Y, 0.08f, 0.055f, 6, cx = x, cz = LAMP_Z)
+        box(x * (1f + LAMP_INSET) / 2f, LAMP_Y, LAMP_Z + 0.17f, 0.6f, 0.07f, 0.40f)
+        box(x * LAMP_INSET, LAMP_Y - 0.02f, LAMP_Z + 0.35f, 0.52f, 0.12f, 0.34f)
+    }
+
+    companion object {
+        private const val LINE = 0.05f
+        private const val Y_COURT = 0f
+        private const val Y_KEY = 0.004f
+        private const val Y_LINE = 0.008f
+
+        private const val FENCE_HEIGHT = 3.4f
+        private const val WIRE_SPACING = 0.55f
+        private const val WIRE = 0.012f
+        private const val CULL_MARGIN = 0.3f
+        private const val SIDE_CENTER = (Court.FENCE_BACK_Z + Court.FENCE_FRONT_Z) / 2f
+        private val RAILS = floatArrayOf(0.12f, 1.7f, FENCE_HEIGHT)
+
+        const val LAMP_Y = 6.2f
+        const val LAMP_Z = Court.FENCE_BACK_Z - 0.6f
+        const val LAMP_INSET = 0.94f
+        val LAMP_X = floatArrayOf(-Court.FENCE_X + 0.3f, Court.FENCE_X - 0.3f)
     }
 }

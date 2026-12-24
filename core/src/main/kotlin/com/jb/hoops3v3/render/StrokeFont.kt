@@ -14,10 +14,12 @@ object StrokeFont {
         '9' to arrayOf("430306464000"), 'A' to arrayOf("0004264440", "0242"), 'B' to arrayOf("00063645443303", "3342413000"),
         'C' to arrayOf("46060040"), 'D' to arrayOf("00062644422000"), 'E' to arrayOf("46060040", "0333"),
         'F' to arrayOf("460600", "0333"), 'G' to arrayOf("460600404323"), 'H' to arrayOf("0006", "4640", "0343"),
-        'I' to arrayOf("2620", "1636", "1030"), 'L' to arrayOf("060040"), 'M' to arrayOf("0006234640"),
+        'I' to arrayOf("2620", "1636", "1030"), 'J' to arrayOf("46400002"), 'K' to arrayOf("0006", "460340"), 'L' to arrayOf("060040"), 'M' to arrayOf("0006234640"),
         'N' to arrayOf("00064046"), 'O' to arrayOf("0006464000"), 'P' to arrayOf("0006464303"),
         'R' to arrayOf("0006464303", "2340"), 'S' to arrayOf("460603434000"), 'T' to arrayOf("0646", "2620"),
         'U' to arrayOf("06004046"), 'V' to arrayOf("062046"), 'X' to arrayOf("0640", "4600"),
+        'Y' to arrayOf("062346", "2320"), 'Z' to arrayOf("06460040"),
+        'Ó' to arrayOf("0006464000", "2738"), 'Ú' to arrayOf("06004046", "2738"),
         '.' to arrayOf("2021"), '-' to arrayOf("1333"), '+' to arrayOf("1333", "2224"), '/' to arrayOf("0046")
     )
 

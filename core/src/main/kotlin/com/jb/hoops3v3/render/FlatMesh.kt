@@ -16,9 +16,9 @@ import kotlin.math.sqrt
 
 /**
  * Geometría con flat shading real: cada triángulo tiene vértices propios
- * y una única normal calculada a partir de su cara.
+ * y una única normal calculada a partir de su cara. Todos llevan [color] si la malla tiene color por vértice.
  */
-class FlatMesh(private val builder: MeshPartBuilder) {
+class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
     private val va = MeshPartBuilder.VertexInfo()
     private val vb = MeshPartBuilder.VertexInfo()
     private val vc = MeshPartBuilder.VertexInfo()
@@ -33,7 +33,7 @@ class FlatMesh(private val builder: MeshPartBuilder) {
         n.set(e1).crs(e2)
         if (n.len2() < 1e-14f) return
         n.nor()
-        builder.triangle(va.set(a, n, null, null), vb.set(b, n, null, null), vc.set(c, n, null, null))
+        builder.triangle(va.set(a, n, color, null), vb.set(b, n, color, null), vc.set(c, n, color, null))
     }
 
     /** Triángulo cuya normal se orienta alejándose de [inside]. */
@@ -176,24 +176,43 @@ class FlatMesh(private val builder: MeshPartBuilder) {
             4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
         )
 
-        fun diffuse(color: Color) = Material(ColorAttribute.createDiffuse(color))
-
         /** Sin luz: el color sale directamente por el canal emisivo. */
         fun emissive(color: Color) =
             Material(ColorAttribute.createDiffuse(Color.BLACK), ColorAttribute(ColorAttribute.Emissive, color))
     }
 }
 
-/** Construye un [Model] con una parte por material. */
+/**
+ * Construye un [Model] con las piezas iluminadas fundidas en una sola malla con color por vértice:
+ * una llamada de dibujo por objeto, sin importar cuántos colores tenga.
+ */
 class FlatModel {
-    private val builder = ModelBuilder().apply { begin() }
-    private var parts = 0
+    private val lit = ArrayList<Pair<Color, FlatMesh.() -> Unit>>()
+    private val special = ArrayList<Pair<Material, FlatMesh.() -> Unit>>()
 
-    fun part(material: Material, draw: FlatMesh.() -> Unit): FlatModel {
-        val attributes = (Usage.Position or Usage.Normal).toLong()
-        FlatMesh(builder.part("p${parts++}", GL20.GL_TRIANGLES, attributes, material)).draw()
+    fun lit(color: Color, draw: FlatMesh.() -> Unit): FlatModel {
+        lit.add(color to draw)
         return this
     }
 
-    fun end(): Model = builder.end()
+    /** Pieza con material propio (emisivo o translúcido). */
+    fun part(material: Material, draw: FlatMesh.() -> Unit): FlatModel {
+        special.add(material to draw)
+        return this
+    }
+
+    fun end(): Model {
+        val builder = ModelBuilder()
+        builder.begin()
+        if (lit.isNotEmpty()) {
+            val attributes = (Usage.Position or Usage.Normal or Usage.ColorPacked).toLong()
+            val part = builder.part("lit", GL20.GL_TRIANGLES, attributes, Material(ColorAttribute.createDiffuse(Color.WHITE)))
+            for ((color, draw) in lit) FlatMesh(part, color).draw()
+        }
+        special.forEachIndexed { i, (material, draw) ->
+            val attributes = (Usage.Position or Usage.Normal).toLong()
+            FlatMesh(builder.part("special$i", GL20.GL_TRIANGLES, attributes, material), Color.WHITE).draw()
+        }
+        return builder.end()
+    }
 }

@@ -11,7 +11,7 @@ import com.jb.hoops3v3.render.WorldRenderer
 import kotlin.math.min
 
 class HoopsGame : ApplicationAdapter() {
-    val session = GameSession()
+    val session = GameSession(System.nanoTime().toInt() or 1)
     private lateinit var controls: TouchControls
     private lateinit var world: WorldRenderer
     private lateinit var hud: Hud
@@ -35,8 +35,10 @@ class HoopsGame : ApplicationAdapter() {
     override fun render() {
         val dt = min(Gdx.graphics.deltaTime, Court.MAX_FRAME_TIME)
         world.rig.toWorld(controls.stick, move)
-        session.moveX = move.x
-        session.moveZ = move.y
+        val input = session.human.input
+        input.moveX = move.x
+        input.moveZ = move.y
+        input.body = controls.bodyPressed
         session.update(dt)
         world.render(dt, session)
         hud.render(session, controls)

@@ -7,6 +7,8 @@ import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
 import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight
+import com.badlogic.gdx.graphics.g3d.shaders.DefaultShader
+import com.badlogic.gdx.graphics.g3d.utils.DefaultShaderProvider
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.gameplay.BallState
@@ -15,15 +17,19 @@ import com.jb.hoops3v3.gameplay.GameSession
 class WorldRenderer : Disposable {
     val rig = CameraRig()
     private val sky = SkyRenderer()
-    private val batch = ModelBatch()
-    private val overlay = OverlayRenderer()
-    private val playerModel = LowPolyPlayerModel()
 
-    private val sceneModel = CourtModel.buildScene()
-    private val glassModel = CourtModel.buildGlass()
+    // Shader recortado a lo que se usa: una luz direccional, sin puntuales ni huesos.
+    private val batch = ModelBatch(DefaultShaderProvider(DefaultShader.Config().apply {
+        numDirectionalLights = 1
+        numPointLights = 0
+        numSpotLights = 0
+        numBones = 0
+    }))
+    private val overlay = OverlayRenderer()
+    private val court = CourtRenderer()
+    private val humanModel = LowPolyPlayerModel(Kit.HOME)
+    private val rivalModel = LowPolyPlayerModel(Kit.AWAY)
     private val ballModel = BallModel.build()
-    private val scene = ModelInstance(sceneModel)
-    private val glass = ModelInstance(glassModel)
     private val ball = ModelInstance(ballModel)
 
     private val environment = Environment().apply {
@@ -32,45 +38,55 @@ class WorldRenderer : Disposable {
         add(DirectionalLight().set(Palette.SUN, Palette.SUN_X, Palette.SUN_Y, Palette.SUN_Z))
     }
 
-    private val playerPos = Vector3()
+    private val humanPos = Vector3()
+    private val rivalPos = Vector3()
     private val ballPos = Vector3()
+    private var shakesSeen = 0
 
     fun resize(width: Int, height: Int) = rig.resize(width, height)
 
     fun render(dt: Float, session: GameSession) {
-        val player = session.player
         val body = session.world.ball
-        playerPos.set(player.prevPos).lerp(player.pos, session.alpha)
+        humanPos.set(session.human.prevPos).lerp(session.human.pos, session.alpha)
+        rivalPos.set(session.rival.prevPos).lerp(session.rival.pos, session.alpha)
         ballPos.set(body.prevPos).lerp(body.pos, session.alpha)
         ball.transform.set(ballPos, body.orientation)
 
-        rig.update(dt, playerPos, ballPos, session.handler.state == BallState.LOOSE)
-        playerModel.update(dt, session, playerPos, ballPos)
+        if (session.feedback.shakes != shakesSeen) {
+            shakesSeen = session.feedback.shakes
+            rig.shake.trigger()
+        }
+        rig.update(dt, humanPos, rivalPos, ballPos, session.handler.state == BallState.LOOSE)
+        humanModel.update(dt, session, session.human, humanPos, ballPos)
+        rivalModel.update(dt, session, session.rival, rivalPos, ballPos)
 
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
         sky.render(rig.camera)
 
         batch.begin(rig.camera)
-        batch.render(scene, environment)
-        playerModel.render(batch, environment)
+        court.renderOpaque(batch, environment)
+        humanModel.render(batch, environment)
+        rivalModel.render(batch, environment)
         batch.render(ball, environment)
         batch.end()
 
-        overlay.render(rig.camera, session, playerPos, ballPos)
+        overlay.render(dt, rig.camera, session, humanPos, rivalPos, ballPos)
 
         // El vidrio va al final para que red y balón se vean a través de él.
         batch.begin(rig.camera)
-        batch.render(glass, environment)
+        court.renderGlass(batch, environment)
         batch.end()
+
+        overlay.renderShotBar(rig.camera, session, humanPos)
     }
 
     override fun dispose() {
         sky.dispose()
         batch.dispose()
         overlay.dispose()
-        playerModel.dispose()
-        sceneModel.dispose()
-        glassModel.dispose()
+        court.dispose()
+        humanModel.dispose()
+        rivalModel.dispose()
         ballModel.dispose()
     }
 }

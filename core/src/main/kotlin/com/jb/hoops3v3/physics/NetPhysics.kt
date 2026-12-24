@@ -124,7 +124,8 @@ class NetPhysics {
         if (inside) {
             val grip = min(1f, contacts / COLUMNS.toFloat()) * dt
             if (ball.vel.y < 0f) ball.vel.y *= max(0f, 1f - VERTICAL_DAMP * grip)
-            val lateral = max(0f, 1f - LATERAL_DAMP * grip)
+            // La bolsa de la red frena lo lateral en cuanto la tensan unas pocas cuerdas.
+            val lateral = max(0f, 1f - LATERAL_DAMP * min(1f, contacts / 3f) * dt)
             ball.vel.x *= lateral
             ball.vel.z *= lateral
             ball.omega.scl(max(0f, 1f - SPIN_DAMP * grip))
