@@ -1,20 +1,50 @@
 package com.jb.hoops3v3.render
 
+import com.badlogic.gdx.graphics.Camera
+import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.g3d.Renderable
+import com.badlogic.gdx.graphics.g3d.Shader
 import com.badlogic.gdx.graphics.g3d.shaders.DefaultShader
 import com.badlogic.gdx.graphics.g3d.utils.DefaultShaderProvider
+import com.badlogic.gdx.graphics.g3d.utils.RenderContext
+
+/** Tintes de las tres bandas de luz. Se cambian con la cancha sin recompilar el shader. */
+class ToonLight {
+    val shade = Color(0.40f, 0.37f, 0.66f, 1f)
+    val middle = Color(0.80f, 0.70f, 0.78f, 1f)
+    val lit = Color(1.10f, 0.98f, 0.82f, 1f)
+    val rim = Color(1f, 0.80f, 0.58f, 1f)
+}
 
 /**
- * Sombreado estilizado sobre el pipeline de libGDX: sol con mapa de sombras, luz hemisférica,
- * contorno Fresnel cálido y niebla atmosférica, todo por píxel.
+ * Cel-shading para mallas low-poly: N·L (con la sombra proyectada dentro) cuantizado en tres bandas suaves, sol cálido
+ * contra sombra violeta y contorno Fresnel solo en personajes.
  */
-class StylizedShaderProvider : DefaultShaderProvider(
-    DefaultShader.Config(VERTEX, FRAGMENT).apply {
-        numDirectionalLights = 1
-        numPointLights = 0
-        numSpotLights = 0
-        numBones = 0
+class ToonLowPolyShader(renderable: Renderable, config: Config, private val light: ToonLight) : DefaultShader(renderable, config) {
+    private val shade = register(Uniform("u_shade"))
+    private val middle = register(Uniform("u_middle"))
+    private val lit = register(Uniform("u_lit"))
+    private val rim = register(Uniform("u_rim"))
+
+    override fun begin(camera: Camera, context: RenderContext) {
+        super.begin(camera, context)
+        set(shade, light.shade.r, light.shade.g, light.shade.b)
+        set(middle, light.middle.r, light.middle.g, light.middle.b)
+        set(lit, light.lit.r, light.lit.g, light.lit.b)
+        set(rim, light.rim.r, light.rim.g, light.rim.b)
     }
-) {
+
+    class Provider(private val light: ToonLight) : DefaultShaderProvider(
+        Config(VERTEX, FRAGMENT).apply {
+            numDirectionalLights = 1
+            numPointLights = 0
+            numSpotLights = 0
+            numBones = 0
+        }
+    ) {
+        override fun createShader(renderable: Renderable): Shader = ToonLowPolyShader(renderable, config, light)
+    }
+
     companion object {
         const val VERTEX = """
 #ifdef GL_ES
@@ -78,6 +108,10 @@ precision mediump float;
 varying HIGH vec3 v_world;
 varying vec3 v_normal;
 uniform HIGH vec4 u_cameraPosition;
+uniform vec3 u_shade;
+uniform vec3 u_middle;
+uniform vec3 u_lit;
+uniform vec3 u_rim;
 
 #ifdef colorFlag
 varying vec4 v_color;
@@ -134,8 +168,10 @@ void main() {
 #ifdef diffuseColorFlag
     diffuse *= u_diffuseColor;
 #endif
+    float character = 0.0;
 #ifdef colorFlag
-    diffuse *= v_color;
+    diffuse.rgb *= v_color.rgb;
+    character = v_color.a;
 #endif
 
     HIGH vec3 toEye = u_cameraPosition.xyz - v_world;
@@ -145,30 +181,28 @@ void main() {
     vec3 color = u_emissiveColor.rgb;
 #else
     vec3 normal = normalize(v_normal);
-
-    // Hemisferio: cielo cálido arriba, rebote frío abajo.
-    vec3 sky = vec3(1.0, 0.88, 0.74);
-    vec3 ground = vec3(0.22, 0.28, 0.45);
-    vec3 light = mix(ground, sky, normal.y * 0.5 + 0.5) * 0.62;
-
+    float level = 1.0;
     #ifdef lightingFlag
-        float facing = max(dot(normal, -u_dirLights[0].direction), 0.0);
+        level = max(dot(normal, -u_dirLights[0].direction), 0.0);
         #ifdef shadowMapFlag
-            light += u_dirLights[0].color * facing * shadow(facing);
-        #else
-            light += u_dirLights[0].color * facing;
+            level *= shadow(level);
         #endif
     #endif
+    // Tres bandas con borde suave en 0.15 y 0.55.
+    float low = smoothstep(0.11, 0.19, level);
+    float high = smoothstep(0.50, 0.60, level);
+    vec3 light = mix(mix(u_shade, u_middle, low), u_lit, high);
+    // Las caras que miran abajo se enfrían un punto más: separa volúmenes dentro de la sombra.
+    light *= 0.93 + 0.07 * normal.y;
     vec3 color = diffuse.rgb * light;
 
-    // Contorno Fresnel; el suelo queda fuera para que no brille a ras de vista.
     vec3 view = vec3(toEye / range);
-    float rim = pow(1.0 - max(dot(normal, view), 0.0), 3.0) * 0.35;
-    color += vec3(1.0, 0.78, 0.56) * rim * (1.0 - smoothstep(0.85, 1.0, normal.y));
+    float rim = pow(1.0 - max(dot(normal, view), 0.0), 2.8) * 0.45;
+    color += u_rim * rim * character * (0.45 + 0.55 * low);
 #endif
 
 #ifdef fogFlag
-    color = mix(color, u_fogColor.rgb, smoothstep(18.0, 95.0, range) * 0.85);
+    color = mix(color, u_fogColor.rgb, smoothstep(18.0, 95.0, range) * 0.80);
 #endif
 
 #ifdef blendedFlag

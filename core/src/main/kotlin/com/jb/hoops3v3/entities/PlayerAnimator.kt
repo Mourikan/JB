@@ -19,7 +19,7 @@ import kotlin.math.sqrt
  * Pose procedural en espacio de mundo: postura atlética, inclinación por muelle, zancada sin
  * deslizamiento e IK de dos huesos en brazos y piernas. Produce una matriz por segmento.
  */
-class PlayerAnimator {
+class PlayerAnimator(private val shoulderWidth: Float = 0.215f, private val hipWidth: Float = 0.095f) {
     val torso = Matrix4()
     val hips = Matrix4()
     val head = Matrix4()
@@ -68,6 +68,13 @@ class PlayerAnimator {
     private var duty = 0.6f
     private var clock = 0f
     private var followClock = 0f
+    private var passClock = 1f
+
+    /** 0 en pie, 1 tendido en el asfalto. */
+    private var down = 0f
+
+    /** Hacia dónde mira el pecho: horizontal en pie, al suelo o al cielo tendido. */
+    private val front = Vector3()
 
     init {
         posture.snap(postureTarget)
@@ -79,8 +86,9 @@ class PlayerAnimator {
         f.set(player.forward)
         r.set(player.right)
         clock += dt
-        val shot = player.move == Move.JUMP_SHOT || player.move == Move.DUNK || player.move == Move.CLUTCH
-        if (!shot) followClock = 0f else if (!hasBall) followClock += dt
+        if (!player.shooting) followClock = 0f else if (!hasBall) followClock += dt
+        if (player.move == Move.PASS || player.move == Move.LOB) passClock = 0f else passClock += dt
+        down += (proneAmount(player) - down) * blend(16f, dt)
 
         stepStride(dt, player)
         stepPosture(dt, session, player, hasBall)
@@ -92,14 +100,22 @@ class PlayerAnimator {
         pelvis.set(base).add(0f, HIP_DROP + ANKLE + legLength(posture.value.x) - 0.045f * run + bob, 0f)
         if (player.move == Move.JAB) pelvis.mulAdd(r, 0.07f * player.jabSide)
         spine.set(lean.value).add(0f, 1f, 0f).nor()
+        front.set(f)
+        if (down > 0.01f) {
+            pelvis.y = MathUtils.lerp(pelvis.y, base.y + 0.19f, down)
+            pole.set(player.fallX, 0.10f, player.fallZ)
+            spine.lerp(pole, down).nor()
+            pole.set(0f, if (f.x * player.fallX + f.z * player.fallZ > 0f) -1f else 1f, 0f)
+            front.lerp(pole, down).nor()
+        }
         neck.set(pelvis).mulAdd(spine, 0.05f + TORSO_HEIGHT + breathe)
 
         // La cadera bascula con la zancada y el torso la compensa.
         val twist = sin(cycle * MathUtils.PI2) * 0.16f * run * stride.dot(f)
-        dir.set(f).mulAdd(r, twist)
-        axisY.set(lean.value).scl(0.35f).add(0f, 1f, 0f).nor()
+        dir.set(front).mulAdd(r, twist)
+        axisY.set(lean.value).scl(0.35f).add(0f, 1f, 0f).nor().lerp(spine, down).nor()
         orient(hips, pelvis, axisY, dir)
-        dir.set(f).mulAdd(r, -twist * 0.8f)
+        dir.set(front).mulAdd(r, -twist * 0.8f)
         pole.set(dir)
         dir.set(pelvis).mulAdd(spine, 0.05f)
         orient(torso, dir, spine, pole)
@@ -107,12 +123,23 @@ class PlayerAnimator {
         // La cabeza se mantiene erguida y mira al balón o al rival.
         lookTarget(session, player, hasBall, ballPos)
         dir.set(neck).mulAdd(spine, 0.04f)
-        axisY.set(spine).add(0f, 1.6f, 0f).nor()
+        axisY.set(spine).add(0f, 1.6f * (1f - 0.75f * down), 0f).nor()
+        if (down > 0.3f) pole.set(front)
         orient(head, dir, axisY, pole)
 
         for (side in 0..1) {
             updateLeg(side, run, player)
             updateArm(side, dt, run, session, player, hasBall, ballPos)
+        }
+    }
+
+    /** Cae rápido, resbala tendido y se incorpora al final. */
+    private fun proneAmount(p: Player): Float {
+        val t = p.moveTime
+        return when (p.move) {
+            Move.FALLEN -> if (!p.grounded) 0.5f else min(MathUtils.clamp(0.4f + t / 0.15f, 0f, 1f), MathUtils.clamp((Player.FALL_TIME - t) / 0.42f, 0f, 1f))
+            Move.DIVE -> MathUtils.clamp((Player.DIVE_TIME - t) / 0.42f, 0f, 1f)
+            else -> 0f
         }
     }
 
@@ -159,6 +186,8 @@ class PlayerAnimator {
             !player.grounded -> 12f
             player.move == Move.PUMP_FAKE -> 26f
             player.move == Move.GATHER || player.move == Move.LOB -> 62f
+            player.move == Move.PASS || player.move == Move.HANDOFF -> 46f
+            player.move == Move.FOUL -> 40f
             player.move == Move.CROSSOVER || player.move == Move.JAB || player.move == Move.STEP_BACK -> 70f
             post || stance -> 74f
             hasBall && session.handler.dribbling -> 48f - 12f * pace
@@ -180,6 +209,10 @@ class PlayerAnimator {
             player.move == Move.JAB -> leanTarget.mulAdd(r, 0.22f * player.jabSide).mulAdd(f, 0.12f)
             player.move == Move.CROSSOVER -> leanTarget.mulAdd(player.burst, 0.16f)
             player.move == Move.STEP_BACK -> leanTarget.mulAdd(player.burst, -0.22f)
+            player.move == Move.HOOK -> leanTarget.mulAdd(r, -0.16f * player.handSide)
+            player.move == Move.LAYUP -> leanTarget.mulAdd(r, 0.10f * player.handSide)
+            player.move == Move.HANDOFF -> leanTarget.mulAdd(r, 0.12f * player.handSide).mulAdd(f, 0.10f)
+            player.move == Move.PASS || player.move == Move.FOUL -> leanTarget.mulAdd(f, 0.22f)
             player.move == Move.STEAL -> leanTarget.mulAdd(f, 0.25f)
             player.move == Move.CLUTCH -> leanTarget.mulAdd(r, 0.16f * player.clutchSide).mulAdd(f, 0.10f)
             player.slip > 0f -> leanTarget.mulAdd(stride, 0.40f)
@@ -194,7 +227,7 @@ class PlayerAnimator {
     private fun updateLeg(side: Int, run: Float, player: Player) {
         val sign = if (side == 0) -1f else 1f
         val spread = posture.value.y
-        hip.set(pelvis).mulAdd(r, 0.095f * sign).add(0f, -HIP_DROP, 0f)
+        hip.set(pelvis).mulAdd(r, hipWidth * sign).mulAdd(spine, -HIP_DROP)
         foot.set(base).mulAdd(r, (0.145f - 0.05f * run + 0.14f * spread) * sign)
         var toePitch = 0f
         if (player.grounded) {
@@ -234,16 +267,23 @@ class PlayerAnimator {
         } else {
             // En el aire las piernas se estiran al subir y se recogen un poco al bajar.
             val rising = MathUtils.clamp(player.vel.y / Player.JUMP_SPEED, -1f, 1f)
-            val flying = player.move == Move.DUNK || player.move == Move.OOP || player.move == Move.CLUTCH
+            val flying = player.move == Move.DUNK || player.move == Move.LAYUP || player.move == Move.OOP || player.move == Move.CLUTCH
             val tuck = (if (flying) 0.20f else 0.03f) * (1f + sign) * MathUtils.clamp(player.airTime * 6f, 0f, 1f)
             foot.mulAdd(f, -0.10f - 0.05f * sign + tuck * 0.6f)
             foot.y += ANKLE + 0.06f * (1f - abs(rising)) + tuck
             toePitch = -0.75f * (0.5f + 0.5f * rising)
         }
-        pole.set(f).mulAdd(r, (0.12f + 0.35f * spread) * sign)
+        if (down > 0.01f) {
+            // Piernas estiradas detrás del cuerpo, una algo más recogida.
+            pole.set(player.fallX, 0f, player.fallZ).scl(-0.80f + 0.10f * sign).add(pelvis).mulAdd(r, 0.17f * sign)
+            pole.y = base.y + ANKLE + 0.03f
+            foot.lerp(pole, down)
+            toePitch *= 1f - down
+        }
+        pole.set(front).mulAdd(r, (0.12f + 0.35f * spread) * sign).add(0f, 0.5f * down, 0f)
         solveLimb(hip, foot, THIGH, SHIN, pole, knee, end)
-        segment(thighs[side], hip, knee, f)
-        segment(shins[side], knee, end, f)
+        segment(thighs[side], hip, knee, front)
+        segment(shins[side], knee, end, front)
         axisY.set(0f, cos(toePitch), 0f).mulAdd(f, -sin(toePitch))
         orient(feet[side], end, axisY, f)
     }
@@ -257,13 +297,62 @@ class PlayerAnimator {
         val dribbleArm = sign == player.handSide
         val spread = posture.value.y
         val twoHanded = session.aerial.lob?.catcherId == player.index
-        shoulder.set(pelvis).mulAdd(spine, SHOULDER_HEIGHT).mulAdd(r, 0.215f * sign)
+        shoulder.set(pelvis).mulAdd(spine, SHOULDER_HEIGHT).mulAdd(r, shoulderWidth * sign)
 
         var rate = 16f
         pole.set(0f, -1f, 0f).mulAdd(f, -0.6f).mulAdd(r, 0.45f * sign)
         val shooting = hasBall && (player.move == Move.GATHER || player.move == Move.PUMP_FAKE ||
             player.move == Move.JUMP_SHOT || player.move == Move.LOB)
         when {
+            down > 0.35f -> {
+                rate = 26f
+                if (player.move == Move.DIVE) {
+                    session.hustle.hands(player, wristTarget).sub(player.pos).add(base).mulAdd(r, 0.13f * sign)
+                    handDirTarget.set(player.fallX, 0.05f, player.fallZ)
+                } else {
+                    // Los brazos frenan la caída a los lados.
+                    wristTarget.set(shoulder).mulAdd(r, 0.36f * sign).add(0f, -0.4f, 0f)
+                    wristTarget.y = base.y + 0.07f
+                    handDirTarget.set(r).scl(sign)
+                }
+                pole.set(0f, 1f, 0f)
+            }
+            player.move == Move.FOUL -> {
+                // Abrazo por el torso.
+                rate = 30f
+                wristTarget.set(shoulder).mulAdd(f, 0.46f).mulAdd(r, -0.10f * sign).add(0f, -0.16f, 0f)
+                handDirTarget.set(r).scl(-sign).mulAdd(f, 0.5f)
+                pole.set(r).scl(sign).add(0f, -0.2f, 0f)
+            }
+            hasBall && (player.move == Move.LAYUP || player.move == Move.HOOK || player.move == Move.HANDOFF) -> {
+                rate = 45f
+                if (sign == player.handSide) {
+                    // Bandeja y entrega con la palma debajo; el gancho empuja desde abajo y por fuera.
+                    if (player.move == Move.HANDOFF) {
+                        wristTarget.set(ballPos).mulAdd(f, -0.15f).add(0f, -0.09f, 0f)
+                    } else {
+                        wristTarget.set(ballPos).mulAdd(r, if (player.move == Move.HOOK) 0.05f * sign else 0f).add(0f, -0.19f, 0f)
+                    }
+                    handDirTarget.set(ballPos).sub(wristTarget)
+                    pole.set(r).scl(sign).add(0f, -0.4f, 0f).mulAdd(f, 0.4f)
+                } else {
+                    // El otro brazo protege.
+                    wristTarget.set(shoulder).mulAdd(f, 0.26f).mulAdd(r, 0.20f * sign).add(0f, 0.10f, 0f)
+                    handDirTarget.set(0f, 1f, 0f).mulAdd(f, 0.4f)
+                }
+            }
+            hasBall && player.move == Move.PASS -> {
+                rate = 45f
+                wristTarget.set(ballPos).mulAdd(r, 0.13f * sign).mulAdd(f, -0.09f)
+                handDirTarget.set(f).mulAdd(r, -0.3f * sign)
+                pole.set(r).scl(sign).add(0f, -0.5f, 0f)
+            }
+            !hasBall && passClock < PASS_FOLLOW && player.grounded -> {
+                // Brazos estirados hacia el receptor, pulgares abajo.
+                rate = 34f
+                wristTarget.set(shoulder).mulAdd(f, 0.54f).mulAdd(r, -0.08f * sign).add(0f, -0.04f, 0f)
+                handDirTarget.set(f).mulAdd(r, 0.4f * sign).add(0f, -0.3f, 0f)
+            }
             shooting -> {
                 rate = 45f
                 if (rightArm) {
@@ -321,7 +410,8 @@ class PlayerAnimator {
             !hasBall && followClock > 0f && followClock < FOLLOW_TIME -> {
                 rate = 30f
                 val dunk = player.move == Move.DUNK
-                if (rightArm) {
+                val oneHand = player.move == Move.LAYUP || player.move == Move.HOOK
+                if (if (oneHand) sign == player.handSide else rightArm) {
                     wristTarget.set(shoulder).mulAdd(f, if (dunk) 0.42f else 0.26f).add(0f, if (dunk) 0.36f else 0.53f, 0f)
                     handDirTarget.set(f).add(0f, -0.9f, 0f)
                 } else {
@@ -470,6 +560,7 @@ class PlayerAnimator {
         const val TORSO_HEIGHT = 0.52f
         const val SHOULDER_HEIGHT = 0.47f
         const val FOLLOW_TIME = 0.65f
+        const val PASS_FOLLOW = 0.26f
     }
 }
 

@@ -18,6 +18,10 @@ class PhysicsWorld {
     var hoopHits = 0
         private set
 
+    /** Contador monótono de impactos contra la reja. */
+    var fenceHits = 0
+        private set
+
     /** Contador monótono de impactos solo contra el tablero. */
     var boardHits = 0
         private set
@@ -43,11 +47,12 @@ class PhysicsWorld {
         net.step(dt, ball, ballFree)
     }
 
-    /** Sub-paso reducido para predecir trayectorias: mismo integrador y tablero, sin red ni suelo. */
-    fun stepProbe(dt: Float, withRim: Boolean) {
+    /** Sub-paso reducido para predecir trayectorias: mismo integrador y tablero, sin red. */
+    fun stepProbe(dt: Float, withRim: Boolean, withFloor: Boolean = false) {
         ball.integrate(dt)
         collideBackboard()
         if (withRim) collideRim()
+        if (withFloor) collideFloor(dt)
     }
 
     private fun collideFloor(dt: Float) {
@@ -102,6 +107,7 @@ class PhysicsWorld {
 
     private fun collidePlane(nx: Float, nz: Float, distance: Float) {
         if (distance >= Court.R_BALL) return
+        fenceHits++
         normal.set(nx, 0f, nz)
         resolve(normal, Court.R_BALL - distance, FENCE_E, FENCE_MU)
     }

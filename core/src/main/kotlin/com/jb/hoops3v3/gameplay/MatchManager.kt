@@ -7,20 +7,23 @@ enum class Phase {
     CHECK,
     LIVE,
 
-    /** Tras canasta: solo el que la encajó puede recoger el balón. */
+    /** Tras canasta: solo el equipo que la encajó puede recoger el balón. */
     MADE,
+
+    /** Juego parado por falta, fuera o violación; al terminar se saca desde arriba. */
+    DEAD,
     OVER
 }
 
-/** Reglas del 1v1: puntos, posesión, salida del arco y reloj de 12 s. */
-class MatchManager {
+/** Reglas por equipos: puntos hasta la meta, posesión, salida del arco y reloj de posesión. */
+class MatchManager(val target: Int) {
     val score = IntArray(2)
     var phase = Phase.CHECK
         private set
     var phaseTime = 0f
         private set
 
-    /** Índice del jugador atacante. */
+    /** Equipo atacante. */
     var possession = 0
         private set
     var mustClear = false
@@ -34,14 +37,18 @@ class MatchManager {
     var inboundProtected = false
         private set
 
+    /** Equipo que saca cuando termine [Phase.DEAD]. */
+    var nextAttack = 0
+        private set
+
     fun restart(first: Int) {
         score.fill(0)
         winner = -1
         startCheck(first)
     }
 
-    fun startCheck(attacker: Int) {
-        possession = attacker
+    fun startCheck(team: Int) {
+        possession = team
         mustClear = false
         inboundProtected = false
         shotClock = SHOT_CLOCK
@@ -54,42 +61,47 @@ class MatchManager {
         if (phase != Phase.LIVE || owner == null) return
         shotClock = (shotClock - dt).coerceAtLeast(0f)
         if (mustClear && owner.grounded && owner.hoopDistance > Court.THREE_POINT_RADIUS) mustClear = false
-        if (inboundProtected && owner.hoopDistance > Court.NO_CHARGE_RADIUS) inboundProtected = false
+        if (inboundProtected && owner.hoopDistance > Court.NO_CHARGE_RADIUS + 0.6f) inboundProtected = false
     }
 
     val clockExpired: Boolean get() = phase == Phase.LIVE && shotClock <= 0f
 
-    /** Tras canasta solo recoge el nuevo atacante. */
-    fun mayPickUp(player: Int) = when (phase) {
+    fun mayPickUp(player: Player) = when (phase) {
         Phase.LIVE -> true
-        Phase.MADE -> player == possession
+        Phase.MADE -> player.team == possession
         else -> false
     }
 
     val pickupOverdue: Boolean get() = phase == Phase.MADE && phaseTime > PICKUP_LIMIT
+    val deadOver: Boolean get() = phase == Phase.DEAD && phaseTime > DEAD_TIME
 
     /** Alguien aseguró el balón. Devuelve verdadero si cambia la posesión. */
     fun onSecured(player: Player): Boolean {
-        shotClock = SHOT_CLOCK
         if (phase == Phase.MADE) {
             enter(Phase.LIVE)
+            shotClock = SHOT_CLOCK
             inboundProtected = true
             mustClear = player.hoopDistance <= Court.THREE_POINT_RADIUS
             return false
         }
-        if (player.index == possession) return false
-        possession = player.index
+        if (player.team == possession) return false
+        possession = player.team
+        shotClock = SHOT_CLOCK
         mustClear = player.hoopDistance <= Court.THREE_POINT_RADIUS
         return true
+    }
+
+    /** Rebote ofensivo: reloj nuevo sin cambio de posesión. */
+    fun renewClock() {
+        shotClock = SHOT_CLOCK
     }
 
     /** Canasta. Devuelve los puntos concedidos: 0 si el balón no se había sacado del arco. */
     fun onBasket(value: Int): Int {
         val points = if (mustClear) 0 else value
         score[possession] += points
-        if (score[possession] >= TARGET) {
-            winner = possession
-            enter(Phase.OVER)
+        if (score[possession] >= target) {
+            finish(possession)
             return points
         }
         possession = 1 - possession
@@ -99,15 +111,26 @@ class MatchManager {
         return points
     }
 
+    /** Para el juego; saca [team] desde arriba del arco. */
+    fun stop(team: Int) {
+        nextAttack = team
+        enter(Phase.DEAD)
+    }
+
+    fun finish(team: Int) {
+        winner = team
+        enter(Phase.OVER)
+    }
+
     private fun enter(next: Phase) {
         phase = next
         phaseTime = 0f
     }
 
     companion object {
-        const val TARGET = 11
-        const val SHOT_CLOCK = 12f
+        const val SHOT_CLOCK = 14f
         private const val CHECK_TIME = 0.9f
+        private const val DEAD_TIME = 1.5f
         private const val PICKUP_LIMIT = 6f
     }
 }

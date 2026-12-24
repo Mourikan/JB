@@ -2,39 +2,24 @@ package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.graphics.Color
 
+/** Colores comunes a todas las canchas y a la interfaz. */
 object Palette {
-    val HORIZON: Color = Color.valueOf("E87A5D")
-    val ZENITH: Color = Color.valueOf("1D2642")
-    val ASPHALT: Color = Color.valueOf("34486F")
-    val APRON: Color = Color.valueOf("283754")
-    val KEY: Color = Color.valueOf("D9603A")
-    val IVORY: Color = Color.valueOf("F4F1EA")
+    val IVORY: Color = Color.valueOf("FBF6EC")
+    val INK: Color = Color.valueOf("1B1730")
+    val CORAL: Color = Color.valueOf("FF6B4A")
+    val SUN_YELLOW: Color = Color.valueOf("FFC93C")
     val RIM: Color = Color.valueOf("FF5722")
-    val CORAL: Color = Color.valueOf("FF5A36")
-    val NAVY: Color = Color.valueOf("182238")
-    val TURQUOISE: Color = Color.valueOf("00D2B8")
-    val CONCRETE: Color = Color.valueOf("6E7385")
+    val STEEL: Color = Color.valueOf("5A6180")
+    val CONCRETE: Color = Color.valueOf("8D8FA6")
     val LAMP: Color = Color.valueOf("FFE2A8")
-    val STEEL: Color = Color.valueOf("4A5368")
-    val BALL: Color = Color.valueOf("E8772E")
-    val BALL_SEAM: Color = Color.valueOf("2A1A14")
-    val SKIN: Color = Color.valueOf("9C6242")
-    val SKIN_RIVAL: Color = Color.valueOf("C68A5E")
-    val HAIR: Color = Color.valueOf("241A1C")
-    val GLASS: Color = Color.valueOf("BFD4E8")
-    val BUILDING_NEAR: Color = Color.valueOf("2A2C49")
-    val BUILDING_FAR: Color = Color.valueOf("4A3A56")
-    val WINDOW: Color = Color.valueOf("F5B26B")
-    val GOOD: Color = Color.valueOf("7FD48A")
-    val LATE: Color = Color.valueOf("E0483E")
+    val BALL: Color = Color.valueOf("F07F2E")
+    val BALL_SEAM: Color = Color.valueOf("3A2018")
+    val GLASS: Color = Color.valueOf("CFE2F2")
+    val GOOD: Color = Color.valueOf("7BE08F")
+    val BAD: Color = Color.valueOf("FF5A5F")
+    val TRUNK: Color = Color.valueOf("6B4A3E")
+    val WOOD: Color = Color.valueOf("C98A58")
 
-    val TRUNK: Color = Color.valueOf("5A4038")
-    val LEAF: Color = Color.valueOf("5E7A4E")
-    val LEAF_WARM: Color = Color.valueOf("B8743E")
-    val WOOD: Color = Color.valueOf("B07A50")
-    val BUILDING_MID: Color = Color.valueOf("3A324F")
-
-    val SUN = Color(0.92f, 0.76f, 0.54f, 1f)
-
-    const val SHADOW_ALPHA = 0.55f
+    val SUN = Color(1f, 1f, 1f, 1f)
+    const val SHADOW_ALPHA = 0.42f
 }

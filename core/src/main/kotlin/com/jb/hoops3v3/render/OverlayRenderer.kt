@@ -10,18 +10,18 @@ import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
-import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.NetPhysics
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
 /** Geometría dinámica en el mundo: sombras, anillos, estela, halos, barra de tiro y red. */
 class OverlayRenderer : Disposable {
-    private val renderer = ImmediateModeRenderer20(4096, false, true, 0)
-    private val shadowColor = Color(0.03f, 0.04f, 0.09f, Palette.SHADOW_ALPHA)
+    private val renderer = ImmediateModeRenderer20(8192, false, true, 0)
+    private val shadowColor = Color(0.10f, 0.07f, 0.24f, Palette.SHADOW_ALPHA)
     private val ink = Color()
     private val a = Vector3()
     private val b = Vector3()
@@ -34,7 +34,9 @@ class OverlayRenderer : Disposable {
     private var trailCount = 0
     private var trailClock = 0f
 
-    fun render(dt: Float, camera: Camera, session: GameSession, humanPos: Vector3, rivalPos: Vector3, ballPos: Vector3) {
+    fun render(
+        dt: Float, camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
+    ) {
         updateTrail(dt, session, ballPos)
         val gl = Gdx.gl
         gl.glEnable(GL20.GL_DEPTH_TEST)
@@ -45,17 +47,21 @@ class OverlayRenderer : Disposable {
         gl.glDepthMask(false)
 
         renderer.begin(camera.combined, GL20.GL_TRIANGLES)
-        shadow(humanPos.x, humanPos.z, 0.52f, 0.40f, session.human.yaw, humanPos.y, 0.014f)
-        shadow(rivalPos.x, rivalPos.z, 0.52f, 0.40f, session.rival.yaw, rivalPos.y, 0.017f)
+        for (p in session.players) {
+            if (!p.active) continue
+            val at = positions[p.index]
+            val long = if (p.prone) 0.85f else 0.50f
+            shadow(at.x, at.z, 0.40f, long, if (p.prone) atan2(p.fallX, p.fallZ) else p.yaw, at.y, 0.012f + p.index * 0.0012f)
+        }
         shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
-        ring(humanPos.x, humanPos.z, 0.47f, 0.53f, ink(Palette.CORAL, 0.85f))
+        session.controlled?.let { markers(session, it, positions) }
         if (session.landingVisible) landingMarker(session)
         trail(camera)
         renderer.end()
 
         gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE)
         renderer.begin(camera.combined, GL20.GL_TRIANGLES)
-        lamps(camera)
+        lamps(camera, theme)
         renderer.end()
         gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
         gl.glDepthMask(true)
@@ -66,11 +72,33 @@ class OverlayRenderer : Disposable {
         renderer.end()
     }
 
+    /** Anillo del jugador controlado, discos de los compañeros y receptor al que iría el pase. */
+    private fun markers(session: GameSession, me: Player, positions: Array<Vector3>) {
+        val at = positions[me.index]
+        ring(at.x, at.z, 0.46f, 0.54f, ink(Palette.SUN_YELLOW, 0.95f))
+        // Punta que indica hacia dónde mira.
+        val fx = me.forward.x
+        val fz = me.forward.z
+        ink(Palette.SUN_YELLOW, 0.95f)
+        vertex(at.x + fx * 0.72f, RING_Y, at.z + fz * 0.72f, ink)
+        vertex(at.x + fx * 0.56f - fz * 0.13f, RING_Y, at.z + fz * 0.56f + fx * 0.13f, ink)
+        vertex(at.x + fx * 0.56f + fz * 0.13f, RING_Y, at.z + fz * 0.56f - fx * 0.13f, ink)
+        val receiver = if (session.hasBall(me)) session.passes.targetFor(me) else null
+        for (p in session.players) {
+            if (p === me || p.team != 0 || !p.active) continue
+            val q = positions[p.index]
+            if (p === receiver) {
+                ring(q.x, q.z, 0.44f, 0.52f, ink(Palette.CORAL, 0.95f))
+                ring(q.x, q.z, 0.60f, 0.63f, ink(Palette.CORAL, 0.55f))
+            } else ring(q.x, q.z, 0.42f, 0.46f, ink(Palette.CORAL, 0.55f))
+        }
+    }
+
     /** Se dibuja lo último, sin prueba de profundidad: siempre legible. */
-    fun renderShotBar(camera: Camera, session: GameSession, humanPos: Vector3) {
-        val p = session.human
+    fun renderShotBar(camera: Camera, session: GameSession, positions: Array<Vector3>) {
+        val p = session.controlled ?: return
         if (!session.hasBall(p) || p.grounded || session.aerial.lob != null) return
-        if (p.move != Move.JUMP_SHOT && p.move != Move.DUNK && p.move != Move.CLUTCH) return
+        if (!p.shooting) return
         val gl = Gdx.gl
         gl.glDisable(GL20.GL_DEPTH_TEST)
         gl.glDisable(GL20.GL_CULL_FACE)
@@ -80,12 +108,13 @@ class OverlayRenderer : Disposable {
 
         axisU.set(camera.direction).crs(camera.up).nor()
         axisV.set(axisU).crs(camera.direction).nor()
-        center.set(humanPos).add(0f, 1.25f, 0f)
+        center.set(positions[p.index]).add(0f, 1.25f, 0f)
         val flight = 2f * p.apexTime
         val half = session.greenHalf(p) / flight
-        val sweet = (if (p.move == Move.DUNK) p.apexTime else p.optimalAir) / flight
+        val sweet = p.optimalAir / flight
         val progress = MathUtils.clamp((p.pressClock - GameSession.TAP_TIME) / flight, 0f, 1f)
-        bar(0f, 1f, 0.88f, 1.00f, ink(GREY, 0.55f))
+        bar(-0.015f, 1.015f, 0.84f, 1.04f, ink(Palette.INK, 0.75f))
+        bar(0f, 1f, 0.88f, 1.00f, ink(GREY, 0.75f))
         bar(sweet - half, sweet + half, 0.86f, 1.02f, ink(Palette.GOOD, 0.95f))
         val inside = abs(progress - sweet) <= half
         bar(progress - 0.012f, progress + 0.012f, 0.82f, 1.07f, ink(if (inside) Color.WHITE else Palette.IVORY, 1f))
@@ -174,19 +203,20 @@ class OverlayRenderer : Disposable {
         for (i in 0 until trailCount - 1) {
             val w0 = Court.R_BALL * 0.8f * (1f - i / TRAIL.toFloat())
             val w1 = Court.R_BALL * 0.8f * (1f - (i + 1) / TRAIL.toFloat())
-            ribbon(camera, trail[i], trail[i + 1], w0, w1, ink(Palette.WINDOW, 0.42f * (1f - i / TRAIL.toFloat())))
+            ribbon(camera, trail[i], trail[i + 1], w0, w1, ink(Palette.SUN_YELLOW, 0.5f * (1f - i / TRAIL.toFloat())))
         }
     }
 
     /** Halos y charcos de luz de las farolas (mezcla aditiva). */
-    private fun lamps(camera: Camera) {
+    private fun lamps(camera: Camera, theme: CourtTheme) {
+        val power = 0.45f + 0.75f * theme.stars
         axisU.set(camera.direction).crs(camera.up).nor()
         axisV.set(axisU).crs(camera.direction).nor()
         for (x in CourtRenderer.LAMP_X) {
             center.set(x * CourtRenderer.LAMP_INSET, CourtRenderer.LAMP_Y - 0.12f, CourtRenderer.LAMP_Z + 0.35f)
-            halo(0.45f, 0.75f)
-            halo(1.7f, 0.30f)
-            pool(x * 0.80f, 0.9f, 3.0f, 0.16f)
+            halo(0.45f, 0.75f * power)
+            halo(1.7f, 0.30f * power)
+            pool(x * 0.80f, 0.9f, 3.4f, 0.17f * power)
         }
     }
 

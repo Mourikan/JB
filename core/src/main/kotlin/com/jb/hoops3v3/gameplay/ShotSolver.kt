@@ -32,11 +32,12 @@ class ShotSolver {
      * Escribe en [ball] el lanzamiento.
      * [timingError] en segundos: negativo = pronto, positivo = tarde.
      * [contest] 0..1: presión del rival con las manos arriba. [contestSide]: signo lateral en que empuja.
+     * [touch]: bandeja a tablero desde corta distancia.
      * [handicap]: exigencia extra del gesto (1 = tiro normal). [drift]: parte de la inercia propia que se lleva el balón.
      */
     fun launch(
         ball: BallBody, playerVel: Vector3, timingError: Float, contest: Float, contestSide: Float, handicap: Float = 1f,
-        drift: Float = DRIFT_TRANSFER
+        drift: Float = DRIFT_TRANSFER, touch: Boolean = false
     ) {
         val dx = Court.HOOP_X - ball.pos.x
         val dz = Court.HOOP_Z - ball.pos.z
@@ -51,7 +52,9 @@ class ShotSolver {
         // Backspin: omega = dir x up, de modo que omega x v apunta hacia arriba.
         spinAxis.set(-dirZ, 0f, dirX).scl(spin)
 
-        banked = isBankAngle(ball.pos, distance) && backboard.solve(ball.pos, spinAxis, BANK_Y, bankTarget, base)
+        // La bandeja usa el cuadro desde mucho más cerca y con menos altura que el tiro.
+        val bankable = if (touch) isBankAngle(ball.pos, distance, 0.35f) else isBankAngle(ball.pos, distance, BANK_MIN)
+        banked = bankable && backboard.solve(ball.pos, spinAxis, if (touch) max(TOUCH_BANK_Y, ball.pos.y + 0.12f) else BANK_Y, bankTarget, base)
         if (!banked) solveDirect(ball.pos, dirX, dirZ, distance)
 
         val x = MathUtils.clamp(timingError * hardness / Player.APEX_TIME, -1f, 1f)
@@ -91,8 +94,8 @@ class ShotSolver {
     }
 
     /** Media distancia desde 30°-65° respecto al eje del aro: el cuadro da mejor ángulo que el aro. */
-    private fun isBankAngle(from: Vector3, distance: Float): Boolean {
-        if (distance !in BANK_MIN..BANK_MAX) return false
+    private fun isBankAngle(from: Vector3, distance: Float, nearest: Float): Boolean {
+        if (distance !in nearest..BANK_MAX) return false
         val angle = atan2(abs(from.x - Court.HOOP_X), from.z - Court.HOOP_Z) * MathUtils.radiansToDegrees
         return angle in 30f..65f
     }
@@ -150,6 +153,7 @@ class ShotSolver {
         private const val BANK_MIN = 1.4f
         private const val BANK_MAX = 5.0f
         private const val BANK_Y = 3.52f
+        private const val TOUCH_BANK_Y = 3.42f
         private const val BASE_GREEN = 0.034f
         private const val MIN_SPIN = 12f
         private const val MAX_SPIN = 18f

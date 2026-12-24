@@ -39,6 +39,10 @@ object Court {
     const val KEY_LENGTH = 5.80f
     const val FREE_THROW_RADIUS = 1.80f
 
+    /** Fuera de bandas o fondos, con [margin] de tolerancia. */
+    fun outside(x: Float, z: Float, margin: Float) =
+        kotlin.math.abs(x) > HALF_WIDTH + margin || z < -margin || z > LENGTH + margin
+
     /** Distancia horizontal al centro del aro. */
     fun distanceToHoop(x: Float, z: Float): Float {
         val dx = x - HOOP_X

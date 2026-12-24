@@ -69,9 +69,9 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
 
     /** Recoge el balón en pleno salto para soltarlo en el descenso. Una vez por salto. */
     fun clutch(p: Player, foe: Player): Boolean {
-        if (p.grounded || p.clutched || (p.move != Move.JUMP_SHOT && p.move != Move.DUNK)) return false
+        if (p.grounded || p.clutched || !p.shooting) return false
         if (p.airTime < 0.04f || p.airTime > 2f * p.apexTime - CLUTCH_MIN_REMAINING) return false
-        val fromDunk = p.move == Move.DUNK
+        val fromDunk = p.move == Move.DUNK || p.move == Move.LAYUP
         val optimal = max(p.airTime + CLUTCH_DELAY, p.apexTime + 0.10f)
         p.beginClutch(minOf(optimal, 2f * p.apexTime - 0.14f), sideAwayFrom(p, foe))
         if (fromDunk) dodge(p) else {
@@ -104,7 +104,13 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
 
     // ---------------------------------------------------------------- pase al tablero
 
-    /** Atacando hacia la pintura, a la distancia justa y con el carril abierto. */
+    /** Compañero cortando al aro que podría rematar un pase al tablero. */
+    fun cutterFor(p: Player): Player? = session.players.firstOrNull {
+        it !== p && it.team == p.team && it.available && it.grounded && it.hoopDistance < 4.2f && it.pos.z > Court.HOOP_Z &&
+            (it.vel.x * -it.pos.x + it.vel.z * (Court.HOOP_Z - it.pos.z)) > 1.2f * it.hoopDistance
+    }
+
+    /** Atacando hacia la pintura, a la distancia justa y con el carril abierto o un compañero cortando. */
     fun canLob(p: Player): Boolean {
         if (!session.hasBall(p) || !p.balanced || lob != null || session.match.mustClear) return false
         if (session.match.phase != Phase.LIVE) return false
@@ -113,14 +119,17 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         val dz = Court.HOOP_Z - p.pos.z
         val d = sqrt(dx * dx + dz * dz)
         if (d !in LOB_MIN..LOB_MAX || -dz / d < 0.35f) return false
+        if (cutterFor(p) != null) return true
         if (p.vel.x * dx + p.vel.z * dz < LOB_MIN_SPEED * d) return false
         // Carril: nadie entre el atacante y el aro.
-        val foe = session.foeOf(p)
-        val fx = foe.pos.x - p.pos.x
-        val fz = foe.pos.z - p.pos.z
-        val along = (fx * dx + fz * dz) / d
-        val lateral = abs(fx * dz - fz * dx) / d
-        return along < 0.2f || along > d || lateral > LANE_WIDTH
+        for (foe in session.players) {
+            if (foe.team == p.team || !foe.available) continue
+            val fx = foe.pos.x - p.pos.x
+            val fz = foe.pos.z - p.pos.z
+            val along = (fx * dx + fz * dz) / d
+            if (along > 0.2f && along < d && abs(fx * dz - fz * dx) / d < LANE_WIDTH) return false
+        }
+        return true
     }
 
     fun beginLob(p: Player): Boolean {
@@ -175,7 +184,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
             val d = sqrt(dx * dx + dz * dz)
             val travel = max(0f, d - 0.32f)
             val speed = travel / t
-            val handY = Player.HAND_REACH_Y + Player.DUNK_JUMP_SPEED * t - 0.5f * Court.GRAVITY * t * t
+            val handY = Player.HAND_REACH_Y + Player.DUNK_JUMP_SPEED * p.attributes.spring * t - 0.5f * Court.GRAVITY * t * t
             val cost = abs(b.pos.y - handY) + max(0f, speed - OOP_SPEED) * 0.4f
             if (cost < best) {
                 best = cost
@@ -190,7 +199,8 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
 
     /** TIRO sin balón durante la ventana: despega en carrera hacia el balón. */
     fun tryOop(p: Player): Boolean {
-        if (lob == null || !forecast(p)) return false
+        val event = lob ?: return false
+        if (session.players[event.throwerId].team != p.team || !forecast(p)) return false
         val speed = sqrt(planX * planX + planZ * planZ)
         val k = if (speed > OOP_SPEED) OOP_SPEED / speed else 1f
         p.jumpToCatch(planX * k, planZ * k)
@@ -201,6 +211,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
     fun stepCatch(p: Player): Boolean {
         val event = lob ?: return false
         if (p.move != Move.OOP || p.grounded || session.handler.owner != null) return false
+        if (session.players[event.throwerId].team != p.team) return false
         val reach = Player.HAND_RADIUS + Court.R_BALL
         val ball = world.ball.pos
         if (p.raisedHand(1f, hand).dst(ball) > reach && p.raisedHand(-1f, hand).dst(ball) > reach) return false

@@ -19,8 +19,8 @@ android {
         applicationId = "com.jb.hoops3v3"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         }
@@ -52,6 +52,10 @@ dependencies {
     natives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a")
     natives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86")
     natives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-x86_64")
+    natives("com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-armeabi-v7a")
+    natives("com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-arm64-v8a")
+    natives("com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-x86")
+    natives("com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-x86_64")
 }
 
 val copyAndroidNatives by tasks.registering {
@@ -67,7 +71,9 @@ val copyAndroidNatives by tasks.registering {
                 into(outputRoot.resolve(abi))
                 include("*.so")
             }
-            check(outputRoot.resolve("$abi/libgdx.so").isFile) { "Falta libgdx.so para $abi" }
+        }
+        for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) for (library in listOf("libgdx.so", "libgdx-freetype.so")) {
+            check(outputRoot.resolve("$abi/$library").isFile) { "Falta $library para $abi" }
         }
     }
 }

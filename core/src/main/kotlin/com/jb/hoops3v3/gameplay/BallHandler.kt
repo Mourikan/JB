@@ -49,14 +49,26 @@ class BallHandler(private val world: PhysicsWorld) {
     private var startVelY = 0f
     private var stateTime = 0f
     private var hitsAtPush = 0
+    private var handSpan = 0.24f
+
+    /** Paso gradual entre bote normal (0) y protegido (1): el balón nunca salta de sitio. */
+    private var shield = 0f
 
     /** Punto ideal del balón al costado de la mano que bota, relativo a los pies. */
     fun dribbleOffset(p: Player, out: Vector3): Vector3 {
-        val shielding = p.input.body
         return out.setZero()
-            .mulAdd(p.right, (if (shielding) 0.34f else SIDE_OFFSET) * p.handSide)
-            .mulAdd(p.forward, if (shielding) 0.40f else FRONT_OFFSET)
+            .mulAdd(p.right, MathUtils.lerp(SIDE_OFFSET, 0.34f, shield) * p.handSide)
+            .mulAdd(p.forward, MathUtils.lerp(FRONT_OFFSET + 0.20f * pace(p), 0.40f, shield))
     }
+
+    /** 0 parado, 1 en sprint: marca la altura, la fuerza y el ritmo del bote. */
+    private fun pace(p: Player) = MathUtils.clamp(p.speed / Player.MAX_SPEED, 0f, 1f)
+
+    private fun pushHeight(p: Player) = MathUtils.lerp(0.72f + 0.20f * pace(p), 0.62f, shield)
+
+    private fun pushSpeed(p: Player) = MathUtils.lerp(4.4f + 1.0f * pace(p), 4.2f, shield)
+
+    private fun handTime(p: Player) = MathUtils.lerp(0.27f - 0.05f * pace(p), 0.20f, shield)
 
     /** Coloca el balón directamente en las manos (saques). */
     fun give(p: Player) {
@@ -72,6 +84,13 @@ class BallHandler(private val world: PhysicsWorld) {
         owner = p
         p.hasDribbled = false
         hold()
+    }
+
+    /** Entrega en mano: el nuevo dueño sale botando sin perder la carrera. */
+    fun handTo(p: Player) {
+        owner = p
+        p.hasDribbled = false
+        enterHand()
     }
 
     fun hold() {
@@ -98,6 +117,7 @@ class BallHandler(private val world: PhysicsWorld) {
         p.hasDribbled = true
         state = BallState.HAND
         startOffset.set(ball.pos).sub(p.pos)
+        handSpan = handTime(p)
         startVelY = MathUtils.clamp(ball.vel.y - p.vel.y, -2f, 3.5f)
         stateTime = 0f
     }
@@ -116,6 +136,8 @@ class BallHandler(private val world: PhysicsWorld) {
             looseTime += dt
             return
         }
+        val goal = if (p.input.body) 1f else 0f
+        shield += MathUtils.clamp(goal - shield, -SHIELD_RATE * dt, SHIELD_RATE * dt)
         when (state) {
             BallState.HELD -> stepHeld(dt, p)
             BallState.HAND -> stepHand(dt, p, foe)
@@ -165,6 +187,31 @@ class BallHandler(private val world: PhysicsWorld) {
                 side = (if (tucked) 0.26f else 0.34f) * p.clutchSide
                 rate = 22f
             }
+            Move.LAYUP -> {
+                // Sube con una mano, del costado a lo más alto.
+                height = LAYUP_HEIGHT
+                front = 0.32f
+                side = 0.12f * p.handSide
+                rate = 13f
+            }
+            Move.HOOK -> {
+                height = HOOK_HEIGHT
+                front = 0.06f
+                side = 0.32f * p.handSide
+                rate = 17f
+            }
+            Move.PASS -> {
+                height = 1.32f
+                front = 0.44f
+                side = 0f
+                rate = 26f
+            }
+            Move.HANDOFF -> {
+                height = 1.02f
+                front = 0.40f
+                side = 0.34f * p.handSide
+                rate = 14f
+            }
             Move.LOB -> {
                 height = 1.95f
                 front = 0.36f
@@ -185,15 +232,16 @@ class BallHandler(private val world: PhysicsWorld) {
         previous.set(ball.pos)
         if (stateTime <= dt * 1.5f) chooseHand(p, foe)
         dribbleOffset(p, ideal)
-        val low = if (p.input.body) 0.72f else PUSH_HEIGHT
-        val u = MathUtils.clamp(stateTime / HAND_TIME, 0f, 1f)
+        val low = pushHeight(p)
+        val span = handSpan
+        val u = MathUtils.clamp(stateTime / span, 0f, 1f)
         val s = u * u * (3f - 2f * u)
         val u2 = u * u
         val u3 = u2 * u
         val y = (2f * u3 - 3f * u2 + 1f) * startOffset.y +
-            (u3 - 2f * u2 + u) * startVelY * HAND_TIME +
+            (u3 - 2f * u2 + u) * startVelY * span +
             (-2f * u3 + 3f * u2) * low +
-            (u3 - u2) * -PUSH_SPEED * HAND_TIME
+            (u3 - u2) * -pushSpeed(p) * span
         placeAround(p, s, y)
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
         if (u >= 1f) pushDown(p)
@@ -232,7 +280,7 @@ class BallHandler(private val world: PhysicsWorld) {
     private fun pushDown(p: Player) {
         val vx = p.vel.x + 0.5f * p.accel.x * RETURN_TIME
         val vz = p.vel.z + 0.5f * p.accel.z * RETURN_TIME
-        ball.vel.set(vx, -PUSH_SPEED, vz)
+        ball.vel.set(vx, -pushSpeed(p), vz)
         ball.omega.set(vz, 0f, -vx).scl(1f / Court.R_BALL)
         hitsAtPush = world.floorHits
         state = BallState.BOUNCE
@@ -244,7 +292,7 @@ class BallHandler(private val world: PhysicsWorld) {
             release()
             return
         }
-        val catchHeight = if (p.input.body) 0.68f else CATCH_HEIGHT
+        val catchHeight = pushHeight(p) - 0.03f
         if (hits == 1 && p.grounded && ball.pos.y >= catchHeight) {
             val dx = ball.pos.x - p.pos.x
             val dz = ball.pos.z - p.pos.z
@@ -266,15 +314,14 @@ class BallHandler(private val world: PhysicsWorld) {
         const val PUMP_TIME = 0.30f
         const val RELEASE_HEIGHT = 2.28f
         private const val DUNK_HEIGHT = 2.44f
-        private const val DUNK_ARM_SWING = 1.8f
+        private const val DUNK_ARM_SWING = 3.4f
         private const val CLUTCH_RELEASE_HEIGHT = 2.24f
         private const val HAND_SWITCH_SPEED = 1.6f
         private const val SIDE_OFFSET = 0.40f
-        private const val FRONT_OFFSET = 0.28f
-        private const val CATCH_HEIGHT = 0.80f
-        private const val PUSH_HEIGHT = 0.82f
-        private const val PUSH_SPEED = 5.0f
-        private const val HAND_TIME = 0.24f
+        private const val FRONT_OFFSET = 0.24f
+        private const val LAYUP_HEIGHT = 2.42f
+        private const val HOOK_HEIGHT = 2.46f
+        private const val SHIELD_RATE = 7f
         private const val RETURN_TIME = 0.33f
         private const val HAND_REACH = 1.30f
         private const val BODY_CLEARANCE = 0.36f

@@ -39,6 +39,12 @@ enum class Move {
     JUMP_SHOT,
     DUNK,
 
+    /** Bandeja en carrera. */
+    LAYUP,
+
+    /** Gancho corto sin carrera bajo el aro. */
+    HOOK,
+
     /** Balón recogido en pleno salto para soltarlo en el descenso. */
     CLUTCH,
 
@@ -47,17 +53,44 @@ enum class Move {
 
     /** En el aire hacia un pase para rematarlo. */
     OOP,
+    PASS,
+
+    /** Ofrece el balón a un compañero que cruza. */
+    HANDOFF,
     CROSSOVER,
     STEP_BACK,
     JAB,
     STEAL,
 
     /** Salto vertical con brazos arriba: tapón o rebote. */
-    BLOCK
+    BLOCK,
+
+    /** Plancha por un balón suelto. */
+    DIVE,
+
+    /** Falta dura: se abraza al rival. */
+    FOUL,
+
+    /** En el asfalto tras perder el equilibrio. */
+    FALLEN
 }
 
 /** Cinemática y acciones de un jugador. Humano e IA comparten exactamente estas leyes. */
-class Player(val index: Int) {
+class Player(val index: Int, val team: Int, var attributes: Attributes = Attributes()) {
+    /** Falso si no juega este partido o ya fue retirado de la cancha. */
+    var active = true
+    var fouls = 0
+    var ejected = false
+
+    /** Rival asignado en defensa. */
+    var mark: Player? = null
+
+    /** Duración de la pulsación de SALTO pendiente de decidir entre salto y falta; -1 = ninguna. */
+    var guardPress = -1f
+
+    /** Un defensor ya tocó el balón en este tiro: el contacto posterior es limpio. */
+    var contested = false
+
     /** Posición de los pies; `y` es la altura de salto. */
     val pos = Vector3()
     val prevPos = Vector3()
@@ -123,12 +156,28 @@ class Player(val index: Int) {
     /** Suela patinando: el cambio de dirección del rival le pilló a contrapié. */
     var slip = 0f
 
+    /** Hacia dónde mira al pasar. */
+    var aimX = 0f
+    var aimZ = 0f
+
     /** Dirección del último impulso explosivo. */
     val burst = Vector3()
 
     val speed: Float get() = sqrt(vel.x * vel.x + vel.z * vel.z)
     val hoopDistance: Float get() = Court.distanceToHoop(pos.x, pos.z)
-    val balanced: Boolean get() = grounded && recovery <= 0f
+    val prone: Boolean get() = move == Move.FALLEN || move == Move.DIVE
+    val balanced: Boolean get() = grounded && recovery <= 0f && !prone
+    val available: Boolean get() = active && !prone
+
+    /** Gesto de tiro con el balón ya en el aire o subiendo. */
+    val shooting: Boolean
+        get() = move == Move.JUMP_SHOT || move == Move.DUNK || move == Move.LAYUP || move == Move.HOOK || move == Move.CLUTCH
+
+    /** Dirección en la que cae o se lanza. */
+    var fallX = 0f
+        private set
+    var fallZ = 1f
+        private set
 
     fun distanceTo(other: Player): Float {
         val dx = other.pos.x - pos.x
@@ -154,6 +203,8 @@ class Player(val index: Int) {
         recovery = 0f
         slip = 0f
         lockLost = 0f
+        guardPress = -1f
+        contested = false
         clutched = false
         wishX = 0f
         wishZ = 0f
@@ -174,7 +225,7 @@ class Player(val index: Int) {
 
     fun jump(next: Move) {
         begin(next)
-        launch(JUMP_SPEED)
+        launch(JUMP_SPEED * attributes.spring)
         vel.x *= PLANT_FACTOR
         vel.z *= PLANT_FACTOR
     }
@@ -182,17 +233,74 @@ class Player(val index: Int) {
     /** Despega en parábola para que el balón llegue sobre el aro justo en el ápice. */
     fun jumpToDunk() {
         begin(Move.DUNK)
-        launch(DUNK_JUMP_SPEED)
+        launch(DUNK_JUMP_SPEED * attributes.spring)
         val d = max(hoopDistance, 1e-3f)
         val k = (d - DUNK_BODY_OFFSET) / d / apexTime
         vel.x = (Court.HOOP_X - pos.x) * k
         vel.z = (Court.HOOP_Z - pos.z) * k
     }
 
+    /** Bandeja: conserva la carrera y llega en el ápice al costado del aro por el que entra. */
+    fun jumpToLayup() {
+        begin(Move.LAYUP)
+        launch(JUMP_SPEED * attributes.spring)
+        val rx = pos.x - Court.HOOP_X
+        val rz = max(pos.z - Court.HOOP_Z, 0.35f)
+        val r = sqrt(rx * rx + rz * rz)
+        val gx = Court.HOOP_X + rx / r * LAYUP_RADIUS
+        val gz = Court.HOOP_Z + rz / r * LAYUP_RADIUS
+        val limit = MathUtils.clamp(speed + 0.6f, 2.2f, 5f)
+        val vx = (gx - pos.x) / apexTime
+        val vz = (gz - pos.z) / apexTime
+        val v = sqrt(vx * vx + vz * vz)
+        val k = if (v > limit) limit / v else 1f
+        vel.x = vx * k
+        vel.z = vz * k
+    }
+
+    /** Gancho rápido: salto corto casi vertical. */
+    fun jumpToHook() {
+        begin(Move.HOOK)
+        launch(HOOK_JUMP_SPEED * attributes.spring)
+        vel.x *= 0.3f
+        vel.z *= 0.3f
+    }
+
+    /** Pierde el equilibrio hacia (dirX, dirZ), unitario, con un empujón extra. */
+    fun fall(dirX: Float, dirZ: Float, push: Float) {
+        begin(Move.FALLEN)
+        fallX = dirX
+        fallZ = dirZ
+        vel.x += dirX * push
+        vel.z += dirZ * push
+        resetAction()
+    }
+
+    /** Plancha horizontal con salida explosiva. */
+    fun dive(dx: Float, dz: Float) {
+        val d = max(sqrt(dx * dx + dz * dz), 0.01f)
+        begin(Move.DIVE)
+        fallX = dx / d
+        fallZ = dz / d
+        vel.x = fallX * DIVE_SPEED
+        vel.z = fallZ * DIVE_SPEED
+        yaw = atan2(fallX, fallZ)
+        updateAxes()
+        resetAction()
+    }
+
+    private fun resetAction() {
+        holdTime = -1f
+        guardPress = -1f
+        slip = 0f
+        recovery = 0f
+        hasDribbled = false
+    }
+
     /** Despega en carrera hacia un balón que viene del tablero. */
     fun jumpToCatch(vx: Float, vz: Float) {
         begin(Move.OOP)
-        launch(DUNK_JUMP_SPEED)
+        launch(DUNK_JUMP_SPEED * attributes.spring)
         vel.x = vx
         vel.z = vz
     }
@@ -207,6 +315,7 @@ class Player(val index: Int) {
         vel.z = (Court.HOOP_Z - pos.z) / d * speed
         pressClock = tapTime + airTime
         holdTime = tapTime + slam
+        optimalAir = slam
     }
 
     fun beginClutch(optimal: Float, side: Float) {
@@ -242,20 +351,38 @@ class Player(val index: Int) {
         slip = max(0f, slip - dt)
         lockLost = max(0f, lockLost - dt)
 
-        if (grounded) stepGround(dt, hasBall, dribbling) else stepAir(dt)
+        when {
+            !grounded -> stepAir(dt)
+            prone -> stepSlide(dt)
+            else -> stepGround(dt, hasBall, dribbling)
+        }
         stepYaw(dt, hasBall, foe, ball, ballLoose)
         constrain()
+    }
+
+    /** Cuerpo contra el asfalto: solo fricción, hasta que se incorpora. */
+    private fun stepSlide(dt: Float) {
+        accel.setZero()
+        val v = speed
+        if (v > 1e-4f) {
+            val k = max(0f, 1f - SLIDE_FRICTION * dt / v)
+            vel.x *= k
+            vel.z *= k
+        }
+        pos.x += vel.x * dt
+        pos.z += vel.z * dt
+        if (moveTime > (if (move == Move.DIVE) DIVE_TIME else FALL_TIME)) begin(Move.NONE)
     }
 
     private fun stepGround(dt: Float, hasBall: Boolean, dribbling: Boolean) {
         var wantX = wishX
         var wantZ = wishZ
         var maxSpeed = if (hasBall) BALL_SPEED else MAX_SPEED
-        var agility = if (dribbling) DRIBBLE_AGILITY else 1f
+        var agility = if (dribbling) DRIBBLE_AGILITY * attributes.agility else 1f
         when {
             move == Move.GATHER || move == Move.PUMP_FAKE -> {
                 // Gather en carrera hacia el aro conserva la inercia (entrada); si no, se planta.
-                if (move == Move.GATHER && drivingToHoop()) agility = 0f
+                if (move == Move.GATHER && attackingRim()) agility = 0f
                 wantX = 0f
                 wantZ = 0f
             }
@@ -264,14 +391,16 @@ class Player(val index: Int) {
                 wantZ = 0f
                 agility = 1f
             }
+            move == Move.PASS || move == Move.HANDOFF || move == Move.LOB -> maxSpeed *= 0.45f
+            move == Move.FOUL -> agility = 1.6f
             recovery > 0f -> {
                 maxSpeed *= 0.35f
                 agility = 0.6f
             }
             input.body && hasBall -> maxSpeed = POST_SPEED
             input.body -> {
-                maxSpeed = STANCE_SPEED
-                agility = STANCE_AGILITY
+                maxSpeed = STANCE_SPEED * attributes.stance
+                agility = STANCE_AGILITY * attributes.stance
             }
         }
         if (slip > 0f) agility = min(agility, SLIP_AGILITY)
@@ -280,7 +409,7 @@ class Player(val index: Int) {
         if ((move == Move.CROSSOVER || move == Move.STEP_BACK) && moveTime < BURST_TIME) {
             val target = if (move == Move.CROSSOVER) CROSS_SPEED else STEP_BACK_SPEED
             val along = vel.dot(burst)
-            val gain = min(BURST_ACCEL * dt, max(0f, target - along))
+            val gain = min(BURST_ACCEL * attributes.agility * dt, max(0f, target - along))
             accel.set(burst).scl(gain / dt)
             vel.mulAdd(burst, gain)
             if (move == Move.STEP_BACK) {
@@ -304,7 +433,7 @@ class Player(val index: Int) {
                 accel.set(ax / dt, 0f, az / dt)
             }
         }
-        brakeAtBounds()
+        brakeAtBounds(hasBall)
         pos.x += vel.x * dt
         pos.z += vel.z * dt
     }
@@ -323,9 +452,21 @@ class Player(val index: Int) {
 
     val canDunk: Boolean get() = hoopDistance < DUNK_RANGE && drivingToHoop()
 
-    private fun brakeAtBounds() {
-        val exitX = if (vel.x > 0f) MAX_X - pos.x else MAX_X + pos.x
-        val exitZ = if (vel.z > 0f) MAX_Z - pos.z else pos.z - MIN_Z
+    /** Se acerca al aro con ritmo desde cualquier ángulo: la carrera se conserva para bandeja o clavada. */
+    fun attackingRim(): Boolean {
+        val d = hoopDistance
+        val v = speed
+        if (d > DRIVE_RANGE || v < LAYUP_MIN_SPEED || pos.z < Court.HOOP_Z - 0.3f) return false
+        return (vel.x * (Court.HOOP_X - pos.x) + vel.z * (Court.HOOP_Z - pos.z)) / (max(d, 0.01f) * v) > LAYUP_AIM_COS
+    }
+
+    /** Con balón nadie pisa la línea; sin él se puede salir a salvar un balón hasta la reja. */
+    private fun brakeAtBounds(hasBall: Boolean) {
+        val maxAbsX = if (hasBall) Court.HALF_WIDTH - LINE_MARGIN else MAX_X
+        val minZ = if (hasBall) LINE_MARGIN else MIN_Z
+        val maxAbsZ = if (hasBall) Court.LENGTH - LINE_MARGIN else MAX_Z
+        val exitX = if (vel.x > 0f) maxAbsX - pos.x else maxAbsX + pos.x
+        val exitZ = if (vel.z > 0f) maxAbsZ - pos.z else pos.z - minZ
         val maxX = sqrt(2f * BOUNDS_BRAKING * exitX.coerceAtLeast(0f))
         val maxZ = sqrt(2f * BOUNDS_BRAKING * exitZ.coerceAtLeast(0f))
         vel.x = MathUtils.clamp(vel.x, -maxX, maxX)
@@ -348,6 +489,7 @@ class Player(val index: Int) {
             vel.y = 0f
             grounded = true
             if (move == Move.BLOCK || move == Move.OOP) begin(Move.NONE)
+            if (move == Move.FALLEN) moveTime = 0f
         }
     }
 
@@ -357,8 +499,19 @@ class Player(val index: Int) {
         var tz = Court.HOOP_Z - pos.z
         var rate = 9f
         when {
-            move == Move.CROSSOVER -> return
-            move == Move.JUMP_SHOT || move == Move.DUNK || move == Move.CLUTCH || move == Move.LOB ||
+            move == Move.CROSSOVER || move == Move.HANDOFF || prone -> return
+            move == Move.LAYUP -> rate = 6f
+            move == Move.PASS && aimX * aimX + aimZ * aimZ > 0.01f -> {
+                tx = aimX
+                tz = aimZ
+                rate = 16f
+            }
+            move == Move.FOUL -> {
+                tx = ball.x - pos.x
+                tz = ball.z - pos.z
+                rate = 16f
+            }
+            move == Move.JUMP_SHOT || move == Move.HOOK || move == Move.DUNK || move == Move.CLUTCH || move == Move.LOB ||
                 move == Move.OOP || move == Move.GATHER ||
                 move == Move.PUMP_FAKE || move == Move.STEP_BACK -> rate = 14f
             hasBall && input.body -> {
@@ -381,13 +534,13 @@ class Player(val index: Int) {
                 tx = ball.x - pos.x
                 tz = ball.z - pos.z
             }
-            !input.lock && moving && speed > 3f && distanceTo(foe) > 3.5f -> {
+            !input.body && moving && speed > 2.6f && sqrt((ball.x - pos.x).let { it * it } + (ball.z - pos.z).let { it * it }) > 3.2f -> {
                 tx = wishX
                 tz = wishZ
             }
             else -> {
-                tx = foe.pos.x - pos.x
-                tz = foe.pos.z - pos.z
+                tx = ball.x - pos.x
+                tz = ball.z - pos.z
             }
         }
         if (tx * tx + tz * tz < 1e-4f) return
@@ -449,9 +602,22 @@ class Player(val index: Int) {
         const val DUNK_BODY_OFFSET = 0.36f
         const val DUNK_RANGE = 2.4f
         private const val DRIVE_RANGE = 3.5f
-        private const val DUNK_MIN_SPEED = 2.5f
+        private const val DUNK_MIN_SPEED = 2.3f
         private const val DUNK_FRONTAL_COS = 0.10f
         private const val DUNK_AIM_COS = 0.80f
+
+        /** Alcance de la bandeja y del gancho, medidos en el despegue. */
+        const val LAYUP_RANGE = 2.9f
+        const val HOOK_RANGE = 1.85f
+        private const val LAYUP_MIN_SPEED = 1.5f
+        private const val LAYUP_AIM_COS = 0.45f
+        private const val LAYUP_RADIUS = 0.78f
+        private const val HOOK_JUMP_SPEED = 3.5f
+        const val FALL_TIME = 1.1f
+        const val DIVE_TIME = 1.15f
+        private const val DIVE_SPEED = 6.6f
+        private const val SLIDE_FRICTION = 5.5f
+        private const val LINE_MARGIN = 0.25f
 
         const val BURST_TIME = 0.18f
         private const val BURST_ACCEL = 24f

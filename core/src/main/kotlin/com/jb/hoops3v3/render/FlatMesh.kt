@@ -173,21 +173,22 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         }
     }
 
-    /** Casco a lo largo de +Z con sección trapezoidal: z, semiancho abajo, semiancho arriba, y abajo, y arriba. */
+    /** Casco a lo largo de +Z con sección trapezoidal: z, semiancho abajo, semiancho arriba, y abajo, y arriba y, opcional, centro en x. */
     fun hull(vararg sections: FloatArray) {
+        fun shift(s: FloatArray) = if (s.size > 5) s[5] else 0f
         fun corner(s: FloatArray, i: Int) = when (i % 4) {
-            0 -> Vector3(-s[1], s[3], s[0])
-            1 -> Vector3(s[1], s[3], s[0])
-            2 -> Vector3(s[2], s[4], s[0])
-            else -> Vector3(-s[2], s[4], s[0])
+            0 -> Vector3(shift(s) - s[1], s[3], s[0])
+            1 -> Vector3(shift(s) + s[1], s[3], s[0])
+            2 -> Vector3(shift(s) + s[2], s[4], s[0])
+            else -> Vector3(shift(s) - s[2], s[4], s[0])
         }
         for (k in 0 until sections.size - 1) {
             val a = sections[k]
             val b = sections[k + 1]
-            val inside = Vector3(0f, (a[3] + a[4] + b[3] + b[4]) / 4, (a[0] + b[0]) / 2)
+            val inside = Vector3((shift(a) + shift(b)) / 2, (a[3] + a[4] + b[3] + b[4]) / 4, (a[0] + b[0]) / 2)
             for (i in 0..3) quadOut(corner(a, i), corner(a, i + 1), corner(b, i + 1), corner(b, i), inside)
         }
-        val middle = Vector3(0f, (sections[0][3] + sections[0][4]) / 2, (sections.first()[0] + sections.last()[0]) / 2)
+        val middle = Vector3(shift(sections[0]), (sections[0][3] + sections[0][4]) / 2, (sections.first()[0] + sections.last()[0]) / 2)
         for (s in arrayOf(sections.first(), sections.last())) quadOut(corner(s, 0), corner(s, 1), corner(s, 2), corner(s, 3), middle)
     }
 
@@ -253,12 +254,15 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
  * Construye un [Model] con las piezas iluminadas fundidas en una sola malla con color por vértice:
  * una llamada de dibujo por objeto, sin importar cuántos colores tenga.
  */
-class FlatModel {
+class FlatModel(rim: Boolean = false) {
+    /** El alfa del vértice indica al shader si la pieza recibe contorno de luz (personajes). */
+    private val rimAlpha = if (rim) 1f else 0f
+
     private val lit = ArrayList<Pair<Color, FlatMesh.() -> Unit>>()
     private val special = ArrayList<Pair<Material, FlatMesh.() -> Unit>>()
 
     fun lit(color: Color, draw: FlatMesh.() -> Unit): FlatModel {
-        lit.add(color to draw)
+        lit.add(Color(color.r, color.g, color.b, rimAlpha) to draw)
         return this
     }
 
