@@ -16,13 +16,17 @@ class PlayerInput {
     var moveX = 0f
     var moveZ = 0f
 
-    /** Botón CUERPO mantenido. */
+    /** Botón CUERPO mantenido (o postura defensiva). */
     var body = false
+
+    /** MARCA mantenida: el desplazamiento defensivo es automático. */
+    var lock = false
 
     fun clear() {
         moveX = 0f
         moveZ = 0f
         body = false
+        lock = false
     }
 }
 
@@ -34,6 +38,15 @@ enum class Move {
     PUMP_FAKE,
     JUMP_SHOT,
     DUNK,
+
+    /** Balón recogido en pleno salto para soltarlo en el descenso. */
+    CLUTCH,
+
+    /** Gesto de pase al tablero. */
+    LOB,
+
+    /** En el aire hacia un pase para rematarlo. */
+    OOP,
     CROSSOVER,
     STEP_BACK,
     JAB,
@@ -69,6 +82,21 @@ class Player(val index: Int) {
     var moveTime = 0f
         private set
 
+    /** Dirección efectiva de marcha: la del stick o la de la marca automática. */
+    var wishX = 0f
+    var wishZ = 0f
+
+    /** Marca perdida tras comerse un cambio de dirección o una finta. */
+    var lockLost = 0f
+
+    /** Instante óptimo de suelta, medido desde el despegue. */
+    var optimalAir = APEX_TIME
+        private set
+    var clutched = false
+        private set
+    var clutchSide = 1f
+        private set
+
     /** Mano que bota: +1 derecha, -1 izquierda. */
     var handSide = 1f
 
@@ -81,6 +109,9 @@ class Player(val index: Int) {
     /** Tiempo desde que se pulsó TIRO y duración real de la pulsación (-1 = dedo abajo). */
     var pressClock = 0f
     var holdTime = -1f
+
+    /** Instante de [pressClock] en que empezó la pulsación vigente (segundo toque en el aire). */
+    var pressBase = 0f
 
     var shotCooldown = 0f
     var feintCooldown = 0f
@@ -122,6 +153,10 @@ class Player(val index: Int) {
         pickupLock = 0f
         recovery = 0f
         slip = 0f
+        lockLost = 0f
+        clutched = false
+        wishX = 0f
+        wishZ = 0f
         yaw = atan2(Court.HOOP_X - x, Court.HOOP_Z - z)
         updateAxes()
     }
@@ -154,6 +189,33 @@ class Player(val index: Int) {
         vel.z = (Court.HOOP_Z - pos.z) * k
     }
 
+    /** Despega en carrera hacia un balón que viene del tablero. */
+    fun jumpToCatch(vx: Float, vz: Float) {
+        begin(Move.OOP)
+        launch(DUNK_JUMP_SPEED)
+        vel.x = vx
+        vel.z = vz
+    }
+
+    /** Balón atrapado en el aire: reconduce el vuelo hacia el aro y clava en el ápice. */
+    fun catchToDunk(tapTime: Float) {
+        begin(Move.DUNK)
+        val slam = max(apexTime, airTime + 0.12f)
+        val d = max(hoopDistance, 1e-3f)
+        val speed = min((d - DUNK_BODY_OFFSET) / (slam - airTime), 5f)
+        vel.x = (Court.HOOP_X - pos.x) / d * speed
+        vel.z = (Court.HOOP_Z - pos.z) / d * speed
+        pressClock = tapTime + airTime
+        holdTime = tapTime + slam
+    }
+
+    fun beginClutch(optimal: Float, side: Float) {
+        begin(Move.CLUTCH)
+        clutched = true
+        optimalAir = optimal
+        clutchSide = side
+    }
+
     /** El dedo se levantó en el mismo instante del despegue: era una finta. */
     fun abortJump() {
         grounded = true
@@ -165,6 +227,8 @@ class Player(val index: Int) {
         grounded = false
         airTime = 0f
         jumpSpeed = speed
+        optimalAir = apexTime
+        clutched = false
         vel.y = speed
     }
 
@@ -176,6 +240,7 @@ class Player(val index: Int) {
         pickupLock = max(0f, pickupLock - dt)
         recovery = max(0f, recovery - dt)
         slip = max(0f, slip - dt)
+        lockLost = max(0f, lockLost - dt)
 
         if (grounded) stepGround(dt, hasBall, dribbling) else stepAir(dt)
         stepYaw(dt, hasBall, foe, ball, ballLoose)
@@ -183,8 +248,8 @@ class Player(val index: Int) {
     }
 
     private fun stepGround(dt: Float, hasBall: Boolean, dribbling: Boolean) {
-        var wantX = input.moveX
-        var wantZ = input.moveZ
+        var wantX = wishX
+        var wantZ = wishZ
         var maxSpeed = if (hasBall) BALL_SPEED else MAX_SPEED
         var agility = if (dribbling) DRIBBLE_AGILITY else 1f
         when {
@@ -282,18 +347,19 @@ class Player(val index: Int) {
             pos.y = 0f
             vel.y = 0f
             grounded = true
-            if (move == Move.BLOCK) begin(Move.NONE)
+            if (move == Move.BLOCK || move == Move.OOP) begin(Move.NONE)
         }
     }
 
     private fun stepYaw(dt: Float, hasBall: Boolean, foe: Player, ball: Vector3, ballLoose: Boolean) {
-        val moving = input.moveX * input.moveX + input.moveZ * input.moveZ > 0.01f
+        val moving = wishX * wishX + wishZ * wishZ > 0.01f
         var tx = Court.HOOP_X - pos.x
         var tz = Court.HOOP_Z - pos.z
         var rate = 9f
         when {
             move == Move.CROSSOVER -> return
-            move == Move.JUMP_SHOT || move == Move.DUNK || move == Move.GATHER ||
+            move == Move.JUMP_SHOT || move == Move.DUNK || move == Move.CLUTCH || move == Move.LOB ||
+                move == Move.OOP || move == Move.GATHER ||
                 move == Move.PUMP_FAKE || move == Move.STEP_BACK -> rate = 14f
             hasBall && input.body -> {
                 // Espalda contra el defensor.
@@ -301,18 +367,23 @@ class Player(val index: Int) {
                 tz = pos.z - foe.pos.z
             }
             hasBall && moving && grounded -> {
-                tx = input.moveX
-                tz = input.moveZ
+                tx = wishX
+                tz = wishZ
                 rate = 8f
             }
             hasBall -> rate = 5f
+            input.body && ballLoose && ball.y > 1f && distanceTo(foe) < 2.5f -> {
+                // Box-out: la espalda contra el rival.
+                tx = pos.x - foe.pos.x
+                tz = pos.z - foe.pos.z
+            }
             ballLoose -> {
                 tx = ball.x - pos.x
                 tz = ball.z - pos.z
             }
-            moving && speed > 3f && distanceTo(foe) > 3.5f -> {
-                tx = input.moveX
-                tz = input.moveZ
+            !input.lock && moving && speed > 3f && distanceTo(foe) > 3.5f -> {
+                tx = wishX
+                tz = wishZ
             }
             else -> {
                 tx = foe.pos.x - pos.x
@@ -389,7 +460,7 @@ class Player(val index: Int) {
 
         private const val BALL_SPEED = 5.2f
         private const val POST_SPEED = 1.9f
-        private const val STANCE_SPEED = 4.3f
+        const val STANCE_SPEED = 4.6f
         private const val DRIVE_ACCEL = 9.0f
         private const val SHOE_FRICTION_ACCEL = 10.5f
         private const val DRIBBLE_AGILITY = 0.75f

@@ -10,9 +10,15 @@ import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
 import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+/** Sección de un [FlatMesh.loft]: altura, semiejes y desplazamiento del centro. */
+class Ring(val y: Float, val rx: Float, val rz: Float, val z: Float = 0f, val x: Float = 0f)
 
 /**
  * Geometría con flat shading real: cada triángulo tiene vértices propios
@@ -113,13 +119,7 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
 
     /** Icosaedro subdividido, escalable por eje. */
     fun icosphere(center: Vector3, scale: Vector3, subdivisions: Int) {
-        val t = (1f + sqrt(5f)) / 2f
-        val p = arrayOf(
-            Vector3(-1f, t, 0f), Vector3(1f, t, 0f), Vector3(-1f, -t, 0f), Vector3(1f, -t, 0f),
-            Vector3(0f, -1f, t), Vector3(0f, 1f, t), Vector3(0f, -1f, -t), Vector3(0f, 1f, -t),
-            Vector3(t, 0f, -1f), Vector3(t, 0f, 1f), Vector3(-t, 0f, -1f), Vector3(-t, 0f, 1f)
-        )
-        p.forEach { it.nor() }
+        val p = icosahedron((1f + sqrt(5f)) / 2f)
         for (f in ICOSAHEDRON.indices step 3) {
             subdivide(p[ICOSAHEDRON[f]], p[ICOSAHEDRON[f + 1]], p[ICOSAHEDRON[f + 2]], subdivisions, center, scale)
         }
@@ -144,6 +144,87 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         subdivide(ab, bc, ca, depth - 1, center, scale)
     }
 
+    /**
+     * Prisma cónico facetado a través de varias secciones a lo largo de +Y.
+     * [square] > 2 aplana los costados; [faces] elige qué caras laterales se emiten (franjas de color).
+     */
+    fun loft(sides: Int, vararg rings: Ring, square: Float = 2f, caps: Boolean = true, faces: (Int) -> Boolean = { true }) {
+        fun point(ring: Ring, i: Int): Vector3 {
+            val a = MathUtils.PI2 * (i + 0.5f) / sides
+            val c = cos(a)
+            val s = sin(a)
+            val x = abs(c).pow(2f / square) * (if (c < 0f) -1f else 1f)
+            val z = abs(s).pow(2f / square) * (if (s < 0f) -1f else 1f)
+            return Vector3(ring.x + x * ring.rx, ring.y, ring.z + z * ring.rz)
+        }
+        for (k in 0 until rings.size - 1) {
+            val a = rings[k]
+            val b = rings[k + 1]
+            val inside = Vector3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+            for (i in 0 until sides) if (faces(i)) quadOut(point(a, i), point(a, i + 1), point(b, i + 1), point(b, i), inside)
+        }
+        if (!caps) return
+        val first = rings.first()
+        val last = rings.last()
+        val middle = Vector3(first.x, (first.y + last.y) / 2, first.z)
+        for (i in 0 until sides) {
+            triOut(Vector3(first.x, first.y, first.z), point(first, i), point(first, i + 1), middle)
+            triOut(Vector3(last.x, last.y, last.z), point(last, i), point(last, i + 1), middle)
+        }
+    }
+
+    /** Casco a lo largo de +Z con sección trapezoidal: z, semiancho abajo, semiancho arriba, y abajo, y arriba. */
+    fun hull(vararg sections: FloatArray) {
+        fun corner(s: FloatArray, i: Int) = when (i % 4) {
+            0 -> Vector3(-s[1], s[3], s[0])
+            1 -> Vector3(s[1], s[3], s[0])
+            2 -> Vector3(s[2], s[4], s[0])
+            else -> Vector3(-s[2], s[4], s[0])
+        }
+        for (k in 0 until sections.size - 1) {
+            val a = sections[k]
+            val b = sections[k + 1]
+            val inside = Vector3(0f, (a[3] + a[4] + b[3] + b[4]) / 4, (a[0] + b[0]) / 2)
+            for (i in 0..3) quadOut(corner(a, i), corner(a, i + 1), corner(b, i + 1), corner(b, i), inside)
+        }
+        val middle = Vector3(0f, (sections[0][3] + sections[0][4]) / 2, (sections.first()[0] + sections.last()[0]) / 2)
+        for (s in arrayOf(sections.first(), sections.last())) quadOut(corner(s, 0), corner(s, 1), corner(s, 2), corner(s, 3), middle)
+    }
+
+    /** Copa de árbol: icosaedro subdividido con los vértices desplazados de forma reproducible. */
+    fun foliage(center: Vector3, radius: Float, seed: Int) {
+        val jitter = { p: Vector3 ->
+            val n = sin(p.x * 12.9f + p.y * 78.2f + p.z * 37.7f + seed) * 43758.547f
+            p.scl(radius * (0.82f + 0.32f * (n - floor(n))))
+        }
+        fun face(a: Vector3, b: Vector3, c: Vector3) =
+            triOut(jitter(Vector3(a)).add(center), jitter(Vector3(b)).add(center), jitter(Vector3(c)).add(center), center)
+        val t = (1f + sqrt(5f)) / 2f
+        val p = icosahedron(t)
+        for (f in ICOSAHEDRON.indices step 3) {
+            val a = p[ICOSAHEDRON[f]]
+            val b = p[ICOSAHEDRON[f + 1]]
+            val c = p[ICOSAHEDRON[f + 2]]
+            val ab = Vector3(a).add(b).nor()
+            val bc = Vector3(b).add(c).nor()
+            val ca = Vector3(c).add(a).nor()
+            face(a, ab, ca)
+            face(b, bc, ab)
+            face(c, ca, bc)
+            face(ab, bc, ca)
+        }
+    }
+
+    private fun icosahedron(t: Float): Array<Vector3> {
+        val p = arrayOf(
+            Vector3(-1f, t, 0f), Vector3(1f, t, 0f), Vector3(-1f, -t, 0f), Vector3(1f, -t, 0f),
+            Vector3(0f, -1f, t), Vector3(0f, 1f, t), Vector3(0f, -1f, -t), Vector3(0f, 1f, -t),
+            Vector3(t, 0f, -1f), Vector3(t, 0f, 1f), Vector3(-t, 0f, -1f), Vector3(-t, 0f, 1f)
+        )
+        p.forEach { it.nor() }
+        return p
+    }
+
     /** Rectángulo horizontal mirando hacia arriba. */
     fun floorRect(x0: Float, z0: Float, x1: Float, z1: Float, y: Float) {
         val a = Vector3(x0, y, z1)
@@ -152,20 +233,6 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         val d = Vector3(x0, y, z0)
         tri(a, b, c)
         tri(a, c, d)
-    }
-
-    /** Arco pintado en el suelo entre dos ángulos (grados, 0 = +X, 90 = +Z). */
-    fun floorArc(cx: Float, cz: Float, radius: Float, width: Float, from: Float, to: Float, segments: Int, y: Float) {
-        val inner = radius - width / 2
-        val outer = radius + width / 2
-        fun point(r: Float, i: Int): Vector3 {
-            val a = (from + (to - from) * i / segments) * MathUtils.degreesToRadians
-            return Vector3(cx + cos(a) * r, y, cz + sin(a) * r)
-        }
-        for (i in 0 until segments) {
-            val below = Vector3(point(radius, i)).add(0f, -1f, 0f)
-            quadOut(point(inner, i), point(outer, i), point(outer, i + 1), point(inner, i + 1), below)
-        }
     }
 
     companion object {

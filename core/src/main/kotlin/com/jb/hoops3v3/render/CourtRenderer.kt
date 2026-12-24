@@ -1,29 +1,45 @@
 package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.Texture
+import com.badlogic.gdx.graphics.VertexAttributes.Usage
 import com.badlogic.gdx.graphics.g3d.Environment
 import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Model
 import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.BlendingAttribute
-import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
+import com.badlogic.gdx.graphics.g3d.attributes.DepthTestAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.IntAttribute
-import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
+import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
+import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
+import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.physics.Court
-import kotlin.math.acos
+import kotlin.math.abs
 
 /** Media cancha 3x3 y su entorno callejero: reja, gradas, farolas y ciudad de fondo. */
-class CourtRenderer : Disposable {
+class CourtRenderer(private val textures: ProceduralTextures) : Disposable {
     private val sceneModel = buildScene()
+    private val floorModel = buildFloor()
     private val glassModel = buildGlass()
+    private val casterModel = buildCasters()
+    private val backWireModel = buildWire(alongX = true, Court.FENCE_BACK_Z)
+    private val sideWireModel = buildWire(alongX = false, Court.FENCE_X)
+    private val frontWireModel = buildWire(alongX = true, Court.FENCE_FRONT_Z)
     private val sideModel = buildSide()
     private val frontModel = buildFront()
 
     private val scene = ModelInstance(sceneModel)
+    private val floor = ModelInstance(floorModel)
     private val glass = ModelInstance(glassModel)
+    private val casters = ModelInstance(casterModel)
+    private val backWire = ModelInstance(backWireModel)
+    private val rightWire = ModelInstance(sideWireModel)
+    private val leftWire = ModelInstance(sideWireModel).apply { transform.setToRotation(Vector3.Y, 180f).setTranslation(0f, 0f, SIDE_CENTER * 2f) }
+    private val frontWire = ModelInstance(frontWireModel)
     private val right = ModelInstance(sideModel)
     private val left = ModelInstance(sideModel).apply { transform.setToRotation(Vector3.Y, 180f).setTranslation(0f, 0f, SIDE_CENTER * 2f) }
     private val front = ModelInstance(frontModel)
@@ -32,29 +48,41 @@ class CourtRenderer : Disposable {
     fun renderOpaque(batch: ModelBatch, environment: Environment) {
         val eye = batch.camera.position
         batch.render(scene, environment)
-        if (eye.x < Court.FENCE_X - CULL_MARGIN) batch.render(right, environment)
-        if (eye.x > -Court.FENCE_X + CULL_MARGIN) batch.render(left, environment)
-        if (eye.z < Court.FENCE_FRONT_Z - CULL_MARGIN) batch.render(front, environment)
+        batch.render(floor, environment)
+        batch.render(backWire, environment)
+        if (eye.x < Court.FENCE_X - CULL_MARGIN) {
+            batch.render(right, environment)
+            batch.render(rightWire, environment)
+        }
+        if (eye.x > -Court.FENCE_X + CULL_MARGIN) {
+            batch.render(left, environment)
+            batch.render(leftWire, environment)
+        }
+        if (eye.z < Court.FENCE_FRONT_Z - CULL_MARGIN && batch.camera.direction.z > -0.2f) {
+            batch.render(front, environment)
+            batch.render(frontWire, environment)
+        }
     }
+
+    /** Aro, tablero y soporte para el mapa de sombras. */
+    fun renderCasters(batch: ModelBatch) = batch.render(casters)
 
     fun renderGlass(batch: ModelBatch, environment: Environment) = batch.render(glass, environment)
 
     override fun dispose() {
         sceneModel.dispose()
+        floorModel.dispose()
         glassModel.dispose()
+        casterModel.dispose()
+        backWireModel.dispose()
+        sideWireModel.dispose()
+        frontWireModel.dispose()
         sideModel.dispose()
         frontModel.dispose()
     }
 
     private fun buildScene(): Model = FlatModel()
         .lit(Palette.APRON) { apron() }
-        .lit(Palette.ASPHALT) {
-            floorRect(-Court.FENCE_X, Court.FENCE_BACK_Z, Court.FENCE_X, Court.FENCE_FRONT_Z, Y_COURT)
-        }
-        .lit(Palette.KEY) {
-            floorRect(-Court.KEY_HALF_WIDTH, 0f, Court.KEY_HALF_WIDTH, Court.KEY_LENGTH, Y_KEY)
-        }
-        .lit(Palette.IVORY) { lines() }
         .lit(Palette.STEEL) {
             support()
             fence(Court.FENCE_BACK_Z)
@@ -62,7 +90,11 @@ class CourtRenderer : Disposable {
         }
         .lit(Palette.RIM) { rim() }
         .lit(Palette.IVORY) { boardFrame() }
-        .part(FlatMesh.emissive(Palette.BUILDING_FAR)) { skyline(-52f, 15, 9f, 7f, 71) }
+        .lit(Palette.TRUNK) { for (i in TREES.indices step 4) trunk(TREES[i], TREES[i + 1], TREES[i + 2]) }
+        .lit(Palette.LEAF) { trees(0f) }
+        .lit(Palette.LEAF_WARM) { trees(1f) }
+        .part(FlatMesh.emissive(Palette.BUILDING_FAR)) { skyline(-66f, 17, 10f, 12f, 71) }
+        .part(FlatMesh.emissive(Palette.BUILDING_MID)) { skyline(-50f, 15, 9f, 6.5f, 47) }
         .part(FlatMesh.emissive(Palette.BUILDING_NEAR)) { skyline(-36f, 13, 8f, 3.5f, 23) }
         .part(FlatMesh.emissive(Palette.WINDOW)) { windows() }
         .part(FlatMesh.emissive(Palette.LAMP)) {
@@ -77,10 +109,6 @@ class CourtRenderer : Disposable {
             val x = Court.FENCE_X
             for (i in 0..6) prism(0f, FENCE_HEIGHT, 0.045f, 0.045f, 5, cx = x, cz = Court.FENCE_BACK_Z + length * i / 6f)
             for (y in RAILS) box(x, y, SIDE_CENTER, 0.05f, 0.05f, length)
-            val wires = (length / WIRE_SPACING).toInt()
-            for (i in 1 until wires) {
-                box(x, FENCE_HEIGHT / 2, Court.FENCE_BACK_Z + length * i / wires, WIRE, FENCE_HEIGHT, WIRE)
-            }
         }
         .lit(Palette.CONCRETE) {
             val x = Court.FENCE_X + 0.75f
@@ -89,59 +117,97 @@ class CourtRenderer : Disposable {
                 box(x + step * 0.7f, h / 2, SIDE_CENTER, 0.7f, h, 7.5f)
             }
         }
-        .lit(Palette.CORAL) { box(Court.FENCE_X + 0.75f, 0.43f, SIDE_CENTER, 0.55f, 0.03f, 7.3f) }
+        .lit(Palette.WOOD) {
+            // Tablones de asiento en cada escalón.
+            for (step in 0..2) {
+                val x = Court.FENCE_X + 0.75f + step * 0.7f
+                for (plank in 0..1) box(x - 0.14f + plank * 0.24f, 0.42f * (step + 1) + 0.025f, SIDE_CENTER, 0.19f, 0.05f, 7.3f)
+            }
+        }
+        .lit(Palette.CORAL) {
+            for (end in -1..1 step 2) box(Court.FENCE_X + 0.395f, 0.21f, SIDE_CENTER + end * 2.4f, 0.02f, 0.20f, 2.0f)
+        }
         .end()
 
     private fun buildFront(): Model = FlatModel().lit(Palette.STEEL) { fence(Court.FENCE_FRONT_Z) }.end()
 
-    private fun buildGlass(): Model {
-        val material = Material(
-            ColorAttribute.createDiffuse(Palette.GLASS),
-            BlendingAttribute(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA, 0.28f),
-            IntAttribute.createCullFace(GL20.GL_NONE)
+    private fun buildFloor(): Model = textured(Material(TextureAttribute.createDiffuse(textures.court))) {
+        val x = Court.FENCE_X
+        // u de -1 a 1: el envoltorio en espejo refleja la mitad izquierda.
+        rect(
+            corner(-x, 0f, Court.FENCE_FRONT_Z, Vector3.Y, -1f, 1f),
+            corner(x, 0f, Court.FENCE_FRONT_Z, Vector3.Y, 1f, 1f),
+            corner(x, 0f, Court.FENCE_BACK_Z, Vector3.Y, 1f, 0f),
+            corner(-x, 0f, Court.FENCE_BACK_Z, Vector3.Y, -1f, 0f)
         )
-        return FlatModel().part(material) {
-            val z = Court.BOARD_Z
-            val a = Vector3(-Court.BOARD_HALF_WIDTH, Court.BOARD_MIN_Y, z)
-            val b = Vector3(Court.BOARD_HALF_WIDTH, Court.BOARD_MIN_Y, z)
-            val c = Vector3(Court.BOARD_HALF_WIDTH, Court.BOARD_MAX_Y, z)
-            val d = Vector3(-Court.BOARD_HALF_WIDTH, Court.BOARD_MAX_Y, z)
-            tri(a, b, c)
-            tri(a, c, d)
-        }.end()
     }
 
-    /** Teselado porque la niebla de libGDX se evalúa por vértice. */
-    private fun FlatMesh.apron() {
-        val cell = 5f
-        for (ix in -14 until 14) {
-            for (iz in -14 until 8) floorRect(ix * cell, iz * cell, (ix + 1) * cell, (iz + 1) * cell, -0.02f)
+    private fun buildGlass(): Model = textured(translucent(textures.board)) {
+        val x = Court.BOARD_HALF_WIDTH
+        val z = Court.BOARD_Z
+        rect(
+            corner(-x, Court.BOARD_MIN_Y, z, Vector3.Z, 0f, 1f),
+            corner(x, Court.BOARD_MIN_Y, z, Vector3.Z, 1f, 1f),
+            corner(x, Court.BOARD_MAX_Y, z, Vector3.Z, 1f, 0f),
+            corner(-x, Court.BOARD_MAX_Y, z, Vector3.Z, 0f, 0f)
+        )
+    }
+
+    /** Paño de malla romboidal entre los postes. */
+    private fun buildWire(alongX: Boolean, at: Float): Model = textured(translucent(textures.chain)) {
+        val a = if (alongX) -Court.FENCE_X else Court.FENCE_FRONT_Z
+        val b = if (alongX) Court.FENCE_X else Court.FENCE_BACK_Z
+        val u = abs(b - a) / LINK
+        val v = FENCE_HEIGHT / LINK
+        val normal = if (alongX) Vector3.Z else Vector3(-1f, 0f, 0f)
+        fun point(t: Float, y: Float, tu: Float, tv: Float) =
+            if (alongX) corner(t, y, at, normal, tu, tv) else corner(at, y, t, normal, tu, tv)
+        rect(point(a, 0f, 0f, 0f), point(b, 0f, u, 0f), point(b, FENCE_HEIGHT, u, v), point(a, FENCE_HEIGHT, 0f, v))
+    }
+
+    private fun buildCasters(): Model = FlatModel().lit(Palette.STEEL) {
+        support()
+        rim()
+        box(0f, (Court.BOARD_MIN_Y + Court.BOARD_MAX_Y) / 2, Court.BOARD_Z, Court.BOARD_HALF_WIDTH * 2f, Court.BOARD_MAX_Y - Court.BOARD_MIN_Y, 0.04f)
+    }.end()
+
+    private fun translucent(texture: Texture) = Material(
+        TextureAttribute.createDiffuse(texture),
+        BlendingAttribute(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA, 1f),
+        DepthTestAttribute(GL20.GL_LEQUAL, false),
+        IntAttribute.createCullFace(GL20.GL_NONE)
+    )
+
+    private fun textured(material: Material, draw: MeshPartBuilder.() -> Unit): Model {
+        val builder = ModelBuilder()
+        builder.begin()
+        val attributes = (Usage.Position or Usage.Normal or Usage.TextureCoordinates).toLong()
+        builder.part("textured", GL20.GL_TRIANGLES, attributes, material).draw()
+        return builder.end()
+    }
+
+    private fun corner(x: Float, y: Float, z: Float, normal: Vector3, u: Float, v: Float) =
+        MeshPartBuilder.VertexInfo().set(Vector3(x, y, z), normal, null, Vector2(u, v))
+
+    /** Terreno exterior alrededor de la losa de la cancha. */
+    private fun FlatMesh.apron() = floorRect(-70f, -75f, 70f, 40f, -0.02f)
+
+    private fun FlatMesh.trunk(x: Float, z: Float, size: Float) = loft(
+        6, Ring(0f, 0.17f * size, 0.17f * size, z, x), Ring(0.5f * size, 0.11f * size, 0.11f * size, z, x),
+        Ring(2.4f * size, 0.07f * size, 0.07f * size, z, x + 0.1f)
+    )
+
+    /** Copas en tres volúmenes; [kind] separa las verdes de las otoñales. */
+    private fun FlatMesh.trees(kind: Float) {
+        for (i in TREES.indices step 4) {
+            if (TREES[i + 3] != kind) continue
+            val x = TREES[i]
+            val z = TREES[i + 1]
+            val s = TREES[i + 2]
+            foliage(Vector3(x, 2.9f * s, z), 1.25f * s, i)
+            foliage(Vector3(x + 0.75f * s, 3.5f * s, z + 0.25f), 0.85f * s, i + 1)
+            foliage(Vector3(x - 0.65f * s, 3.7f * s, z - 0.2f), 0.90f * s, i + 2)
         }
-    }
-
-    private fun FlatMesh.lines() {
-        val w = Court.HALF_WIDTH
-        val l = Court.LENGTH
-        val k = Court.KEY_HALF_WIDTH
-        floorRect(-w, 0f, w, LINE, Y_LINE)
-        floorRect(-w, l - LINE, w, l, Y_LINE)
-        floorRect(-w, 0f, -w + LINE, l, Y_LINE)
-        floorRect(w - LINE, 0f, w, l, Y_LINE)
-
-        floorRect(-k, 0f, -k + LINE, Court.KEY_LENGTH, Y_LINE)
-        floorRect(k - LINE, 0f, k, Court.KEY_LENGTH, Y_LINE)
-        floorRect(-k, Court.KEY_LENGTH - LINE, k, Court.KEY_LENGTH, Y_LINE)
-        floorArc(0f, Court.KEY_LENGTH, Court.FREE_THROW_RADIUS, LINE, 0f, 180f, 28, Y_LINE)
-
-        // Arco de 6.75 m completo hasta la línea de fondo. El borde exterior marca el límite del triple.
-        val r = Court.THREE_POINT_RADIUS - LINE / 2
-        val below = 90f - acos(Court.HOOP_Z / r) * MathUtils.radiansToDegrees
-        floorArc(Court.HOOP_X, Court.HOOP_Z, r, LINE, -below, 180f + below, 72, Y_LINE)
-
-        val nc = Court.NO_CHARGE_RADIUS
-        floorArc(Court.HOOP_X, Court.HOOP_Z, nc, LINE, 0f, 180f, 24, Y_LINE)
-        floorRect(-nc - LINE / 2, Court.BOARD_Z, -nc + LINE / 2, Court.HOOP_Z, Y_LINE)
-        floorRect(nc - LINE / 2, Court.BOARD_Z, nc + LINE / 2, Court.HOOP_Z, Y_LINE)
     }
 
     private fun FlatMesh.support() {
@@ -162,7 +228,6 @@ class CourtRenderer : Disposable {
 
     private fun FlatMesh.boardFrame() {
         rectFrame(-Court.BOARD_HALF_WIDTH, Court.BOARD_MIN_Y, Court.BOARD_HALF_WIDTH, Court.BOARD_MAX_Y, 0.05f, 0.03f)
-        rectFrame(-0.295f, 3.05f, 0.295f, 3.50f, 0.05f, 0.012f)
     }
 
     private fun FlatMesh.rectFrame(x0: Float, y0: Float, x1: Float, y1: Float, t: Float, depth: Float) {
@@ -210,8 +275,6 @@ class CourtRenderer : Disposable {
         val width = Court.FENCE_X * 2f
         for (i in 0..8) prism(0f, FENCE_HEIGHT, 0.045f, 0.045f, 5, cx = -Court.FENCE_X + width * i / 8f, cz = z)
         for (y in RAILS) box(0f, y, z, width, 0.05f, 0.05f)
-        val wires = (width / WIRE_SPACING).toInt()
-        for (i in 1 until wires) box(-Court.FENCE_X + width * i / wires, FENCE_HEIGHT / 2, z, WIRE, FENCE_HEIGHT, WIRE)
     }
 
     private fun FlatMesh.lampPost(x: Float) {
@@ -222,17 +285,18 @@ class CourtRenderer : Disposable {
     }
 
     companion object {
-        private const val LINE = 0.05f
-        private const val Y_COURT = 0f
-        private const val Y_KEY = 0.004f
-        private const val Y_LINE = 0.008f
-
         private const val FENCE_HEIGHT = 3.4f
-        private const val WIRE_SPACING = 0.55f
-        private const val WIRE = 0.012f
+        private const val LINK = 0.17f
         private const val CULL_MARGIN = 0.3f
         private const val SIDE_CENTER = (Court.FENCE_BACK_Z + Court.FENCE_FRONT_Z) / 2f
         private val RAILS = floatArrayOf(0.12f, 1.7f, FENCE_HEIGHT)
+
+        /** x, z, tamaño, tipo de copa. */
+        private val TREES = floatArrayOf(
+            -11.5f, -4.4f, 1.25f, 0f, -6.4f, -5.2f, 1.05f, 1f, -2.9f, -6.0f, 1.2f, 0f, 3.6f, -5.6f, 1.1f, 0f,
+            6.9f, -4.8f, 1.2f, 1f, 11.8f, -4.2f, 1.3f, 0f, -13.4f, 1.5f, 1.2f, 1f, -13.8f, 7.5f, 1.35f, 0f,
+            13.6f, 2.2f, 1.25f, 0f, 14.0f, 8.4f, 1.3f, 1f
+        )
 
         const val LAMP_Y = 6.2f
         const val LAMP_Z = Court.FENCE_BACK_Z - 0.6f

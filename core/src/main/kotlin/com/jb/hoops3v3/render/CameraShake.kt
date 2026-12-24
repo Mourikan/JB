@@ -6,8 +6,10 @@ import kotlin.math.sin
 /** Micro-sacudida de 0.15 s para clavadas y tapones. */
 class CameraShake {
     private var remaining = 0f
+    private var power = 1f
 
-    fun trigger() {
+    fun trigger(power: Float) {
+        this.power = power
         remaining = DURATION
     }
 
@@ -18,7 +20,7 @@ class CameraShake {
     /** Suma el desplazamiento actual a [position]. */
     fun apply(position: Vector3) {
         if (remaining <= 0f) return
-        val strength = remaining / DURATION * AMPLITUDE
+        val strength = remaining / DURATION * AMPLITUDE * power
         val t = DURATION - remaining
         position.add(sin(t * 190f) * strength, sin(t * 240f + 1f) * strength, 0f)
     }

@@ -5,9 +5,9 @@ import com.badlogic.gdx.graphics.Color
 object Palette {
     val HORIZON: Color = Color.valueOf("E87A5D")
     val ZENITH: Color = Color.valueOf("1D2642")
-    val ASPHALT: Color = Color.valueOf("2B3445")
-    val APRON: Color = Color.valueOf("232B3B")
-    val KEY: Color = Color.valueOf("D96B43")
+    val ASPHALT: Color = Color.valueOf("34486F")
+    val APRON: Color = Color.valueOf("283754")
+    val KEY: Color = Color.valueOf("D9603A")
     val IVORY: Color = Color.valueOf("F4F1EA")
     val RIM: Color = Color.valueOf("FF5722")
     val CORAL: Color = Color.valueOf("FF5A36")
@@ -28,11 +28,13 @@ object Palette {
     val GOOD: Color = Color.valueOf("7FD48A")
     val LATE: Color = Color.valueOf("E0483E")
 
-    val AMBIENT = Color(0.42f, 0.46f, 0.62f, 1f)
-    val SUN = Color(0.86f, 0.74f, 0.52f, 1f)
-    const val SUN_X = -0.55f
-    const val SUN_Y = -0.70f
-    const val SUN_Z = -0.45f
+    val TRUNK: Color = Color.valueOf("5A4038")
+    val LEAF: Color = Color.valueOf("5E7A4E")
+    val LEAF_WARM: Color = Color.valueOf("B8743E")
+    val WOOD: Color = Color.valueOf("B07A50")
+    val BUILDING_MID: Color = Color.valueOf("3A324F")
 
-    const val SHADOW_ALPHA = 0.35f
+    val SUN = Color(0.92f, 0.76f, 0.54f, 1f)
+
+    const val SHADOW_ALPHA = 0.55f
 }

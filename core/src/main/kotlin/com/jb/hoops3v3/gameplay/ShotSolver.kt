@@ -2,6 +2,7 @@ package com.jb.hoops3v3.gameplay
 
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
+import com.jb.hoops3v3.physics.BackboardSolver
 import com.jb.hoops3v3.physics.BallBody
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
@@ -19,37 +20,43 @@ import kotlin.math.sqrt
 class ShotSolver {
     private val probe = BallBody()
     private val spinAxis = Vector3()
+    private val base = Vector3()
+    private val bankTarget = Vector3(Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+    private val backboard = BackboardSolver()
+
+    /** El último lanzamiento apuntó al cuadro del tablero. */
+    var banked = false
+        private set
 
     /**
      * Escribe en [ball] el lanzamiento.
      * [timingError] en segundos: negativo = pronto, positivo = tarde.
      * [contest] 0..1: presión del rival con las manos arriba. [contestSide]: signo lateral en que empuja.
+     * [handicap]: exigencia extra del gesto (1 = tiro normal). [drift]: parte de la inercia propia que se lleva el balón.
      */
-    fun launch(ball: BallBody, playerVel: Vector3, timingError: Float, contest: Float, contestSide: Float) {
+    fun launch(
+        ball: BallBody, playerVel: Vector3, timingError: Float, contest: Float, contestSide: Float, handicap: Float = 1f,
+        drift: Float = DRIFT_TRANSFER
+    ) {
         val dx = Court.HOOP_X - ball.pos.x
         val dz = Court.HOOP_Z - ball.pos.z
         val distance = sqrt(dx * dx + dz * dz)
         val heading = if (distance > 1e-3f) atan2(dx, dz) else MathUtils.PI
-        var dirX = sin(heading)
-        var dirZ = cos(heading)
+        val dirX = sin(heading)
+        val dirZ = cos(heading)
+        val hardness = difficulty(distance, contest) * handicap
 
-        val e = timingError * difficulty(distance, contest) / CLEAN_WINDOW
+        val e = timingError * hardness / CLEAN_WINDOW
         val spin = MIN_SPIN + (MAX_SPIN - MIN_SPIN) * exp(-e * e)
         // Backspin: omega = dir x up, de modo que omega x v apunta hacia arriba.
         spinAxis.set(-dirZ, 0f, dirX).scl(spin)
 
-        var angle = (BASE_ANGLE + STEEP_ANGLE * exp(-distance / STEEP_RANGE)) * MathUtils.degreesToRadians
-        var speed = solveSpeed(ball.pos, dirX, dirZ, angle, distance)
+        banked = isBankAngle(ball.pos, distance) && backboard.solve(ball.pos, spinAxis, BANK_Y, bankTarget, base)
+        if (!banked) solveDirect(ball.pos, dirX, dirZ, distance)
 
-        val x = MathUtils.clamp(timingError * difficulty(distance, contest) / Player.APEX_TIME, -1f, 1f)
+        val x = MathUtils.clamp(timingError * hardness / Player.APEX_TIME, -1f, 1f)
         val magnitude = abs(x)
         val deviation = LINEAR_ERROR * magnitude + QUADRATIC_ERROR * magnitude * magnitude
-        if (x < 0f) {
-            speed *= 1f + deviation
-            angle -= FLATTEN_ANGLE * MathUtils.degreesToRadians * magnitude
-        } else {
-            speed *= 1f - deviation
-        }
 
         // Desvío lateral: lo causa el error y lo amplifican la carrera lateral y el punteo.
         val lateralSpeed = playerVel.x * -dirZ + playerVel.z * dirX
@@ -60,19 +67,42 @@ class ShotSolver {
         }
         val sideways = side * LATERAL_ANGLE * MathUtils.degreesToRadians * magnitude *
             (1f + 0.6f * abs(lateralSpeed) + 1.2f * contest)
+
+        val flat = sqrt(base.x * base.x + base.z * base.z)
+        var angle = atan2(base.y, flat)
+        var speed = base.len()
+        if (x < 0f) {
+            speed *= 1f + deviation
+            angle -= FLATTEN_ANGLE * MathUtils.degreesToRadians * magnitude
+        } else {
+            speed *= 1f - deviation
+        }
         val c = cos(sideways)
         val s = sin(sideways)
-        val aimX = dirX * c - dirZ * s
-        dirZ = dirZ * c + dirX * s
-        dirX = aimX
-
+        val aimX = (base.x * c - base.z * s) / max(flat, 1e-4f)
+        val aimZ = (base.z * c + base.x * s) / max(flat, 1e-4f)
         val horizontal = cos(angle) * speed
         ball.vel.set(
-            dirX * horizontal + playerVel.x * DRIFT_TRANSFER,
+            aimX * horizontal + playerVel.x * drift,
             sin(angle) * speed,
-            dirZ * horizontal + playerVel.z * DRIFT_TRANSFER
+            aimZ * horizontal + playerVel.z * drift
         )
         ball.omega.set(spinAxis)
+    }
+
+    /** Media distancia desde 30°-65° respecto al eje del aro: el cuadro da mejor ángulo que el aro. */
+    private fun isBankAngle(from: Vector3, distance: Float): Boolean {
+        if (distance !in BANK_MIN..BANK_MAX) return false
+        val angle = atan2(abs(from.x - Court.HOOP_X), from.z - Court.HOOP_Z) * MathUtils.radiansToDegrees
+        return angle in 30f..65f
+    }
+
+    /** Tiro directo limpio al centro del aro, escrito en [base]. */
+    private fun solveDirect(from: Vector3, dirX: Float, dirZ: Float, distance: Float) {
+        val angle = (BASE_ANGLE + STEEP_ANGLE * exp(-distance / STEEP_RANGE)) * MathUtils.degreesToRadians
+        val speed = solveSpeed(from, dirX, dirZ, angle, distance)
+        val h = cos(angle) * speed
+        base.set(dirX * h, sin(angle) * speed, dirZ * h)
     }
 
     /** Bisección sobre el integrador real (arrastre y Magnus incluidos). */
@@ -117,6 +147,9 @@ class ShotSolver {
         /** Media ventana verde en segundos. */
         fun greenHalf(distance: Float, contest: Float) = BASE_GREEN / difficulty(distance, contest)
 
+        private const val BANK_MIN = 1.4f
+        private const val BANK_MAX = 5.0f
+        private const val BANK_Y = 3.52f
         private const val BASE_GREEN = 0.034f
         private const val MIN_SPIN = 12f
         private const val MAX_SPIN = 18f

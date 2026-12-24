@@ -9,7 +9,7 @@ import kotlin.math.min
 
 /**
  * Joystick flotante a la izquierda y tres botones en arco a la derecha:
- * TIRO/SALTO, FINTA/ROBO y CUERPO. Coordenadas virtuales con y hacia arriba.
+ * TIRO/SALTO, FINTA/ROBO y CUERPO/MARCA, más TABLERO cuando hay carril. Coordenadas virtuales con y hacia arriba.
  */
 class TouchControls(private val session: GameSession) : InputAdapter() {
     var width = 1280f
@@ -25,6 +25,7 @@ class TouchControls(private val session: GameSession) : InputAdapter() {
     val primaryCenter = Vector2()
     val secondaryCenter = Vector2()
     val bodyCenter = Vector2()
+    val boardCenter = Vector2()
 
     private var stickPointer = NONE
     private var primaryPointer = NONE
@@ -45,6 +46,7 @@ class TouchControls(private val session: GameSession) : InputAdapter() {
         primaryCenter.set(edge - 135f, 140f)
         secondaryCenter.set(edge - 312f, 112f)
         bodyCenter.set(edge - 225f, 285f)
+        boardCenter.set(edge - 385f, 246f)
         releaseAll()
     }
 
@@ -72,6 +74,10 @@ class TouchControls(private val session: GameSession) : InputAdapter() {
                 stickKnob.set(x, y)
                 stick.setZero()
             }
+            return true
+        }
+        if (session.aerial.canLob(session.human) && boardCenter.dst(x, y) < SECONDARY_RADIUS * TOUCH_SLOP) {
+            session.pressLob(session.human)
             return true
         }
         // Gana el botón más cercano en proporción a su radio.

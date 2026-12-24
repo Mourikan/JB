@@ -39,6 +39,7 @@ class HoopsGame : ApplicationAdapter() {
         input.moveX = move.x
         input.moveZ = move.y
         input.body = controls.bodyPressed
+        input.lock = controls.bodyPressed
         session.update(dt)
         world.render(dt, session)
         hud.render(session, controls)

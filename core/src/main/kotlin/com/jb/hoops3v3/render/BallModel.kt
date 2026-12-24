@@ -1,51 +1,50 @@
 package com.jb.hoops3v3.render
 
+import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.Texture
+import com.badlogic.gdx.graphics.VertexAttributes.Usage
+import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
+import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
+import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
 import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 
-/** Balón icosaédrico con costuras en relieve. */
+/** Esfera suave con la textura equirrectangular de [ProceduralTextures.ball]. */
 object BallModel {
-    private const val SEGMENTS = 36
-    private const val HALF_WIDTH = 0.0045f
-    private const val SEAM_RADIUS = Court.R_BALL * 1.006f
+    private const val MERIDIANS = 20
+    private const val PARALLELS = 12
 
-    fun build(): Model = FlatModel()
-        .lit(Palette.BALL) {
-            icosphere(Vector3(), Vector3(Court.R_BALL, Court.R_BALL, Court.R_BALL), 2)
+    fun build(texture: Texture): Model {
+        val builder = ModelBuilder()
+        builder.begin()
+        val attributes = (Usage.Position or Usage.Normal or Usage.TextureCoordinates).toLong()
+        val part = builder.part("ball", GL20.GL_TRIANGLES, attributes, Material(TextureAttribute.createDiffuse(texture)))
+        val index = Array(PARALLELS + 1) { j -> ShortArray(MERIDIANS + 1) { i -> part.vertex(vertex(i, j)) } }
+        for (j in 0 until PARALLELS) {
+            for (i in 0 until MERIDIANS) {
+                val a = index[j][i]
+                val b = index[j][i + 1]
+                val c = index[j + 1][i + 1]
+                val d = index[j + 1][i]
+                if (j > 0) part.triangle(a, b, c)
+                if (j < PARALLELS - 1) part.triangle(a, c, d)
+            }
         }
-        .lit(Palette.BALL_SEAM) {
-            seam { a, out -> out.set(cos(a), sin(a), 0f) }
-            seam { a, out -> out.set(0f, sin(a), cos(a)) }
-            // Curvas laterales: círculos menores a cada lado del meridiano.
-            val offset = 0.62f
-            val r = sqrt(1f - offset * offset)
-            seam { a, out -> out.set(offset, sin(a) * r, cos(a) * r) }
-            seam { a, out -> out.set(-offset, sin(a) * r, cos(a) * r) }
-        }
-        .end()
+        return builder.end()
+    }
 
-    private fun FlatMesh.seam(curve: (Float, Vector3) -> Unit) {
-        val here = Vector3()
-        val next = Vector3()
-        val left = Array(SEGMENTS) { Vector3() }
-        val right = Array(SEGMENTS) { Vector3() }
-        for (i in 0 until SEGMENTS) {
-            val a = MathUtils.PI2 * i / SEGMENTS
-            curve(a, here)
-            curve(a + 0.01f, next)
-            val side = next.sub(here).crs(here).nor().scl(HALF_WIDTH)
-            left[i].set(here).scl(SEAM_RADIUS).add(side)
-            right[i].set(here).scl(SEAM_RADIUS).sub(side)
-        }
-        val origin = Vector3()
-        for (i in 0 until SEGMENTS) {
-            val j = (i + 1) % SEGMENTS
-            quadOut(left[i], left[j], right[j], right[i], origin)
-        }
+    private fun vertex(i: Int, j: Int): MeshPartBuilder.VertexInfo {
+        val u = i / MERIDIANS.toFloat()
+        val v = j / PARALLELS.toFloat()
+        val lon = u * MathUtils.PI2
+        val lat = v * MathUtils.PI
+        val n = Vector3(sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon))
+        return MeshPartBuilder.VertexInfo().set(Vector3(n).scl(Court.R_BALL), n, null, Vector2(u, v))
     }
 }

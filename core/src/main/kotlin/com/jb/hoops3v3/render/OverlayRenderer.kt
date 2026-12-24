@@ -12,7 +12,6 @@ import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
-import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.NetPhysics
 import kotlin.math.abs
@@ -46,9 +45,9 @@ class OverlayRenderer : Disposable {
         gl.glDepthMask(false)
 
         renderer.begin(camera.combined, GL20.GL_TRIANGLES)
-        shadow(humanPos.x, humanPos.z, 0.42f, 0.30f, session.human.yaw, humanPos.y, 0.014f)
-        shadow(rivalPos.x, rivalPos.z, 0.42f, 0.30f, session.rival.yaw, rivalPos.y, 0.017f)
-        shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.15f, Court.R_BALL * 1.15f, 0f, ballPos.y - Court.R_BALL, 0.020f)
+        shadow(humanPos.x, humanPos.z, 0.52f, 0.40f, session.human.yaw, humanPos.y, 0.014f)
+        shadow(rivalPos.x, rivalPos.z, 0.52f, 0.40f, session.rival.yaw, rivalPos.y, 0.017f)
+        shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
         ring(humanPos.x, humanPos.z, 0.47f, 0.53f, ink(Palette.CORAL, 0.85f))
         if (session.landingVisible) landingMarker(session)
         trail(camera)
@@ -70,7 +69,8 @@ class OverlayRenderer : Disposable {
     /** Se dibuja lo último, sin prueba de profundidad: siempre legible. */
     fun renderShotBar(camera: Camera, session: GameSession, humanPos: Vector3) {
         val p = session.human
-        if (!session.hasBall(p) || p.grounded || (p.move != Move.JUMP_SHOT && p.move != Move.DUNK)) return
+        if (!session.hasBall(p) || p.grounded || session.aerial.lob != null) return
+        if (p.move != Move.JUMP_SHOT && p.move != Move.DUNK && p.move != Move.CLUTCH) return
         val gl = Gdx.gl
         gl.glDisable(GL20.GL_DEPTH_TEST)
         gl.glDisable(GL20.GL_CULL_FACE)
@@ -82,11 +82,12 @@ class OverlayRenderer : Disposable {
         axisV.set(axisU).crs(camera.direction).nor()
         center.set(humanPos).add(0f, 1.25f, 0f)
         val flight = 2f * p.apexTime
-        val half = if (p.move == Move.DUNK) GameSession.DUNK_GREEN else ShotSolver.greenHalf(p.hoopDistance, session.contestOn(p))
+        val half = session.greenHalf(p) / flight
+        val sweet = (if (p.move == Move.DUNK) p.apexTime else p.optimalAir) / flight
         val progress = MathUtils.clamp((p.pressClock - GameSession.TAP_TIME) / flight, 0f, 1f)
         bar(0f, 1f, 0.88f, 1.00f, ink(GREY, 0.55f))
-        bar(0.5f - half / flight, 0.5f + half / flight, 0.86f, 1.02f, ink(Palette.GOOD, 0.95f))
-        val inside = abs(progress - 0.5f) <= half / flight
+        bar(sweet - half, sweet + half, 0.86f, 1.02f, ink(Palette.GOOD, 0.95f))
+        val inside = abs(progress - sweet) <= half
         bar(progress - 0.012f, progress + 0.012f, 0.82f, 1.07f, ink(if (inside) Color.WHITE else Palette.IVORY, 1f))
         renderer.end()
     }
@@ -116,13 +117,15 @@ class OverlayRenderer : Disposable {
         )
     }
 
-    /** Polígono plano que encoge con la altura: su tamaño y separación del objeto dan la profundidad. */
+    /** Sombra de contacto difusa que encoge con la altura: su tamaño y separación del objeto dan la profundidad. */
     private fun shadow(x: Float, z: Float, rx: Float, rz: Float, yaw: Float, height: Float, y: Float) {
         val scale = 1f / (1f + 0.28f * height.coerceAtLeast(0f))
         val c = cos(yaw)
         val s = sin(yaw)
         for (i in 0 until SHADOW_SIDES) {
+            shadowColor.a = Palette.SHADOW_ALPHA * scale
             vertex(x, y, z, shadowColor)
+            shadowColor.a = 0f
             for (k in 0..1) {
                 val t = MathUtils.PI2 * (i + k) / SHADOW_SIDES
                 val lx = cos(t) * rx * scale
@@ -251,7 +254,7 @@ class OverlayRenderer : Disposable {
         const val RING_SIDES = 28
         const val RING_Y = 0.024f
         const val HALO_SIDES = 16
-        const val POOL_Y = 0.011f
+        const val POOL_Y = 0.008f
         const val CORD_HALF_WIDTH = 0.006f
         const val TRAIL = 14
         const val TRAIL_INTERVAL = 1f / 60f

@@ -18,6 +18,10 @@ class PhysicsWorld {
     var hoopHits = 0
         private set
 
+    /** Contador monótono de impactos solo contra el tablero. */
+    var boardHits = 0
+        private set
+
     private val normal = Vector3()
     private val arm = Vector3()
     private val tangent = Vector3()
@@ -37,6 +41,13 @@ class PhysicsWorld {
         }
         ball.integrateOrientation(dt)
         net.step(dt, ball, ballFree)
+    }
+
+    /** Sub-paso reducido para predecir trayectorias: mismo integrador y tablero, sin red ni suelo. */
+    fun stepProbe(dt: Float, withRim: Boolean) {
+        ball.integrate(dt)
+        collideBackboard()
+        if (withRim) collideRim()
     }
 
     private fun collideFloor(dt: Float) {
@@ -62,7 +73,10 @@ class PhysicsWorld {
         val p = ball.pos
         val cx = MathUtils.clamp(p.x, -Court.BOARD_HALF_WIDTH, Court.BOARD_HALF_WIDTH)
         val cy = MathUtils.clamp(p.y, Court.BOARD_MIN_Y, Court.BOARD_MAX_Y)
-        if (collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, BOARD_E, BOARD_MU)) hoopHits++
+        if (collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, BOARD_E, BOARD_MU)) {
+            hoopHits++
+            boardHits++
+        }
     }
 
     private fun collideRim() {

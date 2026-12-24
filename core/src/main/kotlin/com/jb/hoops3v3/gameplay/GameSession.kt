@@ -24,6 +24,7 @@ class GameSession(seed: Int = 1) {
     val feedback = Feedback()
     private val detector = ScoreDetector()
     private val solver = ShotSolver()
+    val aerial = AerialMoves(this, world)
     private val ai = OneVsOneAI(this, rival, human, seed)
 
     /** Fracción entre los dos últimos sub-pasos, para interpolar el render. */
@@ -43,6 +44,7 @@ class GameSession(seed: Int = 1) {
     private var shotValue = 1
     private var takeoffDistance = 0f
     private var shotIsDunk = false
+    private var shotIsOop = false
     private var hoopHitsSeen = 0
     private var floorHitsSeen = 0
     private var biteAnnounced = false
@@ -87,16 +89,21 @@ class GameSession(seed: Int = 1) {
 
     /** TIRO con balón; SALTO sin él. */
     fun pressPrimary(p: Player) {
+        if (!p.grounded && hasBall(p)) {
+            if (pressClutch(p)) p.pressBase = p.pressClock
+            return
+        }
         if (!playing || !p.balanced) return
         if (hasBall(p)) {
-            val busy = p.move == Move.GATHER || p.move == Move.PUMP_FAKE || p.move == Move.JUMP_SHOT || p.move == Move.DUNK
+            val busy = p.move == Move.GATHER || p.move == Move.PUMP_FAKE || p.move == Move.LOB
             if (busy || p.shotCooldown > 0f) return
             handler.hold()
             p.begin(Move.GATHER)
             p.pressClock = 0f
+            p.pressBase = 0f
             p.holdTime = -1f
             biteAnnounced = false
-        } else if (p.move == Move.NONE) {
+        } else if (p.move == Move.NONE && !aerial.tryOop(p)) {
             p.jump(Move.BLOCK)
         }
     }
@@ -106,20 +113,37 @@ class GameSession(seed: Int = 1) {
         if (!hasBall(p) || p.holdTime >= 0f) return
         when (p.move) {
             Move.GATHER -> p.holdTime = max(held, 0f)
-            Move.JUMP_SHOT, Move.DUNK -> {
-                if (held < TAP_TIME && p.airTime < 0.035f) {
+            Move.JUMP_SHOT, Move.DUNK, Move.CLUTCH -> {
+                if (held < TAP_TIME && p.airTime < 0.035f && p.move != Move.CLUTCH) {
                     p.abortJump()
                     startPumpFake(p)
                 } else {
-                    p.holdTime = max(held, 0f)
+                    p.holdTime = p.pressBase + max(held, 0f)
                 }
             }
             else -> Unit
         }
     }
 
+    /** Segundo toque de TIRO o FINTA en el aire: rectifica (double-clutch). */
+    fun pressClutch(p: Player): Boolean {
+        if (!playing || !hasBall(p) || !aerial.clutch(p, foeOf(p))) return false
+        p.holdTime = -1f
+        if (p === human) feedback.show("RECTIFICA", Tone.NEUTRAL)
+        return true
+    }
+
+    /** TABLERO: autopase contra el cuadro. */
+    fun pressLob(p: Player) {
+        if (playing) aerial.beginLob(p)
+    }
+
     /** FINTA con balón; ROBO sin él. */
     fun pressSecondary(p: Player) {
+        if (!p.grounded) {
+            pressClutch(p)
+            return
+        }
         if (!playing || !p.balanced || p.move != Move.NONE) return
         if (!hasBall(p)) {
             p.begin(Move.STEAL)
@@ -158,8 +182,46 @@ class GameSession(seed: Int = 1) {
         val d = foeOf(attacker)
         if (!d.grounded || d.distanceTo(attacker) > 2.4f) return
         if (d.vel.x * dirX + d.vel.z * dirZ > -0.7f) return
-        d.slip = if (d.input.body) 0.16f else 0.40f
+        slide(d)
         if (attacker === human) feedback.show("FINTA", Tone.GOOD)
+    }
+
+    private fun slide(d: Player) {
+        d.slip = if (d.input.body) 0.30f else 0.40f
+        d.lockLost = 0.40f
+    }
+
+    /**
+     * MARCA: decide hacia dónde quiere ir el defensor; velocidad, inercia y patinazos los pone [Player].
+     * El stick sigue sesgando la posición para anticipar.
+     */
+    private fun steer(p: Player) {
+        p.wishX = p.input.moveX
+        p.wishZ = p.input.moveZ
+        if (!p.input.lock || hasBall(p) || match.phase != Phase.LIVE) return
+        val foe = foeOf(p)
+        val boxingOut = handler.state == BallState.LOOSE && world.ball.pos.y > 1.6f && aerial.lob == null
+        if (!hasBall(foe) && !boxingOut) return
+        if (p.lockLost > 0f) {
+            p.wishX *= 0.4f
+            p.wishZ *= 0.4f
+            return
+        }
+        val hx = Court.HOOP_X - foe.pos.x
+        val hz = Court.HOOP_Z - foe.pos.z
+        val d = max(sqrt(hx * hx + hz * hz), 0.01f)
+        val gap = if (boxingOut) BOX_OUT_GAP else min(LOCK_GAP, d * 0.6f)
+        val wx = foe.vel.x + (foe.pos.x + foe.vel.x * LOCK_LEAD + hx / d * gap - p.pos.x) * LOCK_GAIN
+        val wz = foe.vel.z + (foe.pos.z + foe.vel.z * LOCK_LEAD + hz / d * gap - p.pos.z) * LOCK_GAIN
+        var x = wx / Player.STANCE_SPEED + p.input.moveX * LOCK_STICK
+        var z = wz / Player.STANCE_SPEED + p.input.moveZ * LOCK_STICK
+        val length = sqrt(x * x + z * z)
+        if (length > 1f) {
+            x /= length
+            z /= length
+        }
+        p.wishX = if (length < 0.04f) 0f else x
+        p.wishZ = if (length < 0.04f) 0f else z
     }
 
     // ---------------------------------------------------------------- simulación
@@ -175,12 +237,15 @@ class GameSession(seed: Int = 1) {
         val loose = handler.state == BallState.LOOSE
         for (p in players) {
             val mine = hasBall(p)
+            steer(p)
             p.step(dt, mine, mine && handler.dribbling, foeOf(p), ball.pos, loose)
         }
         resolveBodies()
         handler.step(dt, handler.owner?.let { foeOf(it) })
         for (p in players) stepMove(p, dt)
         for (p in players) tryBlock(p)
+        for (p in players) if (aerial.stepCatch(p)) finishCatch(p)
+        aerial.step(dt)
         world.step(dt, handler.ballFree)
         if (handler.state == BallState.LOOSE) stepLooseBall() else landingVisible = false
         stepRules()
@@ -201,12 +266,13 @@ class GameSession(seed: Int = 1) {
                 }
                 if (p.moveTime >= BallHandler.PUMP_TIME) finishWithBall(p)
             }
-            Move.JUMP_SHOT, Move.DUNK -> stepAirShot(p, dt)
+            Move.JUMP_SHOT, Move.DUNK, Move.CLUTCH -> stepAirShot(p, dt)
+            Move.LOB -> if (p.moveTime >= AerialMoves.LOB_GESTURE) stepLob(p)
             Move.CROSSOVER -> if (p.moveTime > 0.22f) p.begin(Move.NONE)
             Move.STEP_BACK -> if (p.moveTime > 0.32f) p.begin(Move.NONE)
             Move.JAB -> if (p.moveTime > 0.28f) p.begin(Move.NONE)
             Move.STEAL -> stepSteal(p)
-            Move.NONE, Move.BLOCK -> Unit
+            Move.NONE, Move.BLOCK, Move.OOP -> Unit
         }
     }
 
@@ -214,6 +280,43 @@ class GameSession(seed: Int = 1) {
         p.begin(Move.PUMP_FAKE)
         p.shotCooldown = PUMP_COOLDOWN
         p.holdTime = -1f
+        // El defensor que se abalanzaba con el impulso cambiado también patina.
+        val d = foeOf(p)
+        val dx = p.pos.x - d.pos.x
+        val dz = p.pos.z - d.pos.z
+        val gap = max(sqrt(dx * dx + dz * dz), 0.01f)
+        if (d.grounded && gap < 2.2f && (d.vel.x * dx + d.vel.z * dz) / gap > 0.8f) slide(d)
+    }
+
+    private fun stepLob(p: Player) {
+        p.begin(Move.NONE)
+        if (!hasBall(p)) return
+        if (!aerial.throwLob(p)) {
+            handler.resume()
+            return
+        }
+        handler.release()
+        detector.reset()
+        shooter = null
+        shotValue = 1
+        shotIsDunk = false
+        shotIsOop = false
+        shotLive = false
+        shotPending = false
+        trail = true
+        hoopHitsSeen = world.hoopHits
+        floorHitsSeen = world.floorHits
+        p.pickupLock = 0.35f
+        if (p === human) feedback.show("TABLERO", Tone.NEUTRAL)
+    }
+
+    /** Alguien atrapó el pase en el aire: de ahí directo a la clavada. */
+    private fun finishCatch(p: Player) {
+        if (p.index != match.possession) match.onSecured(p)
+        handler.secure(p)
+        takeoffDistance = p.hoopDistance
+        p.catchToDunk(TAP_TIME)
+        landingVisible = false
     }
 
     private fun finishWithBall(p: Player) {
@@ -234,8 +337,10 @@ class GameSession(seed: Int = 1) {
         }
         if (!hasBall(p)) return
         p.pressClock += dt
-        if (p.holdTime >= 0f && p.pressClock >= p.holdTime) {
-            val error = p.holdTime - TAP_TIME - p.apexTime
+        val error = p.holdTime - TAP_TIME - (if (p.move == Move.DUNK) p.apexTime else p.optimalAir)
+        // Soltar muy pronto deja un instante para el segundo toque que rectifica en el aire.
+        val grace = if (p.move != Move.CLUTCH && !p.clutched && error < -RETAP_ERROR) RETAP_TIME else 0f
+        if (p.holdTime >= 0f && p.pressClock >= p.holdTime + grace) {
             if (p.move == Move.DUNK) releaseDunk(p, error) else releaseShot(p, error)
         } else if (p.move == Move.DUNK && p.vel.y < 0f && touchesRim()) {
             // Bajó con el balón en la mano: el aro se lo arranca.
@@ -261,6 +366,12 @@ class GameSession(seed: Int = 1) {
         return if (d >= CONTEST_RANGE) 0f else MathUtils.clamp((CONTEST_RANGE - d) / 0.6f, 0f, 1f)
     }
 
+    private fun handicap(p: Player) = if (p.move == Move.CLUTCH) AerialMoves.CLUTCH_DIFFICULTY else 1f
+
+    /** Media ventana verde del tiro en curso, en segundos. */
+    fun greenHalf(p: Player): Float =
+        if (p.move == Move.DUNK) DUNK_GREEN else ShotSolver.greenHalf(p.hoopDistance, contestOn(p)) / handicap(p)
+
     private fun contestSide(p: Player): Float {
         val foe = foeOf(p)
         val dx = Court.HOOP_X - p.pos.x
@@ -271,8 +382,13 @@ class GameSession(seed: Int = 1) {
 
     private fun releaseShot(p: Player, error: Float) {
         val contest = contestOn(p)
-        val green = ShotSolver.greenHalf(takeoffDistance, contest)
-        solver.launch(world.ball, p.vel, error, contest, contestSide(p))
+        val green = greenHalf(p)
+        if (p.move == Move.CLUTCH) {
+            // El gesto de muñeca cancela la inercia: exige más timing, pero clavado entra siempre.
+            solver.launch(world.ball, p.vel, error, contest, contestSide(p), handicap(p), drift = 0f)
+        } else {
+            solver.launch(world.ball, p.vel, error, contest, contestSide(p))
+        }
         startShot(p, dunk = false)
         trail = abs(error) <= green
         if (p === human) announceTiming(error, green)
@@ -286,12 +402,19 @@ class GameSession(seed: Int = 1) {
         val above = ball.pos.y - Court.HOOP_Y
         if (above > 0.10f && d < 0.8f) {
             // Hacia abajo con fuerza. La muñeca solo corrige lo que da tiempo: pronto o tarde pega en el aro.
-            val wanted = d * DUNK_SPEED / above
+            val oop = aerial.lob?.catcherId == p.index
+            val slam = if (oop) OOP_DUNK_SPEED else DUNK_SPEED
+            val wanted = d * slam / above
             val k = if (d > 1e-4f) min(wanted, DUNK_WRIST_SPEED) / d else 0f
-            ball.vel.set(dx * k, -DUNK_SPEED, dz * k)
+            // Soltada antes de tiempo, el brazo aún no está extendido: se queda corta y pega en el aro.
+            val short = if (error < -RETAP_ERROR) EARLY_DUNK_LIFT else 0f
+            ball.vel.set(dx * k * (1f - short), -slam * (1f - 0.5f * short), dz * k * (1f - short))
+            if (short > 0f) ball.vel.mulAdd(p.forward, -EARLY_DUNK_KICK)
             ball.omega.set(-p.right.x, 0f, -p.right.z).scl(8f)
             startShot(p, dunk = true)
+            shotIsOop = oop
             trail = true
+            if (oop) return
         } else {
             solver.launch(ball, p.vel, error * 0.5f, contestOn(p), contestSide(p))
             startShot(p, dunk = false)
@@ -314,6 +437,7 @@ class GameSession(seed: Int = 1) {
         shooter = p
         shotValue = ScoreDetector.valueFrom(takeoffDistance)
         shotIsDunk = dunk
+        shotIsOop = false
         shotLive = true
         shotPending = true
         trail = false
@@ -425,7 +549,7 @@ class GameSession(seed: Int = 1) {
         if (p.move != Move.BLOCK || p.grounded) return
         val foe = foeOf(p)
         val ball = world.ball
-        val inHands = hasBall(foe) && !foe.grounded && (foe.move == Move.JUMP_SHOT || foe.move == Move.DUNK)
+        val inHands = hasBall(foe) && !foe.grounded && (foe.move == Move.JUMP_SHOT || foe.move == Move.DUNK || foe.move == Move.CLUTCH)
         val inFlight = handler.state == BallState.LOOSE && shotLive && shooter === foe
         if (!inHands && !inFlight) return
         if (inFlight && ball.vel.y < 0f && ball.pos.y > 2.8f &&
@@ -483,6 +607,10 @@ class GameSession(seed: Int = 1) {
         shotLive = false
         when {
             points == 0 -> feedback.show("NO VALE", Tone.NEUTRAL)
+            shotIsOop && shotPending -> {
+                feedback.show("ALLEY-OOP +$points", tone)
+                feedback.shake(1.7f)
+            }
             shotIsDunk && shotPending -> {
                 feedback.show("CLAVADA +$points", tone)
                 feedback.shake()
@@ -570,6 +698,7 @@ class GameSession(seed: Int = 1) {
         shotPending = false
         trail = false
         landingVisible = false
+        aerial.reset()
         ai.reset()
     }
 
@@ -580,6 +709,16 @@ class GameSession(seed: Int = 1) {
         private const val FEINT_COOLDOWN = 0.5f
         private const val CONTEST_RANGE = 1.3f
         private const val DUNK_SPEED = 6.5f
+        private const val EARLY_DUNK_LIFT = 0.8f
+        private const val EARLY_DUNK_KICK = 2.6f
+        private const val RETAP_ERROR = 0.12f
+        private const val RETAP_TIME = 0.14f
+        private const val OOP_DUNK_SPEED = 8.0f
+        private const val LOCK_GAP = 1.15f
+        private const val LOCK_LEAD = 0.10f
+        private const val LOCK_GAIN = 5f
+        private const val LOCK_STICK = 0.35f
+        private const val BOX_OUT_GAP = 0.70f
         private const val DUNK_WRIST_SPEED = 3.0f
         private const val GOALTEND_RADIUS = 1.2f
 

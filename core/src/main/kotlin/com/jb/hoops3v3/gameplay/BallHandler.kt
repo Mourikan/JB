@@ -157,6 +157,19 @@ class BallHandler(private val world: PhysicsWorld) {
                 side = 0f
                 rate = 18f
             }
+            Move.CLUTCH -> {
+                // Retracción: abajo y al costado, fuera del alcance del taponador; luego muñeca.
+                val tucked = p.airTime < p.optimalAir - 0.17f
+                height = if (tucked) 1.22f else CLUTCH_RELEASE_HEIGHT
+                front = if (tucked) 0.20f else 0.30f
+                side = (if (tucked) 0.26f else 0.34f) * p.clutchSide
+                rate = 22f
+            }
+            Move.LOB -> {
+                height = 1.95f
+                front = 0.36f
+                rate = 22f
+            }
             Move.JAB -> side = 0.26f * p.jabSide
             else -> if (!p.grounded) height = 1.9f
         }
@@ -170,11 +183,7 @@ class BallHandler(private val world: PhysicsWorld) {
 
     private fun stepHand(dt: Float, p: Player, foe: Player?) {
         previous.set(ball.pos)
-        if (p.input.body && foe != null && stateTime <= dt * 1.5f) {
-            // Protegiendo: el balón va a la mano lejana al defensor.
-            val lateral = (foe.pos.x - p.pos.x) * p.right.x + (foe.pos.z - p.pos.z) * p.right.z
-            if (lateral * p.handSide > 0.15f) p.handSide = -p.handSide
-        }
+        if (stateTime <= dt * 1.5f) chooseHand(p, foe)
         dribbleOffset(p, ideal)
         val low = if (p.input.body) 0.72f else PUSH_HEIGHT
         val u = MathUtils.clamp(stateTime / HAND_TIME, 0f, 1f)
@@ -188,6 +197,21 @@ class BallHandler(private val world: PhysicsWorld) {
         placeAround(p, s, y)
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
         if (u >= 1f) pushDown(p)
+    }
+
+    /** Protegiendo, la mano lejana al defensor; en marcha, la del lado hacia el que se ataca. */
+    private fun chooseHand(p: Player, foe: Player?) {
+        if (p.input.body && foe != null) {
+            val lateral = (foe.pos.x - p.pos.x) * p.right.x + (foe.pos.z - p.pos.z) * p.right.z
+            if (lateral * p.handSide > 0.15f) p.handSide = -p.handSide
+            return
+        }
+        val hx = Court.HOOP_X - p.pos.x
+        val hz = Court.HOOP_Z - p.pos.z
+        val d = sqrt(hx * hx + hz * hz)
+        if (d < 0.5f) return
+        val lateral = (p.vel.x * -hz + p.vel.z * hx) / d
+        if (lateral * p.handSide < -HAND_SWITCH_SPEED) p.handSide = -p.handSide
     }
 
     /** Interpola hacia [ideal] rodeando el cuerpo por delante si el camino lo atraviesa. */
@@ -243,6 +267,8 @@ class BallHandler(private val world: PhysicsWorld) {
         const val RELEASE_HEIGHT = 2.28f
         private const val DUNK_HEIGHT = 2.44f
         private const val DUNK_ARM_SWING = 1.8f
+        private const val CLUTCH_RELEASE_HEIGHT = 2.24f
+        private const val HAND_SWITCH_SPEED = 1.6f
         private const val SIDE_OFFSET = 0.40f
         private const val FRONT_OFFSET = 0.28f
         private const val CATCH_HEIGHT = 0.80f

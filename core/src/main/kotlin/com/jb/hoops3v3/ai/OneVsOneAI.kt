@@ -53,6 +53,9 @@ class OneVsOneAI(
     private var planLimit = 0.6f
     private var driveSide = 1f
     private var jabPending = false
+    private var clutchDecided = false
+    private var lobChecked = false
+    private var oopTicks = 0
 
     // Defensa.
     private var cueHandled = false
@@ -105,7 +108,7 @@ class OneVsOneAI(
             now.vx += foe.right.x * foe.jabSide * JAB_ILLUSION
             now.vz += foe.right.z * foe.jabSide * JAB_ILLUSION
         }
-        now.raising = foe.move == Move.GATHER || foe.move == Move.PUMP_FAKE || foe.move == Move.JUMP_SHOT || foe.move == Move.DUNK
+        now.raising = foe.move == Move.CLUTCH || foe.move == Move.GATHER || foe.move == Move.PUMP_FAKE || foe.move == Move.JUMP_SHOT || foe.move == Move.DUNK
         now.airborne = !foe.grounded
         now.exposed = session.handler.owner === foe && session.handler.exposed
         now.shielding = foe.input.body
@@ -130,7 +133,12 @@ class OneVsOneAI(
 
     private fun attack(dt: Float) {
         planClock += dt
-        if (me.move == Move.GATHER || me.move == Move.JUMP_SHOT || me.move == Move.DUNK || me.move == Move.PUMP_FAKE) return
+        if (!me.grounded) {
+            airborne()
+            return
+        }
+        clutchDecided = false
+        if (me.move == Move.GATHER || me.move == Move.PUMP_FAKE || me.move == Move.LOB) return
         val d = me.hoopDistance
         val hoopX = (Court.HOOP_X - me.pos.x) / max(d, 0.01f)
         val hoopZ = (Court.HOOP_Z - me.pos.z) / max(d, 0.01f)
@@ -164,6 +172,18 @@ class OneVsOneAI(
             Plan.DRIVE -> drive(d, gap, guarded, hoopX, hoopZ, fx, fz)
             Plan.PULL_UP -> pullUp(d, gap)
             Plan.POST -> post(d, hoopX, hoopZ)
+        }
+    }
+
+    /** Taponador encima en pleno salto: a veces rectifica y replanea la suelta. */
+    private fun airborne() {
+        if (clutchDecided || pressPlan < 0f || !seen.airborne || me.airTime < 0.10f) return
+        val dx = seen.x - me.pos.x
+        val dz = seen.z - me.pos.z
+        if (dx * dx + dz * dz > 1.4f * 1.4f) return
+        clutchDecided = true
+        if (chance(0.45f) && session.pressClutch(me)) {
+            pressPlan = GameSession.TAP_TIME + me.optimalAir + spread() * SHOT_SPREAD
         }
     }
 
@@ -211,6 +231,14 @@ class OneVsOneAI(
     private fun drive(d: Float, gap: Float, guarded: Boolean, hoopX: Float, hoopZ: Float, fx: Float, fz: Float) {
         // Entrada: con carril abierto y ritmo, busca la clavada.
         val lane = !guarded || gap > 1.25f
+        if (!lobChecked && session.aerial.canLob(me)) {
+            // Carril limpio: de vez en cuando se la pasa a sí misma por el tablero.
+            lobChecked = true
+            if (chance(0.16f)) {
+                session.pressLob(me)
+                return
+            }
+        }
         if (d in 1.2f..3.1f && lane && me.drivingToHoop()) {
             press(GameSession.TAP_TIME + Player.DUNK_APEX_TIME + spread() * DUNK_SPREAD)
             return
@@ -312,6 +340,7 @@ class OneVsOneAI(
     private fun choose(next: Plan) {
         plan = next
         planClock = 0f
+        lobChecked = false
         planLimit = 0.35f + 0.6f * next()
         jabPending = next == Plan.READ && chance(0.5f)
     }
@@ -383,6 +412,11 @@ class OneVsOneAI(
             steer(seen.x * 0.5f, max(seen.z * 0.5f, Court.HOOP_Z) + 2.0f, 0f, 0f)
             return
         }
+        val lob = session.aerial.lob
+        if (lob != null && lob.throwerId == me.index) {
+            finishLob()
+            return
+        }
         val catchTime = session.timeToHeight(CATCH_HEIGHT)
         val landX = ball.pos.x + ball.vel.x * catchTime
         val landZ = ball.pos.z + ball.vel.z * catchTime
@@ -409,6 +443,14 @@ class OneVsOneAI(
         } else {
             steer(ball.pos.x + ball.vel.x * 0.25f, ball.pos.z + ball.vel.z * 0.25f, ball.vel.x, ball.vel.z)
         }
+    }
+
+    /** Sigue su propio pase y despega cuando la previsión de alcance cuadra. */
+    private fun finishLob() {
+        val target = session.aerial.lob!!.targetPoint
+        steer(target.x, target.z + 1.3f, 0f, 0f)
+        if (++oopTicks % 6 != 0) return
+        if (session.aerial.forecast(me) && session.aerial.interceptError < 0.06f) session.pressPrimary(me)
     }
 
     // ---------------------------------------------------------------- movimiento

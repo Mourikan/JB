@@ -15,13 +15,18 @@ class Feedback {
     var shakes = 0
         private set
 
+    /** Intensidad de la última sacudida (1 = normal). */
+    var shakePower = 1f
+        private set
+
     fun show(message: String, tone: Tone) {
         text = message
         this.tone = tone
         age = 0f
     }
 
-    fun shake() {
+    fun shake(power: Float = 1f) {
+        shakePower = power
         shakes++
     }
 

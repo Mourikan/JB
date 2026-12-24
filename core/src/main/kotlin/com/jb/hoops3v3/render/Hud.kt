@@ -107,15 +107,15 @@ class Hud : Disposable {
         when {
             match.phase == Phase.CHECK -> {
                 ink(Palette.IVORY, 0.85f)
-                StrokeFont.drawCentered(shapes, if (match.possession == 0) "ATACAS" else "DEFIENDES", cx, 528f, 20f)
+                StrokeFont.drawCentered(shapes, if (match.possession == 0) "ATACAS" else "DEFIENDES", cx, 60f, 20f)
             }
             match.phase == Phase.MADE && match.possession == 0 -> {
                 ink(Palette.WINDOW, 0.9f)
-                StrokeFont.drawCentered(shapes, "RECOGE EL BALÓN", cx, 528f, 18f)
+                StrokeFont.drawCentered(shapes, "RECOGE EL BALÓN", cx, 60f, 18f)
             }
             match.mustClear && session.hasBall(session.human) -> {
                 ink(Palette.WINDOW, 0.9f)
-                StrokeFont.drawCentered(shapes, "SACA EL BALÓN", cx, 528f, 18f)
+                StrokeFont.drawCentered(shapes, "SACA EL BALÓN", cx, 60f, 18f)
             }
         }
     }
@@ -144,12 +144,20 @@ class Hud : Disposable {
         }
 
         val attacking = session.hasBall(session.human)
-        val primary = if (!attacking) "SALTO" else if (session.human.canDunk) "CLAVADA" else "TIRO"
+        val finishing = session.aerial.lob != null && session.aerial.selfOopWindow && session.human.hoopDistance < 4f
+        val primary = when {
+            !attacking -> if (finishing) "CLAVADA" else "SALTO"
+            session.human.canDunk -> "CLAVADA"
+            else -> "TIRO"
+        }
         val secondary = if (attacking) "FINTA" else "ROBO"
         val busy = session.human.recovery > 0f
         button(c.primaryCenter, TouchControls.PRIMARY_RADIUS, primary, 24f, Palette.RIM, c.primaryPressed, busy)
         button(c.secondaryCenter, TouchControls.SECONDARY_RADIUS, secondary, 17f, Palette.STEEL, c.secondaryPressed, busy)
-        button(c.bodyCenter, TouchControls.SECONDARY_RADIUS, "CUERPO", 15f, Palette.STEEL, c.bodyPressed, false)
+        button(c.bodyCenter, TouchControls.SECONDARY_RADIUS, if (attacking) "CUERPO" else "MARCA", 15f, Palette.STEEL, c.bodyPressed, false)
+        if (session.aerial.canLob(session.human)) {
+            button(c.boardCenter, TouchControls.SECONDARY_RADIUS, "TABLERO", 15f, Palette.KEY, false, false)
+        }
     }
 
     private fun button(at: Vector2, radius: Float, label: String, size: Float, base: Color, pressed: Boolean, disabled: Boolean) {
