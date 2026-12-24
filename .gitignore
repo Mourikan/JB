@@ -1,0 +1,11 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+*.iml
+*.apk
+*.hprof
+.DS_Store
+# Generado por :android:copyAndroidNatives
+android/libs/

@@ -1,0 +1,199 @@
+package com.jb.hoops3v3.render
+
+import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.VertexAttributes.Usage
+import com.badlogic.gdx.graphics.g3d.Material
+import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
+import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
+import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
+import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Vector3
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Geometría con flat shading real: cada triángulo tiene vértices propios
+ * y una única normal calculada a partir de su cara.
+ */
+class FlatMesh(private val builder: MeshPartBuilder) {
+    private val va = MeshPartBuilder.VertexInfo()
+    private val vb = MeshPartBuilder.VertexInfo()
+    private val vc = MeshPartBuilder.VertexInfo()
+    private val e1 = Vector3()
+    private val e2 = Vector3()
+    private val n = Vector3()
+
+    /** Triángulo antihorario visto desde fuera. */
+    fun tri(a: Vector3, b: Vector3, c: Vector3) {
+        e1.set(b).sub(a)
+        e2.set(c).sub(a)
+        n.set(e1).crs(e2)
+        if (n.len2() < 1e-14f) return
+        n.nor()
+        builder.triangle(va.set(a, n, null, null), vb.set(b, n, null, null), vc.set(c, n, null, null))
+    }
+
+    /** Triángulo cuya normal se orienta alejándose de [inside]. */
+    fun triOut(a: Vector3, b: Vector3, c: Vector3, inside: Vector3) {
+        e1.set(b).sub(a)
+        e2.set(c).sub(a)
+        n.set(e1).crs(e2)
+        val facing = n.x * (a.x + b.x + c.x - 3f * inside.x) +
+            n.y * (a.y + b.y + c.y - 3f * inside.y) +
+            n.z * (a.z + b.z + c.z - 3f * inside.z)
+        if (facing >= 0f) tri(a, b, c) else tri(a, c, b)
+    }
+
+    fun quadOut(a: Vector3, b: Vector3, c: Vector3, d: Vector3, inside: Vector3) {
+        triOut(a, b, c, inside)
+        triOut(a, c, d, inside)
+    }
+
+    fun box(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float) =
+        frustum(cx, cy - sy / 2, cz, sx, sz, sy, sx, sz)
+
+    /** Caja ahusada con base en [y0]: secciones (x, z) distintas abajo y arriba. */
+    fun frustum(
+        cx: Float, y0: Float, cz: Float, bottomX: Float, bottomZ: Float,
+        height: Float, topX: Float, topZ: Float
+    ) {
+        fun corner(sx: Float, sz: Float, top: Boolean) = Vector3(
+            cx + sx * (if (top) topX else bottomX) / 2,
+            if (top) y0 + height else y0,
+            cz + sz * (if (top) topZ else bottomZ) / 2
+        )
+        val inside = Vector3(cx, y0 + height / 2, cz)
+        val b = arrayOf(corner(-1f, -1f, false), corner(1f, -1f, false), corner(1f, 1f, false), corner(-1f, 1f, false))
+        val t = arrayOf(corner(-1f, -1f, true), corner(1f, -1f, true), corner(1f, 1f, true), corner(-1f, 1f, true))
+        quadOut(b[0], b[1], b[2], b[3], inside)
+        quadOut(t[0], t[1], t[2], t[3], inside)
+        for (i in 0..3) {
+            val j = (i + 1) % 4
+            quadOut(b[i], b[j], t[j], t[i], inside)
+        }
+    }
+
+    /** Prisma ahusado a lo largo de +Y desde [y0], con sección aplastable en Z. */
+    fun prism(y0: Float, y1: Float, r0: Float, r1: Float, sides: Int, depth: Float = 1f, cx: Float = 0f, cz: Float = 0f) {
+        val inside = Vector3(cx, (y0 + y1) / 2, cz)
+        val bottom = Array(sides) { ringPoint(it, sides, r0, y0, depth, cx, cz) }
+        val top = Array(sides) { ringPoint(it, sides, r1, y1, depth, cx, cz) }
+        val cb = Vector3(cx, y0, cz)
+        val ct = Vector3(cx, y1, cz)
+        for (i in 0 until sides) {
+            val j = (i + 1) % sides
+            quadOut(bottom[i], bottom[j], top[j], top[i], inside)
+            triOut(cb, bottom[i], bottom[j], inside)
+            triOut(ct, top[i], top[j], inside)
+        }
+    }
+
+    private fun ringPoint(i: Int, sides: Int, r: Float, y: Float, depth: Float, cx: Float, cz: Float): Vector3 {
+        val a = MathUtils.PI2 * (i + 0.5f) / sides
+        return Vector3(cx + cos(a) * r, y, cz + sin(a) * r * depth)
+    }
+
+    /** Toroide horizontal. */
+    fun torus(cx: Float, cy: Float, cz: Float, radius: Float, tube: Float, segments: Int, sides: Int) {
+        fun point(i: Int, j: Int): Vector3 {
+            val a = MathUtils.PI2 * i / segments
+            val b = MathUtils.PI2 * j / sides
+            val r = radius + tube * cos(b)
+            return Vector3(cx + cos(a) * r, cy + tube * sin(b), cz + sin(a) * r)
+        }
+        for (i in 0 until segments) {
+            val mid = MathUtils.PI2 * (i + 0.5f) / segments
+            val inside = Vector3(cx + cos(mid) * radius, cy, cz + sin(mid) * radius)
+            for (j in 0 until sides) quadOut(point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1), inside)
+        }
+    }
+
+    /** Icosaedro subdividido, escalable por eje. */
+    fun icosphere(center: Vector3, scale: Vector3, subdivisions: Int) {
+        val t = (1f + sqrt(5f)) / 2f
+        val p = arrayOf(
+            Vector3(-1f, t, 0f), Vector3(1f, t, 0f), Vector3(-1f, -t, 0f), Vector3(1f, -t, 0f),
+            Vector3(0f, -1f, t), Vector3(0f, 1f, t), Vector3(0f, -1f, -t), Vector3(0f, 1f, -t),
+            Vector3(t, 0f, -1f), Vector3(t, 0f, 1f), Vector3(-t, 0f, -1f), Vector3(-t, 0f, 1f)
+        )
+        p.forEach { it.nor() }
+        for (f in ICOSAHEDRON.indices step 3) {
+            subdivide(p[ICOSAHEDRON[f]], p[ICOSAHEDRON[f + 1]], p[ICOSAHEDRON[f + 2]], subdivisions, center, scale)
+        }
+    }
+
+    private fun subdivide(a: Vector3, b: Vector3, c: Vector3, depth: Int, center: Vector3, scale: Vector3) {
+        if (depth == 0) {
+            triOut(
+                Vector3(a).scl(scale).add(center),
+                Vector3(b).scl(scale).add(center),
+                Vector3(c).scl(scale).add(center),
+                center
+            )
+            return
+        }
+        val ab = Vector3(a).add(b).nor()
+        val bc = Vector3(b).add(c).nor()
+        val ca = Vector3(c).add(a).nor()
+        subdivide(a, ab, ca, depth - 1, center, scale)
+        subdivide(b, bc, ab, depth - 1, center, scale)
+        subdivide(c, ca, bc, depth - 1, center, scale)
+        subdivide(ab, bc, ca, depth - 1, center, scale)
+    }
+
+    /** Rectángulo horizontal mirando hacia arriba. */
+    fun floorRect(x0: Float, z0: Float, x1: Float, z1: Float, y: Float) {
+        val a = Vector3(x0, y, z1)
+        val b = Vector3(x1, y, z1)
+        val c = Vector3(x1, y, z0)
+        val d = Vector3(x0, y, z0)
+        tri(a, b, c)
+        tri(a, c, d)
+    }
+
+    /** Arco pintado en el suelo entre dos ángulos (grados, 0 = +X, 90 = +Z). */
+    fun floorArc(cx: Float, cz: Float, radius: Float, width: Float, from: Float, to: Float, segments: Int, y: Float) {
+        val inner = radius - width / 2
+        val outer = radius + width / 2
+        fun point(r: Float, i: Int): Vector3 {
+            val a = (from + (to - from) * i / segments) * MathUtils.degreesToRadians
+            return Vector3(cx + cos(a) * r, y, cz + sin(a) * r)
+        }
+        for (i in 0 until segments) {
+            val below = Vector3(point(radius, i)).add(0f, -1f, 0f)
+            quadOut(point(inner, i), point(outer, i), point(outer, i + 1), point(inner, i + 1), below)
+        }
+    }
+
+    companion object {
+        private val ICOSAHEDRON = intArrayOf(
+            0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11,
+            1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+            3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9,
+            4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
+        )
+
+        fun diffuse(color: Color) = Material(ColorAttribute.createDiffuse(color))
+
+        /** Sin luz: el color sale directamente por el canal emisivo. */
+        fun emissive(color: Color) =
+            Material(ColorAttribute.createDiffuse(Color.BLACK), ColorAttribute(ColorAttribute.Emissive, color))
+    }
+}
+
+/** Construye un [Model] con una parte por material. */
+class FlatModel {
+    private val builder = ModelBuilder().apply { begin() }
+    private var parts = 0
+
+    fun part(material: Material, draw: FlatMesh.() -> Unit): FlatModel {
+        val attributes = (Usage.Position or Usage.Normal).toLong()
+        FlatMesh(builder.part("p${parts++}", GL20.GL_TRIANGLES, attributes, material)).draw()
+        return this
+    }
+
+    fun end(): Model = builder.end()
+}
