@@ -84,6 +84,14 @@ class VfxRenderer(private val batch: GlazeBatch) {
                 sparks(cue.pos, 34, 5.2f, Palette.SUN_YELLOW)
                 sparks(cue.pos, 14, 3.6f, Color.WHITE)
             }
+            CueKind.SLAP -> sparks(cue.pos, 5 + (7 * cue.power).toInt(), 2.4f, Color.WHITE)
+            CueKind.BODY -> {
+                // Un golpe a ras de suelo levanta el polvo de las zapatillas.
+                if (cue.pos.y < 1.4f) {
+                    cue.pos.y = 0.01f
+                    dust(cue, theme, 5 + (7 * cue.power).toInt(), 0.12f, 1.3f)
+                } else sparks(cue.pos, 6, 1.8f, theme.lit)
+            }
             CueKind.CLAP -> {
                 sparks(cue.pos, 6, 1.7f, Palette.SUN_YELLOW)
                 sparks(cue.pos, 4, 1.2f, Color.WHITE)

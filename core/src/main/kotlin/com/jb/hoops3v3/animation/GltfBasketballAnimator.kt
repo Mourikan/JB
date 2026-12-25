@@ -62,6 +62,11 @@ class GltfBasketballAnimator(private val body: ModelInstance, private val moves:
     private val armWeights = FloatArray(2)
     private val gripWeights = FloatArray(2)
     private var openHands = 0f
+    private val sunk = FloatArray(1)
+    private val squat = SecondOrderDynamics(1, 4.6f, 0.72f, 0.9f)
+
+    /** Bajada de la cadera de la marcha horneada en unidades del modelo. */
+    private val crouch: Float get() = MathUtils.clamp(sunk[0], 0f, 0.24f) * gaitMix / scale
     private var bakedClock = 0f
     private var first = true
 
@@ -236,14 +241,22 @@ class GltfBasketballAnimator(private val body: ModelInstance, private val moves:
         val legs = when (lower) {
             Clip.IDLE_ATHLETIC_BREATHE, Clip.JOG_OFFBALL, Clip.SPRINT_LEAN, Clip.OFFBALL_REPOSITION_JOG, Clip.CUT_EXPLOSIVE,
             Clip.HARD_BRAKE_PLANT, Clip.REACT_CONCEDED, Clip.CELEBRATION_STREET, Clip.CELEB_DUNK_ROAR -> 0f
-            Clip.BLOCK_SWAT_ONE_HAND, Clip.BLOCK_PIN_BACKBOARD, Clip.REBOUND_SNATCH_TWO_HAND, Clip.PASS_INTERCEPT_LEAP -> if (p.grounded) 1f else 0f
-            Clip.LANDING_SQUASH -> if (moving) 0f else 1f
+            Clip.LANDING_SQUASH -> if (moving && p.heavy <= 0f) 0f else 1f
             Clip.SIZE_UP_BOUNCE, Clip.DRIBBLE_CRUISE, Clip.DRIBBLE_LOW_ATTACK, Clip.PROTECT_BODY_DRIBBLE, Clip.TRIPLE_THREAT_STANCE,
-            Clip.PIVOT_PROTECT_HOLD, Clip.CATCH_ABSORB, Clip.CATCH_PREPARE, Clip.CALL_FOR_PASS, Clip.OFFBALL_V_CUT, Clip.OFFBALL_DENY_STANCE,
-            Clip.CLOSEOUT_CONTEST, Clip.PASS_CHEST_SNAP, Clip.PASS_BOUNCE_LOW, Clip.HANDOFF_PITCH, Clip.CELEB_THREE_POINTER, Clip.CELEB_POINT_ASSIST -> if (moving) 0f else 1f
-            // De lado y de cara a su marca, la defensa se desliza; corriendo tras ella, corre.
-            Clip.DEFENSE_STANCE_SLIDE -> if (p.speed > 1.2f && abs(course) < 0.6f) 0f else 1f
+            Clip.PIVOT_PROTECT_HOLD, Clip.CATCH_ABSORB, Clip.CATCH_PREPARE, Clip.CALL_FOR_PASS, Clip.OFFBALL_V_CUT,
+            Clip.PASS_CHEST_SNAP, Clip.PASS_BOUNCE_LOW, Clip.HANDOFF_PITCH, Clip.CELEB_THREE_POINTER, Clip.CELEB_POINT_ASSIST -> if (moving) 0f else 1f
+            // De lado y de cara a su marca, la defensa se desliza; corriendo tras ella, corre agachada.
+            Clip.DEFENSE_STANCE_SLIDE, Clip.CLOSEOUT_CONTEST -> if (p.speed > 1.9f && abs(course) < 0.5f) 0f else 1f
             else -> 1f
+        }
+        // Lo que la marcha horneada, erguida, tiene que bajar la cadera para jugar con las rodillas.
+        val low = when (lower) {
+            Clip.DEFENSE_STANCE_SLIDE, Clip.BODY_CHECK_WALL, Clip.BOX_OUT_SEAL -> 0.17f
+            Clip.CLOSEOUT_CONTEST, Clip.PROTECT_BODY_DRIBBLE, Clip.DRIBBLE_LOW_ATTACK, Clip.CUT_EXPLOSIVE, Clip.HARD_BRAKE_PLANT -> 0.12f
+            Clip.LANDING_SQUASH -> 0.10f
+            Clip.DRIBBLE_CRUISE, Clip.SIZE_UP_BOUNCE, Clip.OFFBALL_V_CUT, Clip.TRIPLE_THREAT_STANCE, Clip.CATCH_ABSORB -> 0.07f
+            Clip.SPRINT_LEAN, Clip.OFFBALL_REPOSITION_JOG, Clip.JOG_OFFBALL -> 0.03f
+            else -> 0f
         }
         val running = upper == Clip.IDLE_ATHLETIC_BREATHE || upper == Clip.JOG_OFFBALL || upper == Clip.SPRINT_LEAN ||
             upper == Clip.OFFBALL_REPOSITION_JOG || upper == Clip.CUT_EXPLOSIVE || upper == Clip.HARD_BRAKE_PLANT || upper == Clip.REACT_CONCEDED
@@ -263,6 +276,10 @@ class GltfBasketballAnimator(private val body: ModelInstance, private val moves:
             val want = if (upper == Clip.DRIBBLE_CRUISE && side != hand && moving) 0.15f else arms
             armWeights[side] = ease(armWeights[side], want, rate, if (cut) 1f else dt * if (p.grounded) 7f else 14f)
         }
+        // Baja y sube como el resto del cuerpo: con peso y un punto de rebote.
+        if (cut) squat.reset()
+        sunk[0] = low
+        squat.step(dt, sunk, 0, 1f)
         openHands += ((if (running) 0f else 0.8f) - openHands) * rate
         if (legsWeight > 0.999f) legsWeight = 1f
         if (legsWeight < 0.001f) legsWeight = 0f
@@ -364,7 +381,7 @@ class GltfBasketballAnimator(private val body: ModelInstance, private val moves:
                     turned(pose[i], course * gaitMix)
                     if (legsWeight > 0f) pose[i].slerp(target(slot[i], q), legsWeight)
                     a.set(pelvisBaked)
-                    a.y = pelvisRest.y * STAND + (a.y - pelvisRest.y * STAND) * sway - (gait?.sink ?: 0f) * gaitMix
+                    a.y = pelvisRest.y * STAND + (a.y - pelvisRest.y * STAND) * sway - (gait?.sink ?: 0f) * gaitMix - crouch
                     if (legsWeight > 0f) {
                         // Las caderas, no la pelvis, son las que han de coincidir en los dos esqueletos.
                         joint(Bone.PELVIS, b)
@@ -426,7 +443,9 @@ class GltfBasketballAnimator(private val body: ModelInstance, private val moves:
     /** Pie apoyado quieto en la marcha y pies del gesto en su sitio exacto. */
     private fun leg(dt: Float, side: Int, cut: Boolean) {
         val foot = index[Bone.FEET[side].ordinal]
+        // La cadera baja; los pies se quedan donde los pisa el clip.
         goal.set(at[foot])
+        goal.y += crouch * (1f - legsWeight)
         val mix = gaitMix * (1f - legsWeight)
         if (mix > 0f) {
             val sink = moves.gait(baked)?.sink ?: 0f

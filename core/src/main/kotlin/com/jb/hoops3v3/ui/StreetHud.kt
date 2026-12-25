@@ -2,6 +2,7 @@ package com.jb.hoops3v3.ui
 
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.BallState
@@ -178,7 +179,14 @@ class StreetHud(private val ui: UiCanvas) {
         else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.guardHeld, me.prone)
         if (c.defense.active && !attacking) guides(c)
         val small = c.satelliteRadius
-        button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed, busy || attacking && !mine)
+        val adjust = attacking && session.finta.canAdjust(me)
+        if (adjust) {
+            // En el aire late en oro y verde: aún se puede rectificar.
+            val beat = 0.5f + 0.5f * MathUtils.sin(me.airTime * ADJUST_BEAT)
+            glow.set(Palette.SUN_YELLOW).lerp(Palette.GOOD, beat)
+            ui.ring(c.feintCenter.x, c.feintCenter.y, small * (1.25f + 0.22f * beat), small * 0.14f, glow, 0.85f - 0.35f * beat)
+            button(c.feintCenter, small * (1.04f + 0.08f * beat), "AJUSTE", "", 21f * k, glow, Palette.INK, c.feintPressed, false)
+        } else button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed, busy || attacking && !mine)
         if (c.boardVisible || c.boardPressed) button(c.boardCenter, small, "TABLERO", "", 20f * k, Palette.IVORY, Palette.INK, c.boardPressed, false)
     }
 
@@ -244,6 +252,7 @@ class StreetHud(private val ui: UiCanvas) {
     }
 
     private val pressedInk = Color()
+    private val glow = Color()
 
     private fun pauseButton(c: TouchControls) {
         val x = c.pauseCenter.x
@@ -256,6 +265,9 @@ class StreetHud(private val ui: UiCanvas) {
 
     private companion object {
         const val GUIDE_STEPS = 6
+
+        /** Latido del AJUSTE, en radianes por segundo. */
+        const val ADJUST_BEAT = 17f
         val GUARD_BLUE = Color(0.16f, 0.42f, 0.78f, 1f)
     }
 }

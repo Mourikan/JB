@@ -304,8 +304,10 @@ class LiveMotionTest(private val failures: MutableList<String>) {
 
         fun all(failures: MutableList<String>) {
             LiveMotionTest(failures).eight()
-            val dunk = seedWith(120f) { it.baskets > 0 && it.basketMove == Move.DUNK }
-            LiveMotionTest(failures).many(listOf(dunk, 23, 25, 26, 28), 9000)
+            val shows = listOf(Celebration.ROAR, Celebration.CHEST_BUMP).map { kind ->
+                seedWith(120f) { g -> g.players.any { g.celebration.roleOf(it) == kind } }
+            }
+            LiveMotionTest(failures).many((shows + listOf(23, 25, 26, 28)).distinct(), 9000)
         }
 
         @JvmStatic

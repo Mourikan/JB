@@ -4,6 +4,7 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.entities.SpringVector
+import com.jb.hoops3v3.gameplay.InteractionContactSystem
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.atan2
@@ -30,6 +31,15 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
     private val base = Layer(Pose.PELVIS_POS, Pose.SPINE, Pose.LEGS, Pose.SIZE)
     private val torso = Layer(Pose.SPINE, Pose.ARMS)
     private val arms = arrayOf(Layer(Pose.ARMS, Pose.ARMS + Pose.ARM), Layer(Pose.ARMS + Pose.ARM, Pose.LEGS))
+
+    // Inercia de segundo orden: la cadera pesa más que el tronco y el tronco más que los brazos.
+    private val hipMass = SecondOrderDynamics(Pose.SPINE, 5.0f, 0.78f, 1.1f)
+    private val trunkMass = SecondOrderDynamics(Pose.ARMS - Pose.SPINE, 5.6f, 0.72f, 1.0f)
+    private val armMass = Array(2) { SecondOrderDynamics(Pose.ARM, 6.5f, 0.68f, 1.2f) }
+    private val kneeMass = SecondOrderDynamics(2, 4.6f, 0.80f, 0.8f)
+    private val knees = FloatArray(2)
+    private var mass = 1f
+    private val loose = FloatArray(2) { 1f }
 
     private val lean = SpringVector(11f, 0.68f)
     private val leanTarget = Vector3()
@@ -146,6 +156,12 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
             locked[side] = false
             lifts[side] = 0f
         }
+        hipMass.reset()
+        trunkMass.reset()
+        kneeMass.reset()
+        for (m in armMass) m.reset()
+        mass = if (player.prone) 0f else 1f
+        loose.fill(1f)
         stretch.setZero()
         slack.setZero()
         hips = 0f
@@ -172,6 +188,7 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         rig.hips = 0f
         rig.load.setZero()
         rig.grip.fill(false)
+        rig.exact.fill(false)
         rig.contact.fill(false)
 
         // 1. Base.
@@ -181,6 +198,12 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
             rig.lower()
             base.blend(dt, lower, rig.lowerBranch(), 9f)
         }
+        // Tirado en el suelo manda la curva de la caída, medida contra el asfalto.
+        mass += ((if (p.prone) 0f else 1f) - mass) * damp(18f, dt)
+        hipMass.step(dt, out.v, Pose.PELVIS_POS, mass, Pose.PELVIS + 1)
+        for (side in 0..1) knees[side] = out.v[Pose.LEGS + side * Pose.LEG + 4]
+        kneeMass.step(dt, knees, 0, mass)
+        for (side in 0..1) out.v[Pose.LEGS + side * Pose.LEG + 4] = knees[side]
         spring(p)
         extend(dt, p)
 
@@ -190,13 +213,20 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
             rig.torso()
             val branch = rig.upperBranch()
             torso.blend(dt, upper, branch, 9f)
+            trunkMass.step(dt, out.v, Pose.SPINE, mass)
             // 3. Aditiva.
             additive(dt, p, gaze)
             skeleton.advance(dt, cut)
             skeleton.solveTorso(out)
             rig.readShoulders()
             rig.arms()
-            for (side in 0..1) arms[side].blend(dt, upper, branch, if (rig.grip[side]) GRIP_FADE else 9f)
+            for (side in 0..1) {
+                arms[side].blend(dt, upper, branch, if (rig.grip[side]) GRIP_FADE else 9f)
+                // La mano que lleva el balón o va a tocarlo obedece a la física; la libre tiene inercia.
+                val free = if (rig.grip[side] || rig.exact[side]) 0f else mass
+                loose[side] += (free - loose[side]) * damp(if (free == 0f) 45f else 12f, dt)
+                armMass[side].step(dt, out.v, Pose.ARMS + side * Pose.ARM, loose[side])
+            }
         }
 
         // 4. IK.
@@ -245,8 +275,15 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         v[up] = max(v[up] + squash, 0.50f)
         if (p.grounded) return
         val t = p.airTime
+        if (p.jostled > 0f) {
+            val k = JOSTLE.at(InteractionContactSystem.JOSTLE_TIME - p.jostled)
+            v[Pose.PELVIS_POS] += 0.06f * k * rig.shockRight
+            v[Pose.PELVIS_POS + 2] += 0.06f * k * rig.shockFront
+            v[Pose.PELVIS + 1] -= 12f * k * rig.shockRight
+            v[Pose.PELVIS + 2] += 10f * k * rig.shockRight
+        }
         v[up] += 0.04f * smooth(p.apexTime * 0.45f, p.apexTime * 0.9f, t) * (1f - smooth(p.apexTime * 1.1f, p.apexTime * 1.6f, t))
-        if (p.move == Move.BLOCK || p.move == Move.OOP) {
+        if (p.move == Move.BLOCK && p.reaching || p.move == Move.OOP) {
             // Sin gesto previo en el suelo, la cadera se hunde mientras las suelas aún empujan.
             v[up] -= (origin.y + 0.16f) * CROUCH.at(t)
         }
@@ -294,6 +331,7 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
             out.bend(Pose.HEAD, 0f, hips * 0.5f)
             // El pecho respira; corriendo o en el aire no se aprecia.
             val calm = if (p.grounded) 1f - rig.run else 0f
+            jostle(p)
             val breath = rig.wave(2.1f, p.index.toFloat()) * calm
             out.bend(Pose.SPINE, -0.9f * breath)
             out.bend(Pose.CHEST, -1.8f * breath)
@@ -326,6 +364,17 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
             out.v[k] = MathUtils.clamp(out.v[k], -14f, 34f)
             out.v[k + 1] = MathUtils.clamp(out.v[k + 1], -16f, 24f)
         }
+    }
+
+    /** Choque en el aire: el cuerpo gira alejándose del golpe, encoge el costado y se recompone. */
+    private fun jostle(p: Player) {
+        if (p.jostled <= 0f) return
+        val k = JOSTLE.at(InteractionContactSystem.JOSTLE_TIME - p.jostled)
+        val side = if (rig.shockRight >= 0f) 1f else -1f
+        out.bend(Pose.SPINE, 9f * k * rig.shockFront + 4f * k, -13f * side * k, 11f * k * rig.shockRight)
+        out.bend(Pose.CHEST, 6f * k * rig.shockFront, -15f * side * k, 8f * k * rig.shockRight)
+        out.bend(Pose.NECK, -7f * k, 14f * side * k, -7f * k * rig.shockRight)
+        for (i in 0..1) out.v[Pose.SHRUG + i * 2] += 9f * k
     }
 
     /** Topes humanos de una vértebra: hacia atrás y delante, giro e inclinación lateral. */
@@ -473,6 +522,7 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
 
     companion object {
         private val CROUCH = KeyframeCurve(0f, 0f, 0.045f, 1f, 0.15f, 0f)
+        private val JOSTLE = KeyframeCurve(0f, 0f, 0.07f, 1f, 0.20f, 0.7f, InteractionContactSystem.JOSTLE_TIME, 0f)
         private const val ELBOW_ROOM = 0.27f
         private const val MAX_STRETCH = 0.34f
         private const val ARM_RATE = 1500f

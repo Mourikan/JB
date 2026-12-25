@@ -12,6 +12,7 @@ import com.jb.hoops3v3.animation.Pose
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 
 // Locomoción: 1 a 7, y el pivote con el bote muerto, 53.
 
@@ -234,9 +235,13 @@ object LandingSquash : Motion() {
 
     override fun ClipRig.lower() {
         val k = SINK.at(lowerClock)
-        locomotion(28f + 14f * k, 0.45f)
-        o.bend(Pose.PELVIS, 9f * k)
+        // De un tapón se cae con todo: sentadilla honda y un paso más de inercia.
+        val deep = weight()
+        locomotion(30f + (26f + 30f * deep) * k, 0.45f + 0.25f * deep)
+        o.bend(Pose.PELVIS, (9f + 9f * deep) * k)
     }
+
+    private fun ClipRig.weight() = min(p.heavy / 0.12f, 1f)
 
     override fun ClipRig.torso() {
         val k = SINK.at(upperClock)
@@ -250,7 +255,8 @@ object LandingSquash : Motion() {
         val k = SINK.at(upperClock)
         for (side in 0..1) {
             val s = sign(side)
-            reach(side, 0.12f + 0.24f * k, -0.44f + 0.10f * (1f - k), 0.16f + 0.10f * k)
+            val wide = weight() * k
+            reach(side, 0.12f + 0.24f * k + 0.08f * wide, -0.44f + 0.10f * (1f - k) + 0.26f * wide, 0.16f + 0.10f * k)
             o.fingers(side, 0.5f * k * s, -0.5f, 0.7f)
             relaxedElbow(side, 0.9f)
         }

@@ -198,6 +198,8 @@ class AnimationTest(private val failures: MutableList<String>) {
                 Clip.STEAL_POKE_LUNGE -> session.steals.start(p)
                 Clip.STEAL_WHIFF_RECOIL -> p.recovery = 0.5f
                 Clip.ANKLE_BREAKER_STUMBLE -> p.slip = 0.3f
+                Clip.STEAL_JOLT -> p.jolted = 0.3f
+                Clip.BOX_OUT_SWIM -> p.boxing = 0.3f
                 Clip.HUSTLE_DIVE_LAYOUT -> p.dive(0.6f, -1f)
                 Clip.HARD_FOUL_WRAP -> p.begin(Move.FOUL)
                 Clip.KNOCKDOWN_NATURAL -> p.fall(0.6f, 0.8f, 1.4f)
@@ -265,11 +267,11 @@ class AnimationTest(private val failures: MutableList<String>) {
         }
     }
 
-    /** Los 61 clips enteros y todas las transiciones entre cada par. */
+    /** Los 63 clips enteros y todas las transiciones entre cada par. */
     fun catalogue() {
         GdxNativesLoader.load()
         val numbers = Clip.entries.map { it.number }.toSortedSet()
-        if (numbers.toList() != (1..61).toList()) failures.add("El catálogo no tiene los 61 clips: $numbers")
+        if (numbers.toList() != (1..63).toList()) failures.add("El catálogo no tiene los 63 clips: $numbers")
         val stage = Stage()
         for (clip in Clip.entries) {
             stage.restart()
@@ -560,7 +562,7 @@ class AnimationTest(private val failures: MutableList<String>) {
             act = { n -> stick(0.6f, -0.8f); if (n == 9) guard(me.pos.x, me.pos.z - 1.2f); if (n == 10) s.pressSecondary(me) }
         },
         Clip.STEP_BACK_SNATCH to { start(0f, 6.5f, true, dribbling = true); act = { n -> stick(0f, 1f); if (n == 6) s.pressSecondary(me) } },
-        Clip.JAB_STEP_FAKE to { start(0f, 7f, true); act = { n -> if (n == 20) s.pressSecondary(me) } },
+        Clip.JAB_STEP_FAKE to { start(0f, 7f, true); act = { n -> stick(if (n == 20) 0.6f else 0f, 0f); if (n == 20) s.pressSecondary(me) } },
         Clip.PUMP_FAKE_SELL to { start(0f, 6f, true); act = { n -> shoot(n, 20, 0.06f) } },
         Clip.JUMPER_CLEAN to { start(0f, 6f, true); act = { n -> shoot(n, 20) } },
         Clip.FADEAWAY_JUMPER to { start(1.5f, 5f, true); act = { n -> if (n == 19) guard(1.2f, 4f); if (n > 18) stick(0.3f, 0.9f); shoot(n, 20) } },
@@ -600,6 +602,16 @@ class AnimationTest(private val failures: MutableList<String>) {
         },
         Clip.PASS_CHEST_SNAP to { start(0f, 8f, true); act = { n -> if (n == 9) s.players[1].place(3f, 6f); if (n == 10) s.passTo(me, s.players[1]) } },
         Clip.HANDOFF_PITCH to { start(0f, 8f, true); act = { n -> if (n == 9) s.players[1].place(1.2f, 8f); if (n == 10) s.passTo(me, s.players[1]) } },
+        Clip.PASS_BOUNCE_LOW to {
+            start(0f, 8f, true)
+            act = { n ->
+                if (n == 9) {
+                    s.players[1].place(3.4f, 6f)
+                    foe.place(1.7f, 7f)
+                }
+                if (n == 10) s.passTo(me, s.players[1])
+            }
+        },
         Clip.PASS_OVERHEAD_LOB to { start(0f, 9f, true, dribbling = true); act = { n -> drive(); if (me.hoopDistance < 4.8f) s.pressLob(me) } },
         Clip.ALLEY_OOP_CATCH_SLAM to {
             start(0f, 9f, true, dribbling = true)

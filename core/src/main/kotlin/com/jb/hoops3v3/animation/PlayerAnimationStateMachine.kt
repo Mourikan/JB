@@ -177,6 +177,8 @@ class PlayerAnimationStateMachine {
             Move.BUMP -> Clip.CHEST_BUMP
             Move.NONE -> when {
                 p.slip > 0f -> Clip.ANKLE_BREAKER_STUMBLE
+                !rig.hasBall && (p.jolted > 0f || upper == Clip.STEAL_JOLT && p.recovery > 0f) -> Clip.STEAL_JOLT
+                p.boxing > 0f && !rig.hasBall && p.grounded -> Clip.BOX_OUT_SWIM
                 p.recovery > 0f -> Clip.STEAL_WHIFF_RECOIL
                 p.bumped > 0f && p.grounded && s.match.phase == Phase.LIVE_PLAY && (rig.hasBall || actionLockTimer <= 0f) ->
                     if (!rig.hasBall) Clip.BODY_CHECK_WALL else if (s.handler.dribbling) Clip.BUMP_ABSORB else null
@@ -196,7 +198,7 @@ class PlayerAnimationStateMachine {
         val ball = s.world.ball
         val pass = s.passes.active
         return when {
-            pass != null && s.players[pass.from].team != p.team -> Clip.PASS_INTERCEPT_LEAP
+            p.reaching || pass != null && s.players[pass.from].team != p.team -> Clip.PASS_INTERCEPT_LEAP
             s.handler.owner == null && !s.shotLive -> Clip.REBOUND_SNATCH_TWO_HAND
             // En carrera junto al tablero: a por la bandeja contra el cristal.
             p.hoopDistance < PIN_RANGE && p.speed > 1.4f && ball.pos.z < Court.HOOP_Z + 1.6f -> Clip.BLOCK_PIN_BACKBOARD
@@ -238,7 +240,7 @@ class PlayerAnimationStateMachine {
         val p = rig.p
         val dribbling = rig.hasBall && s.handler.dribbling
         return when {
-            sinceLanding < 0.30f || p.guardPress >= 0f -> Clip.LANDING_SQUASH
+            p.heavy > 0f || sinceLanding < 0.30f || p.guardPress >= 0f -> Clip.LANDING_SQUASH
             sinceCut < 0.26f -> Clip.CUT_EXPLOSIVE
             sinceBrake < 0.28f -> Clip.HARD_BRAKE_PLANT
             rig.hasBall && !dribbling -> held(rig)

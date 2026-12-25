@@ -68,13 +68,15 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
 
     /** Recoge el balón en pleno salto para soltarlo en el descenso. Una vez por salto. */
     fun clutch(p: Player, foe: Player): Boolean {
-        if (p.grounded || p.clutched || !p.shooting) return false
-        if (p.airTime < 0.04f || p.airTime > 2f * p.apexTime - CLUTCH_MIN_REMAINING) return false
+        if (!canClutch(p)) return false
         val optimal = max(p.airTime + CLUTCH_DELAY, p.apexTime + 0.10f)
         p.beginClutch(minOf(optimal, 2f * p.apexTime - 0.14f), sideAwayFrom(p, foe))
         // En el aire no hay de dónde empujarse: el cuerpo sigue su inercia y solo el brazo aparta el balón.
         return true
     }
+
+    /** Aún queda vuelo para recoger el balón y volver a soltarlo. */
+    fun canClutch(p: Player) = !p.grounded && !p.clutched && p.shooting && p.airTime <= 2f * p.apexTime - CLUTCH_MIN_REMAINING
 
     private fun sideAwayFrom(p: Player, foe: Player): Float {
         val lateral = (foe.pos.x - p.pos.x) * p.right.x + (foe.pos.z - p.pos.z) * p.right.z
@@ -223,8 +225,6 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         private const val OOP_EARLIEST = 0.10f
         private const val OOP_LATEST = 0.48f
         private const val CLUTCH_DELAY = 0.24f
-        private const val CLUTCH_MIN_REMAINING = 0.38f
-
-        /** La ventana verde del tiro rectificado es más estrecha. */
+        private const val CLUTCH_MIN_REMAINING = 0.30f
     }
 }

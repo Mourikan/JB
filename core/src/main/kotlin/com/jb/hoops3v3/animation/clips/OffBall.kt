@@ -125,12 +125,12 @@ object OffballRepositionJog : Motion() {
 
 /** Balón, tú y hombre: abierto a los dos, un brazo metido en la línea de pase y el otro tanteando a su marca. */
 object OffballDenyStance : Motion() {
-    private fun ClipRig.lane() = if (ball.x >= 0f) 1 else 0
+    private fun ClipRig.lane() = guardSide
 
     override fun ClipRig.lower() {
         val pulse = wave(4.8f, p.index.toFloat())
-        locomotion(66f - 8f * run, 0.9f)
-        pelvisUp(height(66f - 8f * run) + 0.012f * pulse * (1f - run))
+        locomotion(75f - 5f * run, 0.9f)
+        pelvisUp(height(75f - 5f * run) + 0.012f * pulse * (1f - run))
         o.bend(Pose.PELVIS, 12f, 0f, 6f * strideRight * run)
     }
 

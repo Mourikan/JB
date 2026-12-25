@@ -78,6 +78,12 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
         return (raw * Archetype.of(p).bite).coerceIn(0.40f, 0.65f)
     }
 
+    /** Probabilidad de irse con el engaño de una finta de bote. [sell]: lo fresca que llega. */
+    fun commitChance(p: Player, skill: AiSkill, sell: Float): Float {
+        val raw = 0.42f + 0.35f * skill.gullible + 0.10f * skill.aggression - 1.4f * (1f - sell)
+        return (raw * Archetype.of(p).bite).coerceIn(0.20f, 0.85f)
+    }
+
     companion object {
         /** Por debajo de esta distancia todo son dejadas, ganchos y mates. */
         const val INSIDE = 2.3f

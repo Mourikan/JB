@@ -104,21 +104,21 @@ enum class OffBall {
 }
 
 /**
- * Repertorio del botón FINTA botando. [time]: segundos del gesto entero, en tres fases: anticipación hasta [LOAD], quiebre
- * con el balón cambiando de mano hasta [EXIT] y salida explosiva con el balón ya en la mano nueva.
+ * Repertorio del botón FINTA botando. [time]: segundos del gesto entero, en dos tiempos: engaño hacia el lado falso hasta
+ * [LOAD] y quiebre al lado real, con el balón ya en la mano nueva desde [EXIT].
  */
 enum class Dribble(val time: Float) {
-    CROSSOVER_FRONT(0.50f), BETWEEN_THE_LEGS(0.54f), BEHIND_THE_BACK(0.52f), HESI_PULL(0.56f), SPIN_MOVE(0.64f), STEP_BACK(0.58f),
+    CROSSOVER_FRONT(0.58f), BETWEEN_THE_LEGS(0.58f), BEHIND_THE_BACK(0.58f), HESI_PULL(0.58f), SPIN_MOVE(0.64f), STEP_BACK(0.58f),
 
     /** El balón sale empujado hacia fuera como si se perdiera y la otra mano lo arranca al lado contrario. */
     SHAMMGOD(0.62f);
 
     companion object {
-        /** Fracción del gesto en que acaba la anticipación y empieza el quiebre. */
-        const val LOAD = 0.25f
+        /** Fracción del gesto en que acaba el engaño, a los 0.24 s, y empieza el quiebre. */
+        const val LOAD = 0.414f
 
         /** Fracción en que el balón ya está en la mano nueva y el cuerpo sale disparado. */
-        const val EXIT = 0.70f
+        const val EXIT = 0.80f
     }
 }
 
@@ -246,6 +246,35 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     /** Segundos que quedan de acusar un choque de cuerpos: absorbiéndolo con el balón o plantado como un muro. */
     var bumped = 0f
 
+    /** Segundos que quedan de perder el control del balón, de recomponerse de un choque en el aire y de pelear el rebote. */
+    var jolted = 0f
+    var jostled = 0f
+    var boxing = 0f
+
+    /** Hombro por el que se intenta rodear al que sella: +1 derecha. */
+    var boxSide = 1f
+
+    /** Segundos en que el balón recogido por la finta aérea queda fuera del alcance del taponador. */
+    var evading = 0f
+        private set
+
+    /** Salto lateral a la línea de un pase. */
+    var reaching = false
+        private set
+
+    /** Saltó a taponar y le han rectificado en el aire: ese manotazo ya está gastado. */
+    var fooled = false
+        internal set
+
+    /** Aterrizaje pesado de un tapón: el cuerpo sigue un paso más. */
+    var heavy = 0f
+        private set
+
+    // Paso de alcance del robo.
+    private val lungeWay = Vector3()
+    private val lungeCarry = Vector3()
+    private var lungeLength = 0f
+
     /** Hacia dónde empuja ese choque, en el mundo. */
     var bumpX = 0f
     var bumpZ = 0f
@@ -369,6 +398,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         shield = false
         wall = 0f
         bumped = 0f
+        jolted = 0f
+        jostled = 0f
+        boxing = 0f
+        evading = 0f
+        reaching = false
+        heavy = 0f
         guardPress = -1f
         contested = false
         airTime = 0f
@@ -410,8 +445,34 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     fun jump(next: Move) {
         begin(next)
+        reaching = false
+        // El tapón y el rebote se cargan un instante en el suelo; el despegue lo da [step].
+        if (next == Move.BLOCK) return
         // La carrera que llevaba al despegar se conserva entera hasta el aterrizaje.
         launch(JUMP_SPEED * attributes.spring)
+    }
+
+    /** Se lanza a la línea de un pase con velocidad ([vx], [vz]). */
+    fun intercept(vx: Float, vz: Float) {
+        begin(Move.BLOCK)
+        launch(INTERCEPT_JUMP)
+        reaching = true
+        vel.x = vx
+        vel.z = vz
+    }
+
+    /** Paso explosivo del robo: [length] metros hacia ([dx], [dz]), unitario. */
+    fun lunge(dx: Float, dz: Float, length: Float) {
+        lungeWay.set(dx, 0f, dz)
+        lungeCarry.set(vel.x, 0f, vel.z).scl(LUNGE_CARRY)
+        lungeLength = length
+    }
+
+    /** Acusa un golpe hacia (x, z), unitario. */
+    fun shock(x: Float, z: Float) {
+        bumped = BodyContactSystem.BUMP_TIME
+        bumpX = x
+        bumpZ = z
     }
 
     /** Salto corto a pies juntos del festejo. */
@@ -501,6 +562,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         opened = false
         firstStep = 0f
         bumped = 0f
+        jolted = 0f
+        jostled = 0f
+        boxing = 0f
+        heavy = 0f
         holdTime = -1f
         guardPress = -1f
         slip = 0f
@@ -536,9 +601,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     fun beginClutch(optimal: Float, side: Float) {
         begin(Move.CLUTCH)
         clutched = true
+        evading = EVADE_TIME
+        hang = HANG_TIME
         optimalAir = optimal
         clutchSide = side
-        tuneMeter(GameSession.TAP_TIME + optimal, ShotSolver.SWEET, min(fillAt(pressClock), 0.6f))
+        // El reloj de la barra corre normal mientras el cuerpo se cuelga.
+        tuneMeter(GameSession.TAP_TIME + optimal + HANG_TIME * (1f - HANG_PACE), ShotSolver.SWEET, min(fillAt(pressClock), 0.6f))
     }
 
     /** El dedo se levantó en el mismo instante del despegue: era una finta. */
@@ -548,8 +616,14 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         vel.y = 0f
     }
 
+    /** Segundos de suspensión extra que quedan. */
+    private var hang = 0f
+
     private fun launch(speed: Float) {
         grounded = false
+        hang = 0f
+        evading = 0f
+        fooled = false
         airTime = 0f
         jumpSpeed = speed
         clutched = false
@@ -576,6 +650,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         slip = max(0f, slip - dt)
         beaten = max(0f, beaten - dt)
         bumped = max(0f, bumped - dt)
+        jolted = max(0f, jolted - dt)
+        jostled = max(0f, jostled - dt)
+        boxing = max(0f, boxing - dt)
+        evading = max(0f, evading - dt)
+        heavy = max(0f, heavy - dt)
+        if (move == Move.BLOCK && grounded && moveTime >= BLOCK_LOAD) launch(JUMP_SPEED * BLOCK_SPRING * attributes.spring)
         firstStep = if (hasBall && grounded) max(0f, firstStep - dt) else 0f
         lockLost = max(0f, lockLost - dt)
         ankleCooldown = max(0f, ankleCooldown - dt)
@@ -627,6 +707,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             }
             move == Move.PASS || move == Move.HANDOFF || move == Move.LOB -> maxSpeed *= 0.45f
             move == Move.FOUL -> agility = 1.9f
+            heavy > 0f && !hasBall -> agility = HEAVY_AGILITY
             recovery > 0f -> {
                 maxSpeed *= 0.35f
                 agility = 0.6f
@@ -634,7 +715,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             // Clava el freno, se yergue y solo al final arranca.
             move == Move.HESI -> if (feint < Dribble.EXIT) maxSpeed *= 0.22f
             // Mientras carga la finta el cuerpo se sienta sobre el apoyo.
-            move == Move.CROSSOVER || move == Move.SPIN -> if (feint < Dribble.LOAD) maxSpeed *= LOAD_PACE
+            move == Move.CROSSOVER || move == Move.SPIN -> if (feint < Dribble.LOAD) {
+                maxSpeed *= LOAD_PACE
+                // Paso amagado de verdad: el cuerpo se va un palmo al lado falso.
+                wantX = MathUtils.lerp(wantX, -burst.x, FALSE_STEP)
+                wantZ = MathUtils.lerp(wantZ, -burst.z, FALSE_STEP)
+            }
             input.body && hasBall -> maxSpeed = POST_SPEED
             shield && hasBall -> maxSpeed *= SHIELD_PACE
             input.body -> {
@@ -646,7 +732,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         if (slip > 0f) agility = min(agility, SLIP_AGILITY)
 
         accel.setZero()
-        if (breaking) {
+        if (move == Move.STEAL && moveTime < LUNGE_TIME) {
+            val u = moveTime / LUNGE_TIME
+            val v = lungeLength * MathUtils.PI / (2f * LUNGE_TIME) * sin(MathUtils.PI * u)
+            vel.x = lungeWay.x * v + lungeCarry.x * (1f - u)
+            vel.z = lungeWay.z * v + lungeCarry.z * (1f - u)
+        } else if (breaking) {
             val target = (if (move == Move.STEP_BACK) STEP_BACK_SPEED else CROSS_SPEED) * pace
             val along = vel.dot(burst)
             val gain = min(BURST_ACCEL * attributes.agility * dt, max(0f, target - along))
@@ -732,6 +823,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     private fun stepAir(dt: Float) {
         accel.setZero()
+        var dt = dt
+        if (hang > 0f) {
+            // La finta aérea se cuelga: el arco es el mismo, recorrido más despacio.
+            hang -= dt
+            dt *= HANG_PACE
+        }
         airTime += dt
         if (move == Move.DUNK && airTime > apexTime) {
             // Las manos en el aro frenan el cuerpo.
@@ -748,6 +845,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             pos.y = 0f
             vel.y = 0f
             grounded = true
+            if (move == Move.BLOCK && !reaching) heavy = HEAVY_TIME
+            if (jostled > 0f) heavy = HEAVY_TIME
+            reaching = false
+            fooled = false
             if (move == Move.BLOCK || move == Move.OOP || move == Move.BUMP) begin(Move.NONE)
             if (move == Move.FALLEN) moveTime = min(moveTime, 0.16f)
         }
@@ -877,6 +978,29 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     companion object {
         const val JUMP_SPEED = 4.2f
+
+        /** Carga del tapón con los pies en el suelo. */
+        const val BLOCK_LOAD = 0.08f
+
+        /** Lo que la carga añade al despegue. */
+        private const val BLOCK_SPRING = 1.02f
+        private const val INTERCEPT_JUMP = 2.7f
+
+        /** Paso de alcance: dura esto y conserva parte de la carrera que traía. */
+        const val LUNGE_TIME = 0.20f
+        private const val LUNGE_CARRY = 0.35f
+
+        /** Finta aérea: balón fuera de alcance, suspensión extra y a qué ritmo corre el arco mientras tanto. */
+        const val EVADE_TIME = 0.22f
+        private const val HANG_TIME = 0.26f
+        private const val HANG_PACE = 0.70f
+
+        /** Paso extra con el que se cae de un tapón. */
+        private const val HEAVY_TIME = 0.26f
+        private const val HEAVY_AGILITY = 0.55f
+
+        /** Cuánto del rumbo se va al lado falso mientras se vende la finta. */
+        private const val FALSE_STEP = 0.55f
         const val DUNK_JUMP_SPEED = 4.6f
         private const val HOP_SPEED = 2.7f
         const val APEX_TIME = JUMP_SPEED / Court.GRAVITY

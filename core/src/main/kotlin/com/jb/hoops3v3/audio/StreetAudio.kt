@@ -63,9 +63,13 @@ class StreetAudio : Disposable {
             CueKind.CUT -> play(Sfx.SQUEAK, 0.10f + 0.20f * cue.power, 0.85f + 0.35f * random.nextFloat(), 0.22f)
             CueKind.BURST -> play(Sfx.SQUEAK, 0.32f, 1.15f, 0.22f)
             CueKind.BLOCK -> {
+                // Seco: palma y balón.
                 play(Sfx.BOARD, 0.9f, 1.25f)
+                play(Sfx.CLAP, 0.9f, 0.82f)
                 play(Sfx.CHEER, 0.45f, wait = 1.5f)
             }
+            CueKind.SLAP -> play(Sfx.CLAP, 0.55f + 0.40f * cue.power, 1.18f, 0.10f)
+            CueKind.BODY -> play(Sfx.THUD, 0.28f + 0.40f * cue.power, 1.12f, 0.14f)
             CueKind.CLAP -> play(Sfx.CLAP, 0.80f, wait = 0.12f)
             CueKind.LAND -> play(Sfx.THUD, 0.14f * cue.power, 1.35f)
             CueKind.DUNK_LAND -> play(Sfx.THUD, 0.6f)

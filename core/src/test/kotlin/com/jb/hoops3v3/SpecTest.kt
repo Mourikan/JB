@@ -469,7 +469,7 @@ class SpecTest(private val failures: MutableList<String>) {
             verify((high - low) / 2f <= 0.037f) { "$name: cadera ±${(high - low) / 2f} m" }
             verify(sole > -0.02f) { "$name: pie bajo el suelo $sole" }
         }
-        verify(Clip.entries.size == 63) { "Clips ${Clip.entries.size}" }
+        verify(Clip.entries.size == 65) { "Clips ${Clip.entries.size}" }
     }
 
     private data class Gait(val name: String, val stick: Float, val speed: Float, val knee: Float, val lean: Float)

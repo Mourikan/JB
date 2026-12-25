@@ -16,7 +16,7 @@ import kotlin.math.sin
 
 object PumpFakeSell : Motion() {
     // Rodillas que amagan el salto sin que el pie se despegue del suelo.
-    private val FLEX = KeyframeCurve(0f, 62f, 0.09f, 76f, 0.21f, 22f, 0.30f, 20f, 0.46f, 64f)
+    private val FLEX = KeyframeCurve(0f, 62f, 0.09f, 86f, 0.20f, 14f, 0.31f, 13f, 0.46f, 68f)
     private val RISE = KeyframeCurve(0f, 0f, 0.07f, 0f, 0.21f, 1f, 0.30f, 1f, 0.46f, 0f)
 
     override fun ClipRig.lower() {
@@ -28,11 +28,12 @@ object PumpFakeSell : Motion() {
 
     override fun ClipRig.torso() {
         val up = RISE.at(moveClock)
-        o.turn(Pose.SPINE, 8f - 11f * up)
-        o.turn(Pose.CHEST, -2f - 6f * up)
-        o.turn(Pose.NECK, -8f - 6f * up)
-        o.turn(Pose.HEAD, -6f - 14f * up)
-        shrugBoth(14f * up, 5f * up)
+        // Todo el cuerpo se cree el tiro: pecho arriba, hombros altos y los ojos en el aro.
+        o.turn(Pose.SPINE, 11f - 17f * up)
+        o.turn(Pose.CHEST, -2f - 8f * up)
+        o.turn(Pose.NECK, -8f - 8f * up)
+        o.turn(Pose.HEAD, -6f - 18f * up)
+        shrugBoth(20f * up, 7f * up)
     }
 
     override fun ClipRig.arms() = shootingHands()
@@ -210,8 +211,9 @@ object DoubleClutchJelly : Motion() {
         val open = open()
         val tuck = 1f - open
         val s = p.clutchSide
-        o.pelvis(0f, height(20f + 26f * tuck), 0f)
-        o.turn(Pose.PELVIS, 16f * tuck - 4f * open, -11f * s * tuck, 8f * s)
+        // El cuerpo se encoge y se aparta del taponador antes de volver a abrirse.
+        o.pelvis(0.07f * s * tuck, height(20f + 34f * tuck), 0f)
+        o.turn(Pose.PELVIS, 20f * tuck - 5f * open, -18f * s * tuck + 9f * s * open, 11f * s)
         // Tijera de piernas al abrirse.
         air(0, 0.10f + 0.32f * tuck, 0.02f + 0.14f * tuck - 0.16f * open * s, 30f)
         air(1, 0.14f + 0.26f * tuck, -0.10f - 0.08f * tuck + 0.16f * open * s, 40f)
@@ -221,9 +223,9 @@ object DoubleClutchJelly : Motion() {
         val open = open()
         val tuck = 1f - open
         val s = p.clutchSide
-        o.turn(Pose.SPINE, 17f * tuck - 7f * open, -9f * s * tuck, 8f * s)
-        o.turn(Pose.CHEST, 12f * tuck - 8f * open, 0f, 6f * s * open)
-        o.turn(Pose.NECK, -18f * tuck - 4f, 8f * s * tuck, -9f * s)
+        o.turn(Pose.SPINE, 24f * tuck - 9f * open, -14f * s * tuck + 6f * s * open, 11f * s)
+        o.turn(Pose.CHEST, 18f * tuck - 10f * open, -9f * s * tuck, 8f * s * open)
+        o.turn(Pose.NECK, -27f * tuck - 4f, 16f * s * tuck, -12f * s)
         o.turn(Pose.HEAD, -8f)
         o.shrug(side(), 18f * open, 6f)
     }

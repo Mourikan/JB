@@ -75,11 +75,16 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         var foulCooldown = 6f
         var foulHold = false
 
+        /** Finta que está leyendo, si la ha mordido y cuánto le queda yéndose al lado falso. */
+        var signal = 0
+        var lure = 0f
+
         fun clear() {
             pressing = false
             jumpDelay = -1f
             cueHandled = false
             foulHold = false
+            lure = 0f
             role = Role.SPACE
             settle(this)
             choose(this, Plan.READ)
@@ -502,7 +507,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val dz = seen.z - me.pos.z
         if (dx * dx + dz * dz > 1.4f * 1.4f) return
         b.clutchDecided = true
-        if (chance(0.4f) && session.pressClutch(me)) b.touch = human.gauss()
+        if (chance(0.15f) && session.pressClutch(me)) b.touch = human.gauss()
     }
 
     /** Salida del arco: hacia fuera, esquivando al defensor y protegiendo si aprieta. */
@@ -538,7 +543,12 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         stop(me)
         if (!me.hasDribbled && b.jabPending && b.planClock > b.planLimit * 0.4f) {
             b.jabPending = false
+            // Con el stick quieto sería un amago de tiro.
+            val side = if (chance(0.5f)) 0.5f else -0.5f
+            me.input.moveX = me.right.x * side
+            me.input.moveZ = me.right.z * side
             session.pressSecondary(me)
+            stop(me)
             return
         }
         // Tras la finta con el bote gastado protege el balón y lee al defensor antes de arrancar.
@@ -891,7 +901,24 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         me.input.body = seen.shielding && gap < 1.4f
         // Delante del balón se desliza en guardia; superado o lejos, corre a recuperar.
         val ahead = -(seen.x - me.pos.x) * hx - (seen.z - me.pos.z) * hz > 0.25f * gap * foeHoop
+        if (lured(b, owner, dt)) return
         steer(b, tx, tz, seen.vx, seen.vz, null, if (ahead && gap < (if (deny) 1.2f else 2.2f) && me.beaten <= 0f) Player.STANCE_SPEED else Player.MAX_SPEED)
+    }
+
+    /** Lee el engaño con su retraso y, si pica, echa el peso al lado falso hasta que ve el quiebre. */
+    private fun lured(b: Brain, owner: Player, dt: Float): Boolean {
+        val s = session.finta.signalTo(b.me)
+        if (s.attacker === owner && s.id != b.signal && s.age >= b.skill.latency * CUE_SHARE) {
+            b.signal = s.id
+            if (s.age < CUE_FRESH && chance(human.commitChance(b.me, b.skill, s.sell))) {
+                b.lure = LURE_TIME
+                session.finta.onBite()
+            }
+        }
+        if (b.lure <= 0f) return false
+        b.lure -= dt
+        go(b.me, s.falseX, s.falseZ)
+        return true
     }
 
     /** Lado débil: entre su par y el aro, flotando hacia el balón cuanto más lejos está. */
@@ -934,7 +961,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             b.cueHandled = true
             val closeness = MathUtils.clamp((1.9f - gap) / 0.9f, 0f, 1f)
             b.bitten = chance(human.biteChance(b.me, b.skill, closeness, fakes[owner.index]))
-            b.jumpDelay = if (b.bitten) 0.09f + 0.07f * next() else HESITATION
+            b.jumpDelay = if (b.bitten) 0.02f + 0.06f * next() else HESITATION
         }
         if (b.jumpDelay >= 0f) {
             b.jumpDelay -= dt
@@ -947,9 +974,9 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         if (b.stealCooldown > 0f || gap > 1.25f || !b.me.balanced || b.me.move != Move.NONE) return
         // Reacciona a lo que vio hace un instante: a menudo la ventana ya se ha cerrado.
         val rate = when {
-            seen.exposed && !seen.shielding -> 0.55f
+            seen.exposed && !seen.shielding -> 0.30f
             // De vez en cuando pierde la paciencia y mete la mano donde no debe.
-            gap < 1f -> 0.05f
+            gap < 1f -> 0.04f
             else -> 0f
         }
         if (rate > 0f && chance(rate * session.balance.stealRisk(owner) * b.skill.aggression * b.type.steal * dt)) {
@@ -1032,7 +1059,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         if (ball.pos.y > 2.2f || ball.vel.y > 2f) {
             steer(b, landX, landZ, 0f, 0f, null)
             // Despega para que el ápice coincida con el balón a la altura de las manos.
-            if (dx * dx + dz * dz < 0.36f && catchTime in 0.18f..0.36f && me.balanced && me.move == Move.NONE) jump(me)
+            if (dx * dx + dz * dz < 0.36f && catchTime in 0.28f..0.46f && me.balanced && me.move == Move.NONE) jump(me)
         } else {
             steer(b, ball.pos.x + ball.vel.x * 0.25f, ball.pos.z + ball.vel.z * 0.25f, ball.vel.x, ball.vel.z, null)
         }
@@ -1193,7 +1220,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val SPACING = 3.3f
         private const val REPULSION = 1.5f
         private const val JAB_ILLUSION = 2.2f
-        private const val HESITATION = 0.27f
+        private const val HESITATION = 0.17f
         private const val CATCH_HEIGHT = 2.75f
         private const val FAKE_HOLD = 0.10f
         private const val PASS_PERIOD = 0.22f
@@ -1211,5 +1238,10 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val V_CUT_IN = 0.32f
         private const val V_CUT_OUT = 0.50f
         private const val DENY_SPEED = 2.5f
+
+        /** Un gesto brusco se ve antes que un desplazamiento; pasado [CUE_FRESH] ya no engaña. */
+        private const val CUE_SHARE = 0.45f
+        private const val CUE_FRESH = 0.30f
+        private const val LURE_TIME = 0.24f
     }
 }

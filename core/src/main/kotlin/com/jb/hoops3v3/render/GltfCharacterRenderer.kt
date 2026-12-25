@@ -100,6 +100,7 @@ class GltfCharacter(model: CharacterModel, look: StreetLook, kit: Pixmap) : Scen
     private val caster: Node
 
     init {
+        for (material in modelInstance.materials) matte(material)
         for (material in modelInstance.materials) when (material.id) {
             CharacterModel.SKIN -> material.set(PBRColorAttribute.createBaseColorFactor(look.skin.linear()))
             CharacterModel.HAIR -> material.set(PBRColorAttribute.createBaseColorFactor(look.hairColor.linear()))
@@ -121,8 +122,20 @@ class GltfCharacter(model: CharacterModel, look: StreetLook, kit: Pixmap) : Scen
             if (visible) shown.add(it)
         }
         caster = checkNotNull(shade) { "El modelo no trae malla de sombra" }
-        // La corpulencia solo ensancha: la zancada y la altura de los gestos dependen de la estatura.
-        animator = GltfBasketballAnimator(modelInstance, model.moves, look.height, look.build / look.height)
+        // La corpulencia solo ensancha: la estatura es la misma para todos.
+        animator = GltfBasketballAnimator(modelInstance, model.moves, StreetLook.STATURE / StreetLook.MODEL_HEIGHT, look.build)
+    }
+
+    /** Tela, piel y pelo mates: sin el brillo del plástico. */
+    private fun matte(material: Material) {
+        val rough = when (material.id) {
+            CharacterModel.SKIN -> SKIN_ROUGHNESS
+            CharacterModel.HAIR -> HAIR_ROUGHNESS
+            else -> CLOTH_ROUGHNESS
+        }
+        material.set(PBRFloatAttribute.createRoughness(rough))
+        material.set(PBRFloatAttribute.createMetallic(0f))
+        material.remove(PBRTextureAttribute.MetallicRoughnessTexture)
     }
 
     private fun each(node: Node, action: (Node) -> Unit) {
@@ -143,6 +156,12 @@ class GltfCharacter(model: CharacterModel, look: StreetLook, kit: Pixmap) : Scen
     fun update(dt: Float, session: GameSession, player: Player, at: Vector3, ball: Vector3) = animator.update(dt, session, player, at, ball)
 
     override fun dispose() = texture.dispose()
+
+    companion object {
+        const val SKIN_ROUGHNESS = 0.68f
+        const val CLOTH_ROUGHNESS = 0.82f
+        const val HAIR_ROUGHNESS = 0.78f
+    }
 }
 
 /**
@@ -274,9 +293,9 @@ class GltfCharacterRenderer(private val sun: SunShadow, pbr: Boolean = true) : D
 
         /** Vectores uniformes que piden 64 huesos y el resto del shader. */
         const val ROOMY = 320
-        const val SUN_POWER = 2.7f
-        const val RIM_POWER = 1.1f
-        const val AMBIENT = 0.80f
+        const val SUN_POWER = 3.0f
+        const val RIM_POWER = 1.35f
+        const val AMBIENT = 0.68f
 
         /** Medio metro: oscurecen los cuerpos ajenos y el tablero, no el propio brazo. */
         const val SHADOW_BIAS = 0.010f

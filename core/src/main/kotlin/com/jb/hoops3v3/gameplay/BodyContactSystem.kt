@@ -110,12 +110,7 @@ class BodyContactSystem(private val session: GameSession) {
     private fun bump(p: Player, q: Player) {
         cooldown[p.index] = BUMP_COOLDOWN
         bumps++
-        p.bumped = BUMP_TIME
-        p.bumpX = -p.wallX
-        p.bumpZ = -p.wallZ
-        q.bumped = BUMP_TIME
-        q.bumpX = p.wallX
-        q.bumpZ = p.wallZ
+        session.contacts.bumpDuel(p, q, p.wallX, p.wallZ, p.vel.x * p.wallX + p.vel.z * p.wallZ)
     }
 
     // ---------------------------------------------------------------- de costado
@@ -234,7 +229,7 @@ class BodyContactSystem(private val session: GameSession) {
         private const val BUMP_COOLDOWN = 0.9f
 
         /** Duración de BUMP_ABSORB y BODY_CHECK_WALL. */
-        const val BUMP_TIME = 0.44f
+        const val BUMP_TIME = 0.28f
 
         const val SHIELD_RANGE = 1.25f
         private const val SIDE_BACK = -0.75f

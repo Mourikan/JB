@@ -15,7 +15,7 @@ object HumanShots {
         val rate: Float get() = made * 100f / shots
     }
 
-    fun shoot(count: Int, distance: Float, contested: Boolean, seed: Int, skill: AiSkill = AiSkill(), shooter: Int = -1, gap: Float = 1.35f, late: Float = 0.18f): Tally {
+    fun shoot(count: Int, distance: Float, contested: Boolean, seed: Int, skill: AiSkill = AiSkill(), shooter: Int = -1, gap: Float = 1.35f, late: Float = 0.08f): Tally {
         var made = 0
         var blocked = 0
         var rim = 0

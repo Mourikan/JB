@@ -60,7 +60,7 @@ class ClipRig(private val skeleton: Skeleton18) {
     /** Soltura de la zancada: plena desde el trote. */
     val stir: Float get() = min(run / JOG_RUN, 1f)
 
-    /** Parte cumplida de la finta: hasta 0.25 carga, hasta 0.70 quiebra y después sale. */
+    /** Parte cumplida de la finta: hasta 0.41 engaña, hasta 0.80 quiebra y después sale. */
     val feint: Float get() = moveClock * p.pace / p.dribble.time
     var strideRight = 0f
     var strideFront = 1f
@@ -87,6 +87,12 @@ class ClipRig(private val skeleton: Skeleton18) {
     /** Contacto de cada mano con el balón. */
     val grip = BooleanArray(2)
 
+    /** Mano que tiene que estar exactamente donde dice la física: tapón, robo y pase cortado. */
+    val exact = BooleanArray(2)
+
+    /** Lado del balón para quien defiende: 1 derecha, 0 izquierda. Con histéresis, para no cambiar de guardia en cada bote. */
+    var guardSide = 1
+
     /** Pie apoyado que no debe resbalar. */
     val contact = BooleanArray(2)
 
@@ -108,6 +114,11 @@ class ClipRig(private val skeleton: Skeleton18) {
 
     /** Bajada del salto, de 0 poco después del ápice a 1 al tocar suelo. */
     val drop: Float get() = smooth(p.apexTime * 1.15f, p.apexTime * 2f, p.airTime)
+
+    /** Actualiza [guardSide] con el balón de este cuadro. */
+    fun watch() {
+        if (ball.x > 0.16f) guardSide = 1 else if (ball.x < -0.16f) guardSide = 0
+    }
 
     // ---------------------------------------------------------------- piernas
 
@@ -332,12 +343,12 @@ class ClipRig(private val skeleton: Skeleton18) {
         for (k in 0..1) {
             val s = sign(k)
             val mine = k == hand
-            val w = if (mine) smooth(0.44f, 0.66f, u) else 1f - smooth(Dribble.LOAD + 0.02f, 0.46f, u)
+            val w = if (mine) smooth(0.57f, 0.76f, u) else 1f - smooth(Dribble.LOAD + 0.02f, 0.60f, u)
             reach(k, 0.18f, -0.38f, 0.28f)
             pull(k, ball.x + 0.12f * s * (1f - settle), ball.y + MathUtils.lerp(0.07f, PALM_GAP, settle), ball.z - 0.075f, w)
             o.fingers(k, -across * s * (1f - settle), MathUtils.lerp(down, 0f, settle), front)
             o.elbow(k, 0.8f * s, -0.2f, -0.9f)
-            grip[k] = if (mine) u > 0.66f else u < Dribble.LOAD
+            grip[k] = if (mine) u > 0.76f else u < Dribble.LOAD
         }
     }
 
@@ -355,7 +366,7 @@ class ClipRig(private val skeleton: Skeleton18) {
         const val JOG_RUN = Player.JOG_SPEED / Player.MAX_SPEED
 
         /** Parte de la finta en la que la mano nueva ya bota con normalidad. */
-        const val RESUME = 0.84f
+        const val RESUME = 0.91f
         private const val ARM_REACH = 0.595f
 
         /** Longitud cadera-tobillo con la rodilla flexionada [flex] grados. */

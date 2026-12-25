@@ -42,7 +42,7 @@ object PhoneTest {
     private const val MAX_DRAWS = 60
     private const val MAX_TRIANGLES = 90_000
 
-    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion, vivo, gltf, abuso. Vacío = todos. */
+    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion, vivo, gltf, abuso, contacto. Vacío = todos. */
     private var only = emptySet<String>()
 
     private fun wants(part: String) = only.isEmpty() || part in only
@@ -63,6 +63,7 @@ object PhoneTest {
         }
         if (wants("animacion")) AnimationTest.all(failures)
         if (wants("vivo")) LiveMotionTest.all(failures)
+        if (wants("contacto")) ContactTest.all(failures)
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)

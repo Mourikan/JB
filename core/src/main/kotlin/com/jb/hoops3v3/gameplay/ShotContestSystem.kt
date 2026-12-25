@@ -3,6 +3,7 @@ package com.jb.hoops3v3.gameplay
 import com.badlogic.gdx.math.MathUtils
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Lo tapado que sale un tiro y la franja verde que le toca. */
@@ -94,7 +95,9 @@ class ShotContestSystem(private val session: GameSession) {
         var worst = 0f
         for (q in session.players) if (q.team != p.team && q.available) worst = max(worst, by(q, p))
         // El gancho mete el cuerpo entre el defensor y el balón.
-        return if (p.move == Move.HOOK) worst * HOOK_COVER else worst
+        if (p.move == Move.HOOK) worst *= HOOK_COVER
+        // El golpe en el aire descoloca la muñeca.
+        return if (p.jostled > 0f) min(worst + InteractionContactSystem.AIR_CONTEST, 1f) else worst
     }
 
     private fun by(q: Player, p: Player): Float {
@@ -110,7 +113,7 @@ class ShotContestSystem(private val session: GameSession) {
         }
         val hoop = max(p.hoopDistance, 0.05f)
         val ahead = (dx * (Court.HOOP_X - p.pos.x) + dz * (Court.HOOP_Z - p.pos.z)) / (max(d, 0.05f) * hoop)
-        val place = if (beaten(q)) BEHIND else MathUtils.lerp(BEHIND, 1f, MathUtils.clamp((ahead + 0.25f) / 0.85f, 0f, 1f))
+        val place = if (beaten(q)) BEHIND else if (q.fooled) FOOLED else MathUtils.lerp(BEHIND, 1f, MathUtils.clamp((ahead + 0.25f) / 0.85f, 0f, 1f))
         val hands = if (q.move == Move.BLOCK && !q.grounded) 1f else arms[q.index]
         val reach = MathUtils.clamp((FREE - d) / 0.4f, 0f, 1f)
         return MathUtils.clamp(near + HANDS * hands * reach, 0f, 1f) * place
@@ -125,6 +128,9 @@ class ShotContestSystem(private val session: GameSession) {
 
         /** Lo que pesa un defensor detrás o vencido. */
         private const val BEHIND = 0.15f
+
+        /** Pasó de largo en el aire, pero su cuerpo sigue delante. */
+        private const val FOOLED = 0.62f
         const val HANDS = 0.35f
         private const val HOOK_COVER = 0.7f
         private const val ARM_RANGE = 1.75f

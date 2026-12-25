@@ -92,6 +92,7 @@ class AnimationController(shape: BodyShape) {
         rig.shock = BodyContactSystem.BUMP_TIME - p.bumped
         rig.shockRight = p.bumpX * p.right.x + p.bumpZ * p.right.z
         rig.shockFront = p.bumpX * p.forward.x + p.bumpZ * p.forward.z
+        rig.watch()
         stepStride(dt, p)
     }
 
@@ -136,6 +137,8 @@ class AnimationController(shape: BodyShape) {
                 Celebration.CONCEDED -> ahead(p, if (p.index % 3 == 1) 1.9f else 0.7f)
                 else -> ahead(p, 2f)
             }
+            // Le han tocado el balón: los ojos se van a él.
+            p.jolted > 0f -> gaze.set(ballPos)
             // La cabeza alterna entre su marca y el balón.
             p.offBall == OffBall.DENY && MathUtils.sin(rig.clock * 2.7f + p.index * 1.4f) > 0.15f ->
                 p.mark?.let { gaze.set(it.pos.x, it.pos.y + 1.4f, it.pos.z) } ?: gaze.set(ballPos)

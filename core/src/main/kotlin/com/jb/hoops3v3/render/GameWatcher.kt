@@ -3,6 +3,7 @@ package com.jb.hoops3v3.render
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Array as GdxArray
+import com.jb.hoops3v3.gameplay.Contact
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
@@ -11,6 +12,12 @@ import com.jb.hoops3v3.physics.Court
 enum class CueKind {
     /** Tapón limpio. */
     BLOCK,
+
+    /** Manotazo limpio al balón. */
+    SLAP,
+
+    /** Cuerpo contra cuerpo: en el suelo, en el aire o cerrando el rebote. */
+    BODY,
 
     /** Choque de manos o de pechos entre compañeros. */
     CLAP,
@@ -66,6 +73,7 @@ class GameWatcher {
     private var score = 0
     private var fouls = 0
     private var claps = 0
+    private var contacts = 0
     private var messageAge = 0f
     private var blockAge = 9f
     private var ballSpeed = 0f
@@ -90,6 +98,10 @@ class GameWatcher {
         if (w.fenceHits != fence) add(CueKind.FENCE, MathUtils.clamp(ballSpeed / 8f, 0.2f, 1f), b.x, b.y, b.z)
 
         if (now.blockAge < blockAge) now.blockPoint.let { add(CueKind.BLOCK, 1f, it.x, it.y, it.z) }
+
+        if (now.contacts.total != contacts) now.contacts.let {
+            add(if (it.last == Contact.STEAL_JOLT) CueKind.SLAP else CueKind.BODY, it.power, it.point.x, it.point.y, it.point.z)
+        }
 
         if (now.celebration.claps != claps) now.celebration.clapPoint.let { add(CueKind.CLAP, 1f, it.x, it.y, it.z) }
 
@@ -164,6 +176,7 @@ class GameWatcher {
         score = total
         fouls = fouled
         claps = now.celebration.claps
+        contacts = now.contacts.total
         messageAge = now.feedback.age
         blockAge = now.blockAge
         ballSpeed = w.ball.vel.len()

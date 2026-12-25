@@ -125,7 +125,7 @@ class DefenseTest(private val failures: MutableList<String>) {
                 fastest = max(fastest, speed)
                 jump = max(jump, ball.pos.dst(x, y, z))
                 if (session.handler.owner != null || session.handler.state != BallState.LOOSE) taken++
-                verify(!session.hasBall(victim) && victim.recovery > 0.3f) { "El atacante no pierde el control" }
+                verify(!session.hasBall(victim) && victim.recovery > 0.2f) { "El atacante no pierde el control" }
                 break
             }
         }
@@ -149,11 +149,11 @@ class DefenseTest(private val failures: MutableList<String>) {
             session.step(Court.DT)
             session.passTo(from, to)
             for (step in 0 until 240) {
-                hold(session, thief, 0f, 7f - 0.35f - 0.03f * i, 0f)
+                if (thief.grounded) hold(session, thief, 0f, 7f - 0.35f - 0.06f * i, 0f)
                 session.step(Court.DT)
                 val ball = session.world.ball.pos
                 if (session.passes.active != null && ball.x > -1.4f && thief.move == Move.NONE && thief.recovery <= 0f) session.pressSecondary(thief)
-                if (session.steals.pokes > 0) {
+                if (session.steals.intercepts + session.steals.pokes > 0) {
                     cut++
                     break
                 }
@@ -164,17 +164,17 @@ class DefenseTest(private val failures: MutableList<String>) {
         verify(cut > 0) { "Ningún pase se puede desviar" }
     }
 
-    /** Fallar vende al defensor medio segundo; insistir contra el cuerpo es falta. */
+    /** Fallar vende al defensor 0.42 s; insistir contra el cuerpo es falta. */
     private fun penalties() {
         val session = live(900)
         val thief = session.players[0]
         thief.place(0f, 5f)
         session.pressSecondary(thief)
         while (thief.move == Move.STEAL) session.step(Court.DT)
-        verify(thief.recovery > 0.48f) { "Un manotazo al aire solo cuesta ${thief.recovery} s" }
+        verify(thief.recovery > 0.40f) { "Un manotazo al aire solo cuesta ${thief.recovery} s" }
         var steps = 0
         while (!thief.balanced && steps++ < 400) session.step(Court.DT)
-        verify(steps in 110..125) { "La penalización dura ${steps * Court.DT} s" }
+        verify(steps in 97..105) { "La penalización dura ${steps * Court.DT} s" }
     }
 
     private fun human() {

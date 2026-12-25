@@ -76,6 +76,8 @@ enum class Clip(val number: Int, val motion: Motion, val fade: Float) {
     OFFBALL_DENY_STANCE(58, OffballDenyStance, 0.20f),
 
     PROTECT_BODY_DRIBBLE(59, ProtectBodyDribble, 0.18f),
-    BUMP_ABSORB(60, BumpAbsorb, 0.09f),
-    BODY_CHECK_WALL(61, BodyCheckWall, 0.10f)
+    BUMP_ABSORB(60, BumpAbsorb, 0.07f),
+    BODY_CHECK_WALL(61, BodyCheckWall, 0.08f),
+    STEAL_JOLT(62, StealJolt, 0.07f),
+    BOX_OUT_SWIM(63, BoxOutSwim, 0.12f)
 }
