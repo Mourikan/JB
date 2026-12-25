@@ -1,0 +1,36 @@
+CRÉDITOS Y LICENCIAS DE LOS MODELOS 3D
+======================================
+
+characters/baller_male.glb
+characters/baller_female.glb
+----------------------------
+Licencia: CC0 1.0 Universal (dominio público, uso comercial permitido, sin atribución obligatoria)
+          https://creativecommons.org/publicdomain/zero/1.0/
+Autor original: Quaternius (https://quaternius.com)
+
+Cuerpo, cabeza, ojos y peinados:
+  Universal Base Characters [Standard]
+  https://quaternius.com/packs/universalbasecharacters.html
+Animaciones Idle_Loop, Walk_Loop, Jog_Fwd_Loop, Sprint_Loop, Jump_Start, Jump_Loop, Jump_Land,
+Crouch_Idle_Loop, Crouch_Fwd_Loop, Dance_Loop y Hit_Chest:
+  Universal Animation Library [Standard]
+  https://quaternius.com/packs/universalanimationlibrary.html
+Animaciones Yes, Idle_No_Loop y Chest_Open:
+  Universal Animation Library 2 [Standard]
+  https://quaternius.com/packs/universalanimationlibrary2.html
+
+Los archivos se obtuvieron del repositorio público que los redistribuye junto con sus licencias CC0:
+  https://github.com/kirbycope/godot-3d-player-controller-v2
+  commit 133933697eb8d966462a13a14a4219de6987fdc2, carpetas
+  assets/universal_base_characters (License_Standard.txt), assets/universal_animation_library (License.txt)
+  y assets/universal_animation_library_2 (License.txt)
+
+Modificaciones para este juego (tools/characters/bake.py): malla unida y aligerada, uniforme de baloncesto, zapatillas,
+cinta y muñequera modelados encima, texturas reducidas, animaciones recortadas y todo empaquetado en un .glb por cuerpo.
+Las modificaciones se publican también bajo CC0 1.0.
+
+Biblioteca que los carga y dibuja
+---------------------------------
+gdx-gltf 2.2.1, de mgsx-dev. Licencia Apache 2.0.
+https://github.com/mgsx-dev/gdx-gltf
+http://www.apache.org/licenses/LICENSE-2.0

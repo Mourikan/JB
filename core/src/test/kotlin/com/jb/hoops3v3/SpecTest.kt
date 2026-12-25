@@ -354,7 +354,7 @@ class SpecTest(private val failures: MutableList<String>) {
             val r = charge(guarded = true, user = user, offset = offset)
             val cut = 100f * (1f - r[1] / open[0])
             println("Muro (%s, desvío %.2f): penetración %.2f -> %.2f m/s (-%.0f %%), distancia mínima %.2f m, %.0f choques, sale %.2f m al lado".format(name, offset, open[0], r[1], cut, r[2], r[5], r[4]))
-            verify(cut > 50f) { "El muro ($name) solo reduce el $cut %" }
+            verify(cut in 55f..75f) { "El muro ($name) reduce el $cut %" }
             verify(r[2] > 0.5f) { "Los cuerpos se atraviesan: ${r[2]} m" }
             verify(r[3] == 0f) { "Caída falsa contra el muro" }
             verify(r[4] > 0.8f) { "Atascado contra el muro: ${r[4]} m" }

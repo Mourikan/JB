@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.github.mgsx-dev.gdx-gltf</groupId>
+  <artifactId>gltf</artifactId>
+  <version>2.2.1</version>
+  <licenses><license><name>Apache-2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0</url></license></licenses>
+  <dependencies>
+    <dependency><groupId>com.badlogicgames.gdx</groupId><artifactId>gdx</artifactId><version>1.14.2</version><scope>compile</scope></dependency>
+  </dependencies>
+</project>

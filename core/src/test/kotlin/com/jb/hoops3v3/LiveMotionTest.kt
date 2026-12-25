@@ -225,10 +225,6 @@ class LiveMotionTest(private val failures: MutableList<String>) {
         out.set(0f, 0.09f, 0f).mul(body.skeleton[Bone.R_HAND])
     }
 
-    private fun match(seed: Int) = Attributes(6, 6, 6, 6).let {
-        GameSession(MatchConfig(target = 999, userControlled = false, hero = it, mates = it, rivals = it, seed = seed * 131 + 7))
-    }
-
     private fun verdict(title: String) {
         println("$title: $frames cuadros")
         println("  pases $passShown/$passes con gesto (mínimo visto ${"%.2f".format(shortest)} s); recepciones $received: CATCH_PREPARE $prepared, CATCH_ABSORB $absorbed")
@@ -248,7 +244,7 @@ class LiveMotionTest(private val failures: MutableList<String>) {
     }
 
     /** Un solo partido de 800 cuadros. */
-    fun eight(seed: Int = SEED): Map<Clip, Int> {
+    fun eight(seed: Int = seedWith(9f) { it.baskets > 0 }): Map<Clip, Int> {
         GdxNativesLoader.load()
         play(match(seed), 800)
         verdict("3v3 de 800 cuadros")
@@ -279,7 +275,21 @@ class LiveMotionTest(private val failures: MutableList<String>) {
 
     companion object {
         private const val FRAME = 1f / 60f
-        private const val SEED = 1
+
+        private fun match(seed: Int) = Attributes(6, 6, 6, 6).let {
+            GameSession(MatchConfig(target = 999, userControlled = false, hero = it, mates = it, rivals = it, seed = seed * 131 + 7))
+        }
+
+        /** Primera semilla cuyo partido cumple [wanted] antes de [seconds]: la jugada que se quiere ver tiene que darse. */
+        private fun seedWith(seconds: Float, wanted: (GameSession) -> Boolean) = (1..200).first {
+            val session = match(it)
+            var t = 0f
+            while (t < seconds && !wanted(session)) {
+                session.update(FRAME)
+                t += FRAME
+            }
+            t < seconds
+        }
         private val CHEERS = setOf(
             Clip.HIGH_FIVE_DAP, Clip.CHEST_BUMP, Clip.CELEB_THREE_POINTER, Clip.CELEB_DUNK_ROAR, Clip.CELEB_POINT_ASSIST
         )
@@ -294,7 +304,8 @@ class LiveMotionTest(private val failures: MutableList<String>) {
 
         fun all(failures: MutableList<String>) {
             LiveMotionTest(failures).eight()
-            LiveMotionTest(failures).many(listOf(23, 25, 26, 28, 29), 9000)
+            val dunk = seedWith(120f) { it.baskets > 0 && it.basketMove == Move.DUNK }
+            LiveMotionTest(failures).many(listOf(dunk, 23, 25, 26, 28), 9000)
         }
 
         @JvmStatic

@@ -9,6 +9,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
 import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.utils.Align
+import java.util.Collections
 
 /** Envuelve el juego: cualquier excepción se convierte en una pantalla roja con la traza en lugar de cerrar la aplicación. */
 class CrashGuard(private val game: ApplicationListener) : ApplicationListener {
@@ -122,7 +123,23 @@ class CrashGuard(private val game: ApplicationListener) : ApplicationListener {
         override fun scrolled(amountX: Float, amountY: Float) = safe { target.scrolled(amountX, amountY) }
     }
 
-    private companion object {
-        const val TAG = "StreetHoops"
+    companion object {
+        private const val TAG = "StreetHoops"
+
+        /** Fallos superados con su plan B, por si hay que consultarlos. */
+        val incidents: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+        /** Prueba [risky] y, si el dispositivo no lo admite, apunta el motivo y sigue con [safe]. */
+        inline fun <T> shield(what: String, risky: () -> T, safe: () -> T): T = try {
+            risky()
+        } catch (t: Exception) {
+            note(what, t)
+            safe()
+        }
+
+        fun note(what: String, t: Throwable) {
+            incidents.add("$what: ${t.message?.take(400)}")
+            Gdx.app.error(TAG, "Plan B para $what", t)
+        }
     }
 }

@@ -110,6 +110,13 @@ class MatchManager(val target: Int) {
         return value
     }
 
+    /** Punto directo por falta en bonus. Nunca se pasa de la meta: con uno menos, gana clavándola. */
+    fun award(team: Int) {
+        if (winner >= 0) return
+        score[team] = minOf(score[team] + 1, target)
+        if (score[team] == target) finish(team)
+    }
+
     /** Para el juego; saca [team] desde arriba del arco. */
     fun stop(team: Int) {
         nextAttack = team

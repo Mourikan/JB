@@ -2,56 +2,68 @@ package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.graphics.Color
 
-enum class Gender { MALE, FEMALE }
-enum class HairStyle { PONYTAIL, BRAIDS, AFRO, CAP, BANDANA, FADE }
-enum class Top { JERSEY, HOODIE, TEE, SPORT_TOP }
-enum class Bottom { SHORTS, JOGGERS }
+enum class Gender(val file: String) { MALE("baller_male"), FEMALE("baller_female") }
 
-/** Aspecto de un jugador callejero. */
+/** Peinados del `.glb`: cada uno es un nodo del modelo y solo se dibuja el elegido. */
+enum class HairStyle(val node: String) {
+    BUZZED("Hair_Buzzed"), PARTED("Hair_SimpleParted"), BEARD("Hair_Buzzed_Beard"),
+    BUNS("Hair_Buns"), LONG("Hair_Long"), SHAVED("Hair_BuzzedFemale")
+}
+
+/** Aspecto de un jugador callejero: modelo, tonos de piel y pelo, equipación y talla (0,94–1,06 del modelo). */
 class StreetLook(
-    val gender: Gender, val hair: HairStyle, val top: Top, val bottom: Bottom,
+    val gender: Gender, val hair: HairStyle, val headband: Boolean, val height: Float, val build: Float,
     skin: String, hairColor: String,
-    val main: Color, val accent: Color, val detail: Color
+    val main: Color, val side: Color, val trim: Color, val number: Color, val shoe: Color
 ) {
     val skin: Color = Color.valueOf(skin)
     val hairColor: Color = Color.valueOf(hairColor)
 
     companion object {
-        private val DENIM: Color = Color.valueOf("4A5C94")
+        private val NIGHT: Color = Color.valueOf("262B3D")
 
-        /** Equipo del usuario: blanco, coral y amarillo. */
+        private fun home(
+            gender: Gender, hair: HairStyle, headband: Boolean, height: Float, build: Float, skin: String, hairColor: String, shoe: Color
+        ) = StreetLook(gender, hair, headband, height, build, skin, hairColor, Palette.IVORY, Palette.CORAL, Palette.SUN_YELLOW, Palette.CORAL, shoe)
+
+        /** Equipo del usuario: marfil con costados coral y ribetes dorados. */
         val HOME = listOf(
-            StreetLook(Gender.MALE, HairStyle.CAP, Top.JERSEY, Bottom.SHORTS, "B97546", "2E2023", Palette.IVORY, Palette.CORAL, Palette.SUN_YELLOW),
-            StreetLook(Gender.FEMALE, HairStyle.PONYTAIL, Top.SPORT_TOP, Bottom.JOGGERS, "E8AD84", "6B3226", Palette.CORAL, Palette.IVORY, Palette.SUN_YELLOW),
-            StreetLook(Gender.MALE, HairStyle.AFRO, Top.TEE, Bottom.SHORTS, "84533B", "2B2126", Palette.SUN_YELLOW, Palette.IVORY, Palette.CORAL)
+            home(Gender.MALE, HairStyle.PARTED, true, 1.00f, 1.00f, "C08055", "2E2023", Palette.CORAL),
+            home(Gender.FEMALE, HairStyle.BUNS, false, 0.95f, 0.97f, "E8B08A", "6B3226", Palette.SUN_YELLOW),
+            home(Gender.MALE, HairStyle.BEARD, true, 1.05f, 1.05f, "84533B", "2B2126", Palette.IVORY)
         )
 
-        /** Rivales de cada cancha, con su propia mezcla de chicas y chicos. */
+        /** Rivales de cada cancha, con la paleta del barrio y su propia mezcla de chicas y chicos. */
         fun rivals(theme: CourtTheme): List<StreetLook> {
             val a = theme.rivalMain
             val b = theme.rivalAccent
+            val number = if (luma(a) > 0.55f) NIGHT else Palette.IVORY
+            fun look(gender: Gender, hair: HairStyle, headband: Boolean, height: Float, build: Float, skin: String, hairColor: String, shoe: Color) =
+                StreetLook(gender, hair, headband, height, build, skin, hairColor, a, b, if (theme.scenery == Scenery.FINAL) Palette.SUN_YELLOW else Palette.IVORY, number, shoe)
             return when (theme.scenery) {
                 Scenery.PARK -> listOf(
-                    StreetLook(Gender.MALE, HairStyle.BANDANA, Top.JERSEY, Bottom.SHORTS, "D0946A", "33231F", a, b, Palette.IVORY),
-                    StreetLook(Gender.FEMALE, HairStyle.BRAIDS, Top.TEE, Bottom.SHORTS, "8D5840", "2A2028", b, a, Palette.IVORY),
-                    StreetLook(Gender.MALE, HairStyle.FADE, Top.HOODIE, Bottom.JOGGERS, "E9B893", "4A3226", a, b, Palette.IVORY)
+                    look(Gender.MALE, HairStyle.BUZZED, true, 0.98f, 0.98f, "D0946A", "33231F", Palette.IVORY),
+                    look(Gender.FEMALE, HairStyle.LONG, false, 0.96f, 0.96f, "9A6446", "2A2028", b),
+                    look(Gender.MALE, HairStyle.PARTED, false, 1.04f, 1.03f, "E9B893", "5A3A28", a)
                 )
                 Scenery.BRIDGE -> listOf(
-                    StreetLook(Gender.FEMALE, HairStyle.AFRO, Top.SPORT_TOP, Bottom.SHORTS, "7E4E3A", "35242B", b, a, Palette.IVORY),
-                    StreetLook(Gender.MALE, HairStyle.CAP, Top.TEE, Bottom.JOGGERS, "DCA47A", "33231F", a, b, Palette.IVORY),
-                    StreetLook(Gender.MALE, HairStyle.BRAIDS, Top.JERSEY, Bottom.SHORTS, "9A6446", "2A2028", a, b, Palette.IVORY)
+                    look(Gender.FEMALE, HairStyle.SHAVED, true, 0.96f, 1.00f, "7E4E3A", "35242B", b),
+                    look(Gender.MALE, HairStyle.BEARD, false, 1.02f, 0.98f, "DCA47A", "33231F", Palette.IVORY),
+                    look(Gender.MALE, HairStyle.BUZZED, true, 1.06f, 1.05f, "8D5840", "2A2028", a)
                 )
                 Scenery.ROOFTOP -> listOf(
-                    StreetLook(Gender.MALE, HairStyle.FADE, Top.HOODIE, Bottom.JOGGERS, "9A6446", "2A2028", b, a, Palette.IVORY),
-                    StreetLook(Gender.FEMALE, HairStyle.PONYTAIL, Top.TEE, Bottom.JOGGERS, "F2C8A4", "C9D2E8", a, b, Palette.IVORY),
-                    StreetLook(Gender.FEMALE, HairStyle.CAP, Top.SPORT_TOP, Bottom.SHORTS, "8D5840", "2E2228", a, b, Palette.IVORY)
+                    look(Gender.MALE, HairStyle.BEARD, true, 1.03f, 1.05f, "9A6446", "2A2028", a),
+                    look(Gender.FEMALE, HairStyle.LONG, false, 0.98f, 0.95f, "F2C8A4", "C9D2E8", Palette.IVORY),
+                    look(Gender.FEMALE, HairStyle.BUNS, false, 1.02f, 1.02f, "8D5840", "2E2228", a)
                 )
                 Scenery.FINAL -> listOf(
-                    StreetLook(Gender.MALE, HairStyle.AFRO, Top.JERSEY, Bottom.SHORTS, "734737", "2A2026", a, b, Palette.SUN_YELLOW),
-                    StreetLook(Gender.FEMALE, HairStyle.BRAIDS, Top.SPORT_TOP, Bottom.JOGGERS, "C58560", "3A262A", a, b, DENIM),
-                    StreetLook(Gender.MALE, HairStyle.BANDANA, Top.TEE, Bottom.SHORTS, "E9B893", "4A3226", b, a, Palette.IVORY)
+                    look(Gender.MALE, HairStyle.BUZZED, true, 1.01f, 1.02f, "734737", "2A2026", b),
+                    look(Gender.FEMALE, HairStyle.BUNS, true, 0.99f, 1.00f, "C58560", "3A262A", Palette.SUN_YELLOW),
+                    look(Gender.MALE, HairStyle.BEARD, false, 1.06f, 1.06f, "E9B893", "4A3226", a)
                 )
             }
         }
+
+        fun luma(c: Color) = 0.30f * c.r + 0.59f * c.g + 0.11f * c.b
     }
 }

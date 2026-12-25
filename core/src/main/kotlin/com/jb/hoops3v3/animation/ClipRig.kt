@@ -61,7 +61,7 @@ class ClipRig(private val skeleton: Skeleton18) {
     val stir: Float get() = min(run / JOG_RUN, 1f)
 
     /** Parte cumplida de la finta: hasta 0.25 carga, hasta 0.70 quiebra y después sale. */
-    val feint: Float get() = moveClock / p.dribble.time
+    val feint: Float get() = moveClock * p.pace / p.dribble.time
     var strideRight = 0f
     var strideFront = 1f
     var cycle = 0f

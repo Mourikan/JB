@@ -39,10 +39,10 @@ object PhoneTest {
     private const val HEIGHT = 1080
     private const val DENSITY = 2.625f
     private const val CUTOUT = 90
-    private const val MAX_DRAWS = 40
-    private const val MAX_TRIANGLES = 15_000
+    private const val MAX_DRAWS = 60
+    private const val MAX_TRIANGLES = 90_000
 
-    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion. Vacío = todos. */
+    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion, vivo, gltf, abuso. Vacío = todos. */
     private var only = emptySet<String>()
 
     private fun wants(part: String) = only.isEmpty() || part in only
@@ -88,6 +88,8 @@ object PhoneTest {
                 played = true
                 try {
                     if (wants("reglas")) RulesTest(failures).run()
+                    if (wants("gltf")) GltfAssetTest(failures).run()
+                    if (wants("abuso")) AntiExploitTest(failures).run()
                     if (wants("defensa")) DefenseTest(failures).run()
                     journey()
                 } catch (t: Throwable) {
@@ -137,10 +139,17 @@ object PhoneTest {
 
     private fun frame(step: String) {
         profiler.reset()
+        // Montar una cancha genera su luz de ambiente de una vez, tras el telón de carga: no es un cuadro de juego.
+        val loading = world.loading(game.session)
         guard.render()
         expect(step)
+        if (loading) return
         worstDraws = maxOf(worstDraws, profiler.drawCalls)
         worstTriangles = maxOf(worstTriangles, (profiler.vertexCount.total / 3f).toInt())
+    }
+
+    private val world by lazy {
+        HoopsGame::class.java.getDeclaredField("world").also { it.isAccessible = true }.get(game) as com.jb.hoops3v3.render.WorldRenderer
     }
 
     private fun frames(count: Int, step: String) = repeat(count) { frame(step) }

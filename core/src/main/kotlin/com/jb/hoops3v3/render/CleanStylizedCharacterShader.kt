@@ -7,7 +7,7 @@ import com.badlogic.gdx.graphics.g3d.utils.RenderContext
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 
 /**
- * Sombreado limpio de jugadores y balón: dos tonos con paso suave (sol cálido y ambiente azul lavanda), borde Fresnel
+ * Sombreado limpio del balón: dos tonos con paso suave (sol cálido y ambiente azul lavanda), borde Fresnel
  * blanco dorado y ni una línea negra. Las normales llegan interpoladas por vértice.
  *
  * La sombra del mapa solo cuenta si la proyecta algo lejano: un brazo no ensucia el pecho de su dueño, pero pasar por

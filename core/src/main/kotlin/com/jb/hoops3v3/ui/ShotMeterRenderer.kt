@@ -47,9 +47,9 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
         val perfect = meter.perfect
         val grade = meter.grade
         val follow = if (meter.released || meter.fill < 0.02f) 1f else GLIDE
-        from += (grade.greenFrom - from) * follow
-        to += (grade.greenTo - to) * follow
-        val burnt = meter.fill > grade.greenTo
+        from += (meter.greenFrom - from) * follow
+        to += (meter.greenTo - to) * follow
+        val burnt = meter.fill > meter.greenTo
         if (perfect) {
             // Destello que se abre al clavar la suelta.
             val flash = 1f - meter.age / RELEASED_TIME

@@ -10,7 +10,6 @@ import com.jb.hoops3v3.physics.ScoreDetector
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sqrt
 
@@ -54,6 +53,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val celebration = CelebrationDirector(this)
     val bodies = BodyContactSystem(this)
     val contest = ShotContestSystem(this)
+    val balance = AntiExploitBalancer(this)
     val meter = ShotMeter()
     private val detector = ScoreDetector()
     private val solver = ShotSolver()
@@ -352,7 +352,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             return
         }
         if (p.feintCooldown > 0f) return
-        p.feintCooldown = FEINT_COOLDOWN
+        p.pace = balance.onFeint(p)
+        p.feintCooldown = FEINT_COOLDOWN / p.pace
         if (!p.hasDribbled) {
             p.jabSide = -p.jabSide
             p.begin(Move.JAB)
@@ -529,6 +530,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         passes.step(dt)
         if (inbounding && passes.active == null) inbounding = false
         steals.tick(dt)
+        balance.step(dt)
         contest.step(dt)
         meter.step(dt, this)
         detector.tick(dt)
@@ -718,7 +720,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val sway = (p.vel.z * dx - p.vel.x * dz) / max(sqrt(dx * dx + dz * dz), 0.1f)
         val move = p.move
         val touch = move == Move.LAYUP || move == Move.CLUTCH && p.hoopDistance < Player.LAYUP_RANGE
-        solver.launch(world.ball, fill, contest.level(p), contestSide(p), sway, touch)
+        solver.launch(world.ball, fill, contest.level(p), contestSide(p), sway, touch, balance.greenScale(p))
         startShot(p, move)
         finishRelease(p, fill)
     }
@@ -732,7 +734,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val d = sqrt(dx * dx + dz * dz)
         val above = ball.pos.y - Court.HOOP_Y
         if (above <= 0.10f || d >= 0.8f) {
-            solver.launch(ball, fill, contest.level(p), contestSide(p), touch = true)
+            solver.launch(ball, fill, contest.level(p), contestSide(p), touch = true, green = balance.greenScale(p))
             startShot(p, Move.LAYUP)
             finishRelease(p, fill)
             return
@@ -755,13 +757,14 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     private fun finishRelease(p: Player, fill: Float) {
         val grade = contest.gradeOf(p)
-        perfectShot = grade.green(fill)
+        val scale = balance.greenScale(p)
+        perfectShot = grade.green(fill, scale)
         trail = trail || perfectShot
         if (p !== controlled) return
-        meter.release(fill, grade)
+        meter.release(fill, grade, scale)
         when {
             perfectShot -> feedback.show("¡PERFECTO!", Tone.GOOD)
-            fill < grade.greenFrom -> feedback.show("PRONTO", Tone.NEUTRAL)
+            fill < grade.from(scale) -> feedback.show("PRONTO", Tone.NEUTRAL)
             else -> feedback.show("TARDE", Tone.NEUTRAL)
         }
     }
@@ -776,6 +779,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         shotValue = ScoreDetector.valueFrom(takeoffDistance)
         shotLive = true
         shotPending = true
+        if (p === controlled) balance.onUserShot(shotValue)
         p.holdTime = -1f
         p.pickupLock = 0.5f
     }
@@ -809,6 +813,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         push.set(ball.pos).sub(hand)
         if (push.len2() < 1e-6f) push.set(p.forward) else push.nor()
         val victim = if (inHands) owner!! else shooter!!
+        balance.settleShot(false)
         releaseBall(victim)
         touched(p)
         victim.holdTime = -1f
@@ -845,6 +850,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         }
         if (touchedFloor && shotPending) {
             shotPending = false
+            balance.settleShot(false)
             if (shooter?.team == 0) feedback.show("LADRILLO", Tone.BAD)
         }
         if (match.phase == Phase.LIVE_PLAY && leftCourt(touchedFloor)) return
@@ -865,6 +871,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     private fun onBasket() {
         val team = match.possession
         val points = match.onBasket(shotValue)
+        balance.settleShot(points > 0)
         val clean = shotPending && points > 0
         val label = when {
             points == 0 -> "NO VALE"
@@ -960,6 +967,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         if (received) passes.completed++
         if (pass != null && !stolenPass) onFed(players[pass.from], p)
         touched(p)
+        balance.settleShot(false)
         val before = match.possession
         val changed = match.onSecured(p)
         if (rebound && !changed) match.renewClock()
@@ -1041,6 +1049,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         clearShot()
         passes.reset()
         aerial.reset()
+        balance.settleShot(false)
         match.stop(team)
     }
 
@@ -1108,6 +1117,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         passes.reset()
         aerial.reset()
         steals.reset()
+        balance.reset()
         bodies.reset()
         contest.reset()
         inbounding = false

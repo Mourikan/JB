@@ -22,14 +22,17 @@ android {
         applicationId = "com.jb.hoops3v3"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12.0"
+        versionCode = 13
+        versionName = "0.13.0"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         }
     }
 
-    sourceSets.getByName("main").jniLibs.srcDirs("libs")
+    sourceSets.getByName("main") {
+        jniLibs.srcDirs("libs")
+        assets.srcDirs("assets")
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

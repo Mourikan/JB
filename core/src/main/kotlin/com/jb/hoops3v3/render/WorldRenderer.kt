@@ -3,19 +3,18 @@ package com.jb.hoops3v3.render
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.g3d.Environment
 import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
-import com.badlogic.gdx.graphics.g3d.shaders.DepthShader
-import com.badlogic.gdx.graphics.g3d.utils.DepthShaderProvider
+import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.animation.Bone
 import com.jb.hoops3v3.gameplay.GameSession
 import java.util.Collections
 import java.util.concurrent.Callable
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.concurrent.thread
@@ -30,10 +29,6 @@ class WorldRenderer : Disposable {
     private val sky = SkyRenderer()
     private val textures = ProceduralTextures()
     private val batch = ModelBatch(ToonLowPolyShader.Provider(light))
-    private val shadowBatch = ModelBatch(DepthShaderProvider(DepthShader.Config().apply {
-        numBones = StylizedCharacter.BONES
-        numBoneWeights = 2
-    }))
     private val glaze = GlazeBatch()
     private val overlay = OverlayRenderer(glaze)
     private val vfx = VfxRenderer(glaze)
@@ -44,7 +39,7 @@ class WorldRenderer : Disposable {
     private var court: CourtEnvironmentRenderer? = null
 
     /** Los tres locales y los tres rivales, y para qué cancha se vistió cada rival. Se montan según van llegando. */
-    private val cast = arrayOfNulls<StylizedCharacter>(GameSession.TEAM * 2)
+    private val cast = arrayOfNulls<GltfCharacter>(GameSession.TEAM * 2)
     private val dressed = arrayOfNulls<CourtTheme>(GameSession.TEAM * 2)
     @Volatile
     private var requested: CourtTheme? = null
@@ -67,15 +62,16 @@ class WorldRenderer : Disposable {
     val cues get() = watcher.cues
 
     /** Sol bajo que cubre toda la media cancha. */
-    @Suppress("DEPRECATION")
     private val sun = SunShadow(SHADOW_SIZE, 21f, 48f).apply {
-        set(Palette.SUN, Vector3(SHADOW_CENTER).sub(SUN_POSITION).nor())
+        set(SUN_TINT, Vector3(SHADOW_CENTER).sub(SUN_POSITION).nor())
+        setCenter(SHADOW_CENTER)
     }
+    private val characters = GltfCharacterRenderer(sun)
 
     private val fog = ColorAttribute(ColorAttribute.Fog, Palette.INK)
     private val environment = Environment().apply {
         set(fog)
-        add(sun)
+        add(DirectionalLight().set(Palette.SUN, sun.direction))
         shadowMap = sun
     }
 
@@ -112,11 +108,10 @@ class WorldRenderer : Disposable {
 
     /**
      * Hilo pintor. Primero la cancha provisional y los dos jugadores que salen en el menú, luego el resto de la
-     * plantilla y al final, sin prisa, las imágenes a resolución completa.
+     * plantilla y al final, sin prisa, la cancha a resolución completa.
      */
     private fun paint(theme: CourtTheme) {
         val crew = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors().coerceIn(2, 6)) { Thread(it, "pincel").apply { isDaemon = true } }
-        val portraits = ConcurrentLinkedQueue<Pair<Int, CharacterPaint>>()
         try {
             val jobs = ArrayList<Future<*>>()
             val scenery = crew.submit(Callable { CourtScenery(theme) })
@@ -129,9 +124,9 @@ class WorldRenderer : Disposable {
                 val local = slot < GameSession.TEAM
                 if (local && !hired.add(slot)) continue
                 jobs += crew.submit {
-                    val portrait = if (local) CharacterPaint(StreetLook.HOME[i], HOME_NUMBERS[i]) else CharacterPaint(StreetLook.rivals(theme)[i], RIVAL_NUMBERS[i])
-                    portraits.add(slot to portrait)
-                    deliver(Delivery(if (local) null else theme, { dress(slot, theme, portrait) }, portrait::dispose))
+                    val look = if (local) StreetLook.HOME[i] else StreetLook.rivals(theme)[i]
+                    val kit = KitPainter.paint(look, if (local) HOME_NUMBERS[i] else RIVAL_NUMBERS[i], characters.mask(look.gender))
+                    deliver(Delivery(if (local) null else theme, { dress(slot, theme, look, kit) }, kit::dispose))
                 }
             }
             jobs.forEach { it.get() }
@@ -139,12 +134,6 @@ class WorldRenderer : Disposable {
             crew.shutdown()
         }
         Thread.currentThread().priority = Thread.MIN_PRIORITY
-        for ((slot, portrait) in portraits) {
-            val local = slot < GameSession.TEAM
-            if (!local && theme !== requested) continue
-            val image = portrait.refined()
-            deliver(Delivery(if (local) null else theme, { cast[slot]?.refine(image) ?: image.dispose() }, image::dispose))
-        }
         if (theme !== requested) return
         val final = CourtPaint(theme, draft = false)
         deliver(Delivery(theme, { court?.refine(final) ?: final.dispose() }, final::dispose))
@@ -168,19 +157,20 @@ class WorldRenderer : Disposable {
         } while (loading(session))
     }
 
-    private fun dress(slot: Int, theme: CourtTheme, portrait: CharacterPaint) {
+    private fun dress(slot: Int, theme: CourtTheme, look: StreetLook, kit: Pixmap) {
         cast[slot]?.dispose()
-        cast[slot] = StylizedCharacter(portrait)
+        cast[slot] = characters.create(look, kit)
         dressed[slot] = theme
     }
 
     private fun mount(theme: CourtTheme, scenery: CourtScenery, paint: CourtPaint) {
         court?.dispose()
         court = CourtEnvironmentRenderer(theme, textures, scenery, paint)
+        characters.light(theme)
         light.shade.set(theme.shade)
         light.middle.set(theme.mid)
         light.lit.set(theme.lit)
-        // Los jugadores se ven limpios en todas las canchas: el ambiente solo se tiñe un poco con la de turno.
+        // El balón se ve limpio en todas las canchas: el ambiente solo se tiñe un poco con la de turno.
         light.ambient.set(LAVENDER).lerp(theme.shade, 0.15f)
         light.sun.set(SUNLIGHT).lerp(theme.lit, 0.30f)
         fog.color.set(theme.horizon).lerp(theme.middle, 0.35f)
@@ -219,46 +209,30 @@ class WorldRenderer : Disposable {
             if (!orbiting) rig.shake.trigger(session.feedback.shakePower)
         }
         if (orbiting) rig.orbit(dt, ballPos) else rig.update(dt, session, positions, ballPos)
-        for (p in session.players) if (p.active) model(p.index).update(bodyTime, session, p, positions[p.index], ballPos)
+        for (p in session.players) if (p.active) figure(p.index).update(bodyTime, session, p, positions[p.index], ballPos)
         drawnBall.set(ballPos)
         var hand: Vector3? = null
         for (p in session.players) if (p.active) {
-            val body = model(p.index)
+            val animator = figure(p.index).animator
             // Tras soltarlo, el balón dibujado vuelve poco a poco a su trayectoria en vez de saltar.
-            drawnBall.add(body.ballOffset)
-            if (body.animation.streaking) hand = body.animation.skeleton.joint(Bone.R_HAND, handPos)
+            drawnBall.add(animator.ballOffset)
+            if (animator.play.streaking) hand = animator.joint3d(Bone.R_HAND, handPos)
         }
         if (bodyTime > 0f) vfx.swing(hand)
         ball.transform.set(drawnBall, body.orientation)
 
-        sun.begin(SHADOW_CENTER, sun.direction)
-        shadowBatch.begin(sun.camera)
-        scene.renderCasters(shadowBatch)
-        for (p in session.players) if (p.active) shadowBatch.render(model(p.index)[Detail.SHADOW])
-        shadowBatch.render(ball)
-        shadowBatch.end()
-        sun.end()
+        characters.begin()
+        for (p in session.players) if (p.active) characters.add(figure(p.index))
+        characters.shadows(rig.camera, casters)
 
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
         sky.render(dt, rig.camera, scene.theme)
 
         batch.begin(rig.camera)
         scene.renderOpaque(batch, environment)
-        // En los menús la cámara se acerca y hay menos que dibujar: el más próximo lleva la malla de primer plano.
-        var nearest = -1
-        var closest = CLOSE_UP * CLOSE_UP
-        if (orbiting) for (p in session.players) if (p.active) {
-            val d = positions[p.index].dst2(rig.camera.position)
-            if (d < closest) {
-                closest = d
-                nearest = p.index
-            }
-        }
-        for (p in session.players) if (p.active) {
-            batch.render(model(p.index)[if (p.index == nearest) Detail.CLOSE else Detail.GAME], environment)
-        }
         batch.render(ball, environment)
         batch.end()
+        characters.colors()
 
         glaze.begin(rig.camera, depth = true)
         overlay.render(rig.camera, session, scene.theme, positions, drawnBall)
@@ -269,13 +243,20 @@ class WorldRenderer : Disposable {
         batch.begin(rig.camera)
         scene.renderGlass(batch, environment)
         batch.end()
-
     }
 
-    private fun model(index: Int) = checkNotNull(cast[index]) { "Falta el jugador $index" }
+    /** Lo que da sombra además de los jugadores. */
+    private val casters: (ModelBatch) -> Unit = {
+        court?.renderCasters(it)
+        it.render(ball)
+    }
 
-    /** Tras volver de segundo plano: rehace el mapa de sombras si Android destruyó el contexto GL. */
-    fun revive() = sun.revive()
+    private fun figure(index: Int) = checkNotNull(cast[index]) { "Falta el jugador $index" }
+
+    /** Tras volver de segundo plano: rehace sombras y luz de ambiente si Android destruyó el contexto GL. */
+    fun revive() {
+        if (sun.revive()) characters.revive()
+    }
 
     override fun dispose() {
         synchronized(painting) {
@@ -285,18 +266,18 @@ class WorldRenderer : Disposable {
         }
         sky.dispose()
         batch.dispose()
-        shadowBatch.dispose()
-        sun.dispose()
         glaze.dispose()
         court?.dispose()
         cast.forEach { it?.dispose() }
+        characters.dispose()
+        sun.dispose()
         ballModel.dispose()
         textures.dispose()
     }
 
     private companion object {
         const val SHADOW_SIZE = 1024
-        const val CLOSE_UP = 9f
+        val SUN_TINT: Color = Color(1f, 0.94f, 0.85f, 1f)
         val LAVENDER: Color = Color(0.74f, 0.69f, 0.88f, 1f)
         val SUNLIGHT: Color = Color(1.09f, 1.02f, 0.94f, 1f)
         val HOME_NUMBERS = intArrayOf(23, 7, 34)

@@ -1,13 +1,10 @@
 package com.jb.hoops3v3.animation.clips
 
-import com.badlogic.gdx.math.MathUtils
-import com.jb.hoops3v3.animation.BodyShape
 import com.jb.hoops3v3.animation.ClipRig
 import com.jb.hoops3v3.animation.KeyframeCurve
 import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.animation.Motion
 import com.jb.hoops3v3.animation.Pose
-import kotlin.math.abs
 import kotlin.math.max
 
 // Sin balón: 55 a 58.

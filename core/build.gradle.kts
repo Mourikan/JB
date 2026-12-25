@@ -19,6 +19,7 @@ kotlin {
 dependencies {
     api("com.badlogicgames.gdx:gdx:1.14.2")
     api("com.badlogicgames.gdx:gdx-freetype:1.14.2")
+    implementation("com.github.mgsx-dev.gdx-gltf:gltf:2.2.1")
 
     // Solo para la prueba de escritorio: nada de esto llega al APK.
     testImplementation("com.badlogicgames.gdx:gdx-backend-lwjgl3:1.14.2")
@@ -26,19 +27,9 @@ dependencies {
     testImplementation("com.badlogicgames.gdx:gdx-freetype-platform:1.14.2:natives-desktop")
 }
 
-/** Esculpe los cuerpos de los jugadores durante la compilación: en el móvil solo hay que leerlos. */
-val bakeBodies by tasks.registering(JavaExec::class) {
-    val baked = layout.buildDirectory.dir("generated/bodies")
-    classpath = files(tasks.named("compileKotlin"), configurations.runtimeClasspath)
-    mainClass.set("com.jb.hoops3v3.render.BodyLibrary")
-    args(baked.get().asFile.path)
-    outputs.dir(baked)
-    outputs.cacheIf { false }
-    doFirst { delete(baked) }
-}
-
-sourceSets.main {
-    resources.srcDir(bakeBodies)
+// Los modelos de los jugadores viven en los recursos de Android; la prueba de escritorio los lee del mismo sitio.
+sourceSets.test {
+    resources.srcDir(rootDir.resolve("android/assets"))
 }
 
 /**

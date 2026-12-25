@@ -90,6 +90,16 @@ class BodyContactSystem(private val session: GameSession) {
         if (q.distanceTo(p) > CHEST_RANGE) return
         if (into > BUMP_SPEED && cooldown[p.index] <= 0f) bump(p, q)
         val limit = (1f - p.wall) * Player.BALL_SPEED
+        // Pecho contra pecho el muro cede terreno a ese mismo paso: frena, no clava.
+        if (wish > 0.1f && q.distanceTo(p) < PUSH_RANGE) {
+            val pushed = min(into, limit)
+            val along = q.vel.x * p.wallX + q.vel.z * p.wallZ
+            if (along < pushed) {
+                val gain = min(pushed - along, YIELD_ACCEL * dt)
+                q.vel.x += p.wallX * gain
+                q.vel.z += p.wallZ * gain
+            }
+        }
         if (into <= limit) return
         // El pecho absorbe la carrera en un palmo, sin rebote ni frenazo seco.
         val loss = min(into - limit, WALL_ABSORB * dt)
@@ -211,7 +221,11 @@ class BodyContactSystem(private val session: GameSession) {
 
         /** Lo que se come del avance rozándolo de refilón y de lleno. */
         const val WALL_MIN = 0.55f
-        const val WALL_MAX = 0.75f
+        const val WALL_MAX = 0.68f
+
+        /** A esta distancia los pechos ya se tocan. */
+        private const val PUSH_RANGE = 2f * Player.BODY_RADIUS + 0.05f
+        private const val YIELD_ACCEL = 26f
         private const val FACING = 0.25f
         private const val RETREAT = 1.7f
         private const val CHEST_RANGE = 0.92f

@@ -1,7 +1,6 @@
 package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.graphics.Color
-import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs

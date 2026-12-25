@@ -6,7 +6,6 @@ import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.entities.SpringVector
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp

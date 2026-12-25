@@ -64,8 +64,10 @@ class StealPhysicsSystem(private val session: GameSession) {
     fun careless(v: Player): Boolean {
         if (!session.hasBall(v) || !v.grounded || v.input.body || v.shield) return false
         return when (session.handler.state) {
-            BallState.CROSS -> v.move == Move.CROSSOVER && v.dribble == Dribble.CROSSOVER_FRONT && session.handler.switching
-            BallState.HAND, BallState.BOUNCE -> v.move == Move.NONE && v.speed < CARELESS_SPEED && session.handler.style != DribbleStyle.LOW
+            // Agotado, ni la pierna ni la espalda llegan a taparlo a tiempo.
+            BallState.CROSS -> v.move == Move.CROSSOVER && session.handler.switching &&
+                (v.dribble == Dribble.CROSSOVER_FRONT || session.balance.fatigued(v))
+            BallState.HAND, BallState.BOUNCE -> v.move == Move.NONE && v.speed < CARELESS_SPEED * session.balance.stealRisk(v) && session.handler.style != DribbleStyle.LOW
             else -> false
         }
     }
@@ -170,16 +172,17 @@ class StealPhysicsSystem(private val session: GameSession) {
             session.fouls.call(p, victim, "FALTA DEFENSIVA")
             return true
         }
-        if (!touches(p)) return false
+        if (!touches(p, sqrt(session.balance.stealRisk(victim)))) return false
         poke(p, victim, s.side)
         return true
     }
 
-    private fun touches(p: Player): Boolean {
+    /** [reach]: cuánto crece el blanco; al cansado se le toca un 35 % más de superficie. */
+    private fun touches(p: Player, reach: Float = 1f): Boolean {
         val ball = session.world.ball.pos
         // De espaldas al balón no hay manotazo.
         if ((ball.x - p.pos.x) * p.forward.x + (ball.z - p.pos.z) * p.forward.z < 0f) return false
-        return palm(p, palm).dst2(ball) < CONTACT * CONTACT
+        return palm(p, palm).dst2(ball) < CONTACT * CONTACT * reach * reach
     }
 
     private fun cutsPass(p: Player): Boolean {

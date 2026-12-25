@@ -275,30 +275,6 @@ class Skeleton18(val shape: BodyShape) {
         m[12] = origin.x; m[13] = origin.y; m[14] = origin.z; m[15] = 1f
     }
 
-    /** Postura de referencia de la malla: erguido, con brazos y piernas rectos hacia abajo. */
-    fun bindPose() {
-        root.idt()
-        val pose = Pose()
-        pose.v[Pose.PELVIS_POS + 1] = 1f
-        solveTorso(pose)
-        val down = Vector3(0f, -1f, 0f)
-        for (side in 0..1) {
-            joint(Bone.UPPER_ARMS[side], a)
-            straight(Bone.UPPER_ARMS[side], a, 0f, down)
-            straight(Bone.FOREARMS[side], a, BodyShape.UPPER_ARM, down)
-            straight(Bone.HANDS[side], a, BodyShape.UPPER_ARM + BodyShape.FOREARM, down)
-            joint(Bone.THIGHS[side], a)
-            straight(Bone.THIGHS[side], a, 0f, down)
-            straight(Bone.SHINS[side], a, BodyShape.THIGH, down)
-            straight(Bone.FEET[side], a, BodyShape.THIGH + BodyShape.SHIN, Vector3(0f, 1f, 0f))
-        }
-    }
-
-    private fun straight(bone: Bone, from: Vector3, drop: Float, up: Vector3) {
-        end.set(from.x, from.y - drop, from.z)
-        place(bone, end, up, z.set(0f, 0f, 1f).cpy())
-    }
-
     companion object {
         /** Tope de flexión de codos y rodillas en grados; por el otro lado nunca pasan de rectos. */
         const val MAX_FLEX = 138f

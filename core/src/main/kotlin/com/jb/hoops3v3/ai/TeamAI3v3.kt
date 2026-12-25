@@ -1,7 +1,6 @@
 package com.jb.hoops3v3.ai
 
 import com.badlogic.gdx.math.MathUtils
-import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
@@ -847,7 +846,15 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val dz = seen.z - me.pos.z
         val gap = sqrt(dx * dx + dz * dz)
         if (mark === owner) guardBall(b, owner, seen, gap, dt)
-        else if (isHelper(me, owner)) {
+        else if (session.balance.helper === me) {
+            // Ayuda: corre a plantarse en el carril, entre el balón y el aro, y puntea desde ahí.
+            contestShot(b, owner, seen, gap, dt)
+            val hx = Court.HOOP_X - owner.pos.x
+            val hz = Court.HOOP_Z - owner.pos.z
+            val d = max(sqrt(hx * hx + hz * hz), 0.01f)
+            val ahead = MathUtils.clamp(0.55f + 0.18f * owner.speed, 0.6f, d * 0.65f) / d
+            steer(b, owner.pos.x + hx * ahead, owner.pos.z + hz * ahead, owner.vel.x * 0.6f, owner.vel.z * 0.6f, null)
+        } else if (isHelper(me, owner)) {
             contestShot(b, owner, seen, gap, dt)
             val hx = Court.HOOP_X - owner.pos.x
             val hz = Court.HOOP_Z - owner.pos.z
@@ -864,11 +871,14 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val hz = Court.HOOP_Z - seen.z
         val foeHoop = sqrt(hx * hx + hz * hz)
         contestShot(b, owner, seen, gap, dt)
-        maybeSteal(b, seen, gap, dt)
+        maybeSteal(b, owner, seen, gap, dt)
         maybeFoul(b, owner, foeHoop, gap, dt)
+        val deny = session.balance.denies(owner) && foeHoop in DENY_FROM..DENY_TO && !session.match.mustClear
         // Balón-tú-aro: punto sobre la línea al aro, anticipando con la velocidad percibida.
         val cushion = when {
             session.match.mustClear -> 1.5f
+            // Dos triples seguidos: pegado al pecho en el arco, aunque regale la entrada.
+            deny -> 0.80f
             seen.shielding -> 0.72f
             foeHoop > 7.8f -> 1.7f
             // El tirador no se la juega: deja medio paso más.
@@ -881,7 +891,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         me.input.body = seen.shielding && gap < 1.4f
         // Delante del balón se desliza en guardia; superado o lejos, corre a recuperar.
         val ahead = -(seen.x - me.pos.x) * hx - (seen.z - me.pos.z) * hz > 0.25f * gap * foeHoop
-        steer(b, tx, tz, seen.vx, seen.vz, null, if (ahead && gap < 2.2f && me.beaten <= 0f) Player.STANCE_SPEED else Player.MAX_SPEED)
+        steer(b, tx, tz, seen.vx, seen.vz, null, if (ahead && gap < (if (deny) 1.2f else 2.2f) && me.beaten <= 0f) Player.STANCE_SPEED else Player.MAX_SPEED)
     }
 
     /** Lado débil: entre su par y el aro, flotando hacia el balón cuanto más lejos está. */
@@ -933,7 +943,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         }
     }
 
-    private fun maybeSteal(b: Brain, seen: Percept, gap: Float, dt: Float) {
+    private fun maybeSteal(b: Brain, owner: Player, seen: Percept, gap: Float, dt: Float) {
         if (b.stealCooldown > 0f || gap > 1.25f || !b.me.balanced || b.me.move != Move.NONE) return
         // Reacciona a lo que vio hace un instante: a menudo la ventana ya se ha cerrado.
         val rate = when {
@@ -942,7 +952,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             gap < 1f -> 0.05f
             else -> 0f
         }
-        if (rate > 0f && chance(rate * b.skill.aggression * b.type.steal * dt)) {
+        if (rate > 0f && chance(rate * session.balance.stealRisk(owner) * b.skill.aggression * b.type.steal * dt)) {
             session.pressSecondary(b.me)
             b.stealCooldown = 2.4f + 2f * next()
         }
@@ -953,7 +963,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val me = b.me
         if (b.foulCooldown > 0f || b.foulHold || me.fouls >= FoulSystem.LIMIT - 1 || !owner.grounded) return
         val beaten = me.hoopDistance > owner.hoopDistance - 0.1f && owner.speed > 1.65f
-        if (!beaten || foeHoop > 5f || gap > 1.4f || !chance(1.3f * b.skill.aggression * b.type.foul * dt)) return
+        if (!beaten || foeHoop > 5f || gap > 1.4f || !chance((if (session.balance.inBonus(me.team)) 0.15f else 1.3f) * b.skill.aggression * b.type.foul * dt)) return
         b.foulCooldown = 12f + 14f * next()
         session.pressPrimary(me)
         b.foulHold = me.guardPress >= 0f
@@ -1175,6 +1185,10 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val PLAN_STEPS = 60
         private const val MEMORY = 96
         private const val LEAD = 0.22f
+
+        /** Franja en torno al arco donde se le niega el triple al que viene caliente. */
+        private const val DENY_FROM = 5.4f
+        private const val DENY_TO = 8.8f
         private const val GAIN = 3.4f
         private const val SPACING = 3.3f
         private const val REPULSION = 1.5f

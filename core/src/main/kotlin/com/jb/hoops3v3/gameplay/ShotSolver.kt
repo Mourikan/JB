@@ -23,16 +23,18 @@ class ShotSolver {
 
     /**
      * Escribe en [ball] el lanzamiento. [contest] 0..1: lo tapado que está, que estrecha la franja verde, fuerza el arco y
-     * empuja hacia [contestSide] lo mal soltado. [sway]: velocidad lateral del tirador. [touch]: dejada, busca el cuadro.
+     * empuja hacia [contestSide] lo mal soltado. [green]: ancho de la franja que deja el cansancio. [sway]: velocidad lateral del tirador. [touch]: dejada, busca el cuadro.
      * En la franja verde el tiro es exacto siempre; solo y cerca de ella, la muñeca aún lo deja sobre el aro.
      */
-    fun launch(ball: BallBody, fill: Float, contest: Float, contestSide: Float, sway: Float = 0f, touch: Boolean = false) {
+    fun launch(ball: BallBody, fill: Float, contest: Float, contestSide: Float, sway: Float = 0f, touch: Boolean = false, green: Float = 1f) {
         val grade = Contest.of(contest)
+        val from = grade.from(green)
+        val to = grade.to(green)
         aim(ball.pos, touch, 50f + FORCED_ARC * MathUtils.clamp((contest - 0.65f) / 0.35f, 0f, 1f))
         scaled.set(shot)
-        val early = MathUtils.clamp((grade.greenFrom - fill) / grade.greenFrom, 0f, 1f)
-        val late = MathUtils.clamp((fill - grade.greenTo) / (OVERLOAD - grade.greenTo), 0f, 1f)
-        val off = max(grade.greenFrom - fill, fill - grade.greenTo)
+        val early = MathUtils.clamp((from - fill) / from, 0f, 1f)
+        val late = MathUtils.clamp((fill - to) / (OVERLOAD - to), 0f, 1f)
+        val off = max(from - fill, fill - to)
         var sideways = 0f
         if (off > 0f) {
             // Suavidad en la muñeca: sin nadie encima, lo que se escapa por poco se escapa a la mitad.

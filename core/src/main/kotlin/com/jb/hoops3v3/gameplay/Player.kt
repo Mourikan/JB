@@ -316,8 +316,15 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     val speed: Float get() = sqrt(vel.x * vel.x + vel.z * vel.z)
     val hoopDistance: Float get() = Court.distanceToHoop(pos.x, pos.z)
 
+    /** Velocidad de la finta en curso: 1 fresco, menos encadenando sin parar. */
+    var pace = 1f
+
     /** Fase del gesto de bote en curso, 0..1. */
-    val feint: Float get() = moveTime / dribble.time
+    val feint: Float get() = moveTime * pace / dribble.time
+
+    /** Vendiendo un cambio de ritmo o de dirección con el balón. */
+    val feinting: Boolean
+        get() = move == Move.CROSSOVER || move == Move.HESI || move == Move.SPIN || move == Move.STEP_BACK || move == Move.JAB
     val prone: Boolean get() = move == Move.FALLEN || move == Move.DIVE
     val balanced: Boolean get() = grounded && recovery <= 0f && !prone
     val available: Boolean get() = active && !prone
@@ -358,6 +365,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         beaten = 0f
         opened = false
         firstStep = 0f
+        pace = 1f
         shield = false
         wall = 0f
         bumped = 0f
@@ -598,7 +606,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     /** El cuerpo se dispara hacia [burst]: el quiebre de la finta. En el shammgod llega con el tirón, no con el engaño. */
     private val breaking: Boolean
         get() = (move == Move.CROSSOVER || move == Move.SPIN || move == Move.STEP_BACK) && feint < Dribble.EXIT &&
-            moveTime >= if (dribble == Dribble.SHAMMGOD) SHAMMGOD_YANK else Dribble.LOAD * dribble.time
+            moveTime * pace >= if (dribble == Dribble.SHAMMGOD) SHAMMGOD_YANK else Dribble.LOAD * dribble.time
 
     private fun stepGround(dt: Float, hasBall: Boolean, dribbling: Boolean) {
         var wantX = wishX
@@ -639,7 +647,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
         accel.setZero()
         if (breaking) {
-            val target = if (move == Move.STEP_BACK) STEP_BACK_SPEED else CROSS_SPEED
+            val target = (if (move == Move.STEP_BACK) STEP_BACK_SPEED else CROSS_SPEED) * pace
             val along = vel.dot(burst)
             val gain = min(BURST_ACCEL * attributes.agility * dt, max(0f, target - along))
             accel.set(burst).scl(gain / dt)
@@ -754,7 +762,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             move == Move.SPIN -> {
                 // Vuelta entera con arranque y final suaves.
                 val u = MathUtils.clamp(feint, 0f, 1f)
-                yaw += spinSide * MathUtils.PI2 * 6f * u * (1f - u) * dt / Dribble.SPIN_MOVE.time
+                yaw += spinSide * MathUtils.PI2 * 6f * u * (1f - u) * dt * pace / Dribble.SPIN_MOVE.time
                 yaw %= MathUtils.PI2
                 updateAxes()
                 return

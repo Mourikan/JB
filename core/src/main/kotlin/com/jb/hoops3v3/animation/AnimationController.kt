@@ -34,6 +34,9 @@ class AnimationController(shape: BodyShape) {
         private set
 
     private val rig = ClipRig(skeleton)
+
+    /** La mano [side] va pegada al balón en este cuadro. */
+    fun grips(side: Int): Boolean = rig.hasBall && rig.grip[side]
     private val states = PlayerAnimationStateMachine()
     private val blender = LayeredPoseBlender(skeleton, rig)
     private val stride = Vector3(0f, 0f, 1f)

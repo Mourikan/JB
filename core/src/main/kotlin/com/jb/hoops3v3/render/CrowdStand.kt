@@ -32,7 +32,7 @@ class CrowdPaint(theme: CourtTheme) {
 class CrowdStand(theme: CourtTheme, paint: CrowdPaint) : RenderableProvider, Disposable {
     private val texture = PaintedTexture(CrowdSculptor.palette(theme), Texture.TextureWrap.ClampToEdge, 1f)
     private val material = Material(TextureAttribute.createDiffuse(texture.texture))
-    private val total = paint.body.levels[0].count
+    private val total = paint.body.count
     private val split = paint.body.firstIndex(CrowdSculptor.GROUPS)
     private val mesh: Mesh = paint.body.upload()
     private val bones = Array(CrowdSculptor.GROUPS * 2) { Matrix4() }
@@ -116,8 +116,7 @@ class CrowdSculptor(private val theme: CourtTheme) {
             val group = side * GROUPS / 2 + step + 3 * (seat % 2)
             person(side, seatX(step), seatY(step), (seat - (SEATS - 1) / 2f) * 0.74f + (seatHash(id, 3) - 0.5f) * 0.2f, group * 2, id)
         }
-        // Ya se modela con lo justo: menos de cincuenta triángulos por persona.
-        out.finish(Int.MAX_VALUE)
+        out.finish()
         return out
     }
 

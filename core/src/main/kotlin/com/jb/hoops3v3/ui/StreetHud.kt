@@ -71,6 +71,10 @@ class StreetHud(private val ui: UiCanvas) {
                 p.fouls, p.ejected, p === session.controlled, if (p.team == 0) Palette.CORAL else readable(rivalColor)
             )
         }
+        // Con el otro equipo cargado de faltas, la próxima intencional vale un punto y el balón.
+        for (team in 0..1) if (session.balance.inBonus(1 - team)) {
+            ui.text("BONUS", cx + if (team == 0) -158f else 158f, y + 10f, 13f, Palette.SUN_YELLOW, 1f, Align.CENTER)
+        }
         // Balón: quién ataca.
         val bx = if (match.possession == 0) cx - 112f else cx + 100f
         ui.circle(bx + if (match.possession == 0) 0f else 6f, y + 9f, 4f, Palette.SUN_YELLOW, 0.95f)
@@ -159,7 +163,7 @@ class StreetHud(private val ui: UiCanvas) {
             }
             session.aerial.lob != null && session.aerial.selfOopWindow && me.hoopDistance < 4f -> "CLAVADA"
             session.hustle.available(me) -> "PLANCHA"
-            session.fouls.victimFor(me) != null -> "MANTÉN: FALTA"
+            session.fouls.victimFor(me) != null -> if (session.balance.inBonus(0)) "FALTA: +1 RIVAL" else "MANTÉN: FALTA"
             else -> "TAPÓN"
         }
         button(c.actionCenter, c.actionRadius, if (attacking) "TIRO" else "SALTO", detail, 30f * k, Palette.CORAL, Palette.IVORY, c.actionPressed, busy)

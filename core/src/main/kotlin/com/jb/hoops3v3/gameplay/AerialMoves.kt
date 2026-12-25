@@ -22,7 +22,6 @@ class BackboardLobEvent(val throwerId: Int, targetPoint: Vector3) {
     var catcherId = NOBODY
         internal set
 
-    val isSelfOop: Boolean get() = catcherId == throwerId
 
     companion object {
         const val NOBODY = -1
@@ -227,6 +226,5 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         private const val CLUTCH_MIN_REMAINING = 0.38f
 
         /** La ventana verde del tiro rectificado es más estrecha. */
-        const val CLUTCH_DIFFICULTY = 1.35f
     }
 }

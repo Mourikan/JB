@@ -17,14 +17,12 @@ import com.badlogic.gdx.graphics.g3d.attributes.IntAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
 import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
 import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
-import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.badlogic.gdx.utils.FloatArray as GdxFloatArray
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.sin
 
 /** Todo lo de una cancha que se puede preparar sin GPU: geometría, público y texturas. */

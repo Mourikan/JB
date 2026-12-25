@@ -9,7 +9,12 @@ import kotlin.math.sqrt
 enum class Contest(val label: String, val greenFrom: Float, val greenTo: Float) {
     OPEN("ABIERTO", 0.87f, 0.99f), CONTESTED("PUNTEADO", 0.93f, 0.98f), SMOTHERED("OBSTACULIZADO", 0.96f, 0.98f);
 
-    fun green(fill: Float) = fill in greenFrom..greenTo
+    /** Bordes de la franja cuando el cansancio la deja en [scale] de su ancho, siempre en torno al punto dulce. */
+    fun from(scale: Float) = ShotSolver.SWEET - (ShotSolver.SWEET - greenFrom) * scale
+
+    fun to(scale: Float) = ShotSolver.SWEET + (greenTo - ShotSolver.SWEET) * scale
+
+    fun green(fill: Float, scale: Float = 1f) = fill in from(scale)..to(scale)
 
     companion object {
         fun of(level: Float) = if (level < 0.20f) OPEN else if (level < 0.65f) CONTESTED else SMOTHERED

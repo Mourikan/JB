@@ -2,7 +2,7 @@ package com.jb.hoops3v3.gameplay
 
 import kotlin.math.sqrt
 
-/** Faltas intencionales y accidentales, con expulsión a la quinta. */
+/** Faltas intencionales y accidentales, con expulsión a la quinta y bonus desde la cuarta de equipo. */
 class FoulSystem(private val session: GameSession) {
 
     /** Rival con balón al alcance de una falta dura. */
@@ -45,17 +45,20 @@ class FoulSystem(private val session: GameSession) {
 
     fun call(offender: Player, victim: Player, label: String = "FALTA") {
         if (session.match.phase != Phase.LIVE_PLAY) return
+        val hard = offender.move == Move.FOUL
+        val bonus = session.balance.onFoul(offender.team, hard)
         offender.fouls++
         if (offender.move == Move.FOUL) offender.begin(Move.NONE)
         val tone = session.toneFor(victim.team)
         if (offender.fouls >= LIMIT) {
             offender.ejected = true
-            session.feedback.show("EXPULSADO", tone)
+            session.feedback.show(if (bonus) "EXPULSADO +1" else "EXPULSADO", tone)
         } else {
-            session.feedback.show(label, tone)
+            session.feedback.show(if (bonus) "BONUS +1 Y BALÓN" else label, tone)
         }
         session.feedback.shake(0.8f)
         session.stopPlay(victim.team)
+        if (bonus) session.match.award(victim.team)
     }
 
     companion object {

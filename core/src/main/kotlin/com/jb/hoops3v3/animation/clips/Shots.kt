@@ -1,7 +1,6 @@
 package com.jb.hoops3v3.animation.clips
 
 import com.badlogic.gdx.math.MathUtils
-import com.jb.hoops3v3.animation.BodyShape
 import com.jb.hoops3v3.animation.ClipRig
 import com.jb.hoops3v3.animation.Ease
 import com.jb.hoops3v3.animation.KeyframeCurve

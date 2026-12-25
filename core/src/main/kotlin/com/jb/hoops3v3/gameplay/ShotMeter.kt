@@ -17,7 +17,13 @@ class ShotMeter {
     /** Lo tapado que está el tiro: de aquí salen la etiqueta y el ancho de la franja verde. */
     var grade = Contest.OPEN
         private set
-    val perfect: Boolean get() = released && grade.green(fill)
+
+    /** Bordes de la franja verde, ya con el cansancio del tirador. */
+    var greenFrom = grade.greenFrom
+        private set
+    var greenTo = grade.greenTo
+        private set
+    val perfect: Boolean get() = released && fill in greenFrom..greenTo
 
     fun clear() {
         player = null
@@ -25,8 +31,14 @@ class ShotMeter {
         fill = 0f
     }
 
-    internal fun release(at: Float, how: Contest) {
+    private fun band(how: Contest, scale: Float) {
         grade = how
+        greenFrom = how.from(scale)
+        greenTo = how.to(scale)
+    }
+
+    internal fun release(at: Float, how: Contest, scale: Float) {
+        band(how, scale)
         fill = at
         released = true
         age = 0f
@@ -41,7 +53,7 @@ class ShotMeter {
             player = me
             released = false
             fill = me!!.fillAt(me.pressClock)
-            grade = session.contest.gradeOf(me)
+            band(session.contest.gradeOf(me), session.balance.greenScale(me))
         } else if (player != null && !(released && age < LINGER)) {
             // El dedo ya se levantó pero el balón aún no sale: la barra se queda donde quedó.
             val waiting = player!!.holdTime >= 0f && session.hasBall(player!!)

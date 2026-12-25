@@ -3,13 +3,11 @@ package com.jb.hoops3v3.animation.clips
 import com.badlogic.gdx.math.MathUtils
 import com.jb.hoops3v3.animation.BodyShape
 import com.jb.hoops3v3.animation.ClipRig
-import com.jb.hoops3v3.animation.Ease
 import com.jb.hoops3v3.animation.KeyframeCurve
 import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.animation.Motion
 import com.jb.hoops3v3.animation.Pose
 
-import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.atan2
 import kotlin.math.max

@@ -8,7 +8,6 @@ import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.NetPhysics
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -51,6 +50,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         // Al cambiar de jugador una onda se cierra sobre él.
         val fresh = 1f - session.autoSwitch.sinceSwitch / SWITCH_FLASH
         if (fresh > 0f) ring(at.x, at.z, 0.64f + 0.75f * fresh, 0.72f + 0.80f * fresh, ink(Palette.SUN_YELLOW, 0.85f * fresh))
+        fatigue(session, me, at)
         // Punta que indica hacia dónde mira.
         val fx = me.forward.x
         val fz = me.forward.z
@@ -67,6 +67,30 @@ class OverlayRenderer(private val batch: GlazeBatch) {
                 ring(q.x, q.z, 0.60f, 0.63f, ink(Palette.CORAL, 0.55f))
             } else ring(q.x, q.z, 0.42f, 0.46f, ink(Palette.CORAL, 0.55f))
         }
+    }
+
+    /** Arco fino a los pies: el ritmo que queda para fintar. Con todo el ritmo no se dibuja. */
+    private fun fatigue(session: GameSession, me: Player, at: Vector3) {
+        val left = session.balance.rhythmStamina(me)
+        val tired = session.balance.fatigued(me)
+        if (left > 0.97f && !tired) return
+        val shown = Math.round(FATIGUE_SIDES * left)
+        for (i in 0 until FATIGUE_SIDES) {
+            ink(if (tired) Palette.BAD else Palette.IVORY, if (i < shown) 0.80f else 0.16f)
+            // Centrado en la parte de abajo de la pantalla, delante de los pies.
+            val t0 = MathUtils.PI * (0.75f - 0.5f * i / FATIGUE_SIDES)
+            val t1 = MathUtils.PI * (0.75f - 0.5f * (i + 0.8f) / FATIGUE_SIDES)
+            band(at.x, at.z, 0.70f, 0.76f, t1, t0)
+        }
+    }
+
+    private fun band(x: Float, z: Float, r0: Float, r1: Float, t0: Float, t1: Float) {
+        vertex(x + cos(t0) * r0, RING_Y, z + sin(t0) * r0, ink)
+        vertex(x + cos(t0) * r1, RING_Y, z + sin(t0) * r1, ink)
+        vertex(x + cos(t1) * r1, RING_Y, z + sin(t1) * r1, ink)
+        vertex(x + cos(t0) * r0, RING_Y, z + sin(t0) * r0, ink)
+        vertex(x + cos(t1) * r1, RING_Y, z + sin(t1) * r1, ink)
+        vertex(x + cos(t1) * r0, RING_Y, z + sin(t1) * r0, ink)
     }
 
     private fun billboard(angle: Float, radius: Float, color: Color) {
@@ -214,16 +238,14 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     private fun vertex(x: Float, y: Float, z: Float, color: Color) = batch.vertex(x, y, z, color)
 
     private companion object {
-        val GREY = Color(0.55f, 0.58f, 0.66f, 1f)
         const val SHADOW_SIDES = 9
         private const val SWITCH_FLASH = 0.35f
+        private const val FATIGUE_SIDES = 12
         const val RING_SIDES = 20
         const val RING_Y = 0.024f
         const val HALO_SIDES = 9
         const val POOL_Y = 0.008f
         const val CONE_STEPS = 3
         const val CORD_HALF_WIDTH = 0.006f
-        const val BAR_START = -42f
-        const val BAR_SPAN = 84f
     }
 }

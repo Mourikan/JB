@@ -24,7 +24,7 @@ class ToonLight {
 /**
  * Cel-shading del escenario: N·L (con la sombra proyectada dentro) cuantizado en tres bandas suaves, sol cálido contra
  * sombra violeta; el suelo añade un reflejo rasante del sol. Admite mallas con huesos. Lo que lleva brillo en el
- * material, jugadores y balón, va con [CleanStylizedCharacterShader].
+ * material, el balón, va con [CleanStylizedCharacterShader].
  */
 class ToonLowPolyShader(renderable: Renderable, config: Config, private val light: ToonLight, program: ShaderProgram) :
     DefaultShader(renderable, config, program) {
@@ -44,7 +44,7 @@ class ToonLowPolyShader(renderable: Renderable, config: Config, private val ligh
             numDirectionalLights = 1
             numPointLights = 0
             numSpotLights = 0
-            numBones = StylizedCharacter.BONES
+            numBones = CrowdSculptor.GROUPS * 2
             numBoneWeights = 2
         }
     ) {
@@ -52,7 +52,7 @@ class ToonLowPolyShader(renderable: Renderable, config: Config, private val ligh
             numDirectionalLights = 1
             numPointLights = 0
             numSpotLights = 0
-            numBones = StylizedCharacter.BONES
+            numBones = CrowdSculptor.GROUPS * 2
             numBoneWeights = 2
         }
 
