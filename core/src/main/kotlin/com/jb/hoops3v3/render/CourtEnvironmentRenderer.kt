@@ -10,21 +10,24 @@ import com.badlogic.gdx.graphics.g3d.Model
 import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.BlendingAttribute
+import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.DepthTestAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.IntAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
 import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
 import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
+import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sin
 
 /** Media cancha 3x3 y su entorno callejero: reja, muro pintado, gradas, farolas y paisaje de cada [CourtTheme]. */
-class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextures, paint: CourtPaint) : Disposable {
-    private val floorTexture = PaintedTexture(paint.floor, Texture.TextureWrap.MirroredRepeat, 8f)
+class CourtEnvironmentRenderer(val theme: CourtTheme, private val textures: ProceduralTextures, paint: CourtPaint) : Disposable {
+    private val floorTexture = PaintedTexture(paint.floor, Texture.TextureWrap.ClampToEdge, 8f)
     private val muralTexture = PaintedTexture(paint.mural, Texture.TextureWrap.ClampToEdge, 4f)
     private val sceneModel = buildScene()
     private val floorModel = buildFloor()
@@ -36,6 +39,7 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
     private val frontWireModel = buildWire(alongX = true, Court.FENCE_FRONT_Z)
     private val sideModel = buildSide()
     private val frontModel = buildFront()
+    val crowd = CrowdStand(theme)
 
     private val scene = ModelInstance(sceneModel)
     private val floor = ModelInstance(floorModel)
@@ -59,10 +63,12 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
         batch.render(backWire, environment)
         if (eye.x < Court.FENCE_X - CULL_MARGIN) {
             batch.render(right, environment)
+            batch.render(crowd.right, environment)
             batch.render(rightWire, environment)
         }
         if (eye.x > -Court.FENCE_X + CULL_MARGIN) {
             batch.render(left, environment)
+            batch.render(crowd.left, environment)
             batch.render(leftWire, environment)
         }
         if (eye.z < Court.FENCE_FRONT_Z - CULL_MARGIN && batch.camera.direction.z > -0.2f) {
@@ -89,6 +95,7 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
         frontWireModel.dispose()
         sideModel.dispose()
         frontModel.dispose()
+        crowd.dispose()
     }
 
     private fun buildScene(): Model {
@@ -110,7 +117,7 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
             .part(FlatMesh.emissive(theme.buildingNear)) { skyline(-36f, 13, 8f, 3.5f, 23) }
             .part(FlatMesh.emissive(Palette.SUN_YELLOW)) { windows() }
             .part(FlatMesh.emissive(Palette.LAMP)) {
-                for (x in LAMP_X) box(x * LAMP_INSET, LAMP_Y - 0.10f, LAMP_Z + 0.35f, 0.42f, 0.06f, 0.26f)
+                for (x in LAMP_X) loft(10, Ring(LAMP_Y - 0.13f, 0.22f, 0.15f, LAMP_Z + 0.35f, x * LAMP_INSET), Ring(LAMP_Y - 0.07f, 0.29f, 0.20f, LAMP_Z + 0.35f, x * LAMP_INSET))
                 if (theme.scenery == Scenery.ROOFTOP || theme.scenery == Scenery.FINAL) stringLights()
             }
         when (theme.scenery) {
@@ -130,9 +137,13 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
 
     private fun grove(model: FlatModel, size: Float) {
         model.lit(Palette.TRUNK) { for (i in TREES.indices step 4) trunk(TREES[i], TREES[i + 1], TREES[i + 2] * size) }
-            .lit(theme.leaf) { trees(0f, size) }
-            .lit(theme.leafAlt) { trees(1f, size) }
+            .lit(deep(theme.leaf)) { trees(0f, size, 0) }
+            .lit(theme.leaf) { trees(0f, size, 1) }
+            .lit(deep(theme.leafAlt)) { trees(1f, size, 0) }
+            .lit(theme.leafAlt) { trees(1f, size, 1) }
     }
+
+    private fun deep(color: Color) = Color(color).lerp(theme.shade, 0.30f)
 
     /** Puente colgante al fondo: dos torres, tablero y cables. */
     private fun FlatMesh.bridge() {
@@ -209,7 +220,7 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
     }
 
     /** Lateral derecho: reja y grada. El izquierdo es el mismo modelo girado. */
-    private fun buildSide(): Model = crowd(FlatModel())
+    private fun buildSide(): Model = FlatModel()
         .lit(Palette.STEEL) {
             val length = Court.FENCE_FRONT_Z - Court.FENCE_BACK_Z
             val x = Court.FENCE_X
@@ -235,47 +246,20 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
         }
         .end()
 
-    /** Público sentado: siluetas facetadas, casi vacío en el barrio y lleno en la final. */
-    private fun crowd(model: FlatModel): FlatModel {
-        val density = when (theme.scenery) {
-            Scenery.PARK -> 0.24f
-            Scenery.BRIDGE -> 0.36f
-            Scenery.ROOFTOP -> 0.45f
-            Scenery.FINAL -> 0.88f
-        }
-        val shirts = arrayOf(theme.paintA, theme.paintB, theme.paintC, Palette.IVORY, theme.rivalMain)
-        val skins = arrayOf("A8683F", "E0A37A", "6F4331", "C98B62")
-        for (step in 0..2) for (seat in 0 until SEATS) {
-            val id = step * SEATS + seat
-            if (hash(id, 11) > density) continue
-            val x = Court.FENCE_X + 0.80f + step * 0.7f
-            val y = 0.42f * (step + 1) + 0.05f
-            val z = SIDE_CENTER + (seat - (SEATS - 1) / 2f) * 0.74f + (hash(id, 3) - 0.5f) * 0.2f
-            val skin = Color.valueOf(skins[(hash(id, 5) * 3.99f).toInt()])
-            model.lit(shirts[(hash(id, 7) * 4.99f).toInt()]) {
-                loft(6, Ring(y, 0.17f, 0.20f, z, x), Ring(y + 0.36f, 0.15f, 0.22f, z, x), Ring(y + 0.52f, 0.07f, 0.09f, z, x))
-            }
-            model.lit(skin) { loft(6, Ring(y + 0.52f, 0.07f, 0.07f, z, x), Ring(y + 0.64f, 0.11f, 0.10f, z, x), Ring(y + 0.78f, 0.06f, 0.06f, z, x)) }
-            model.lit(Palette.INK) {
-                loft(6, Ring(y + 0.66f, 0.115f, 0.105f, z, x + 0.02f), Ring(y + 0.80f, 0.07f, 0.07f, z, x + 0.02f))
-                for (leg in -1..1 step 2) box(x - 0.30f, y + 0.02f, z + leg * 0.09f, 0.42f, 0.13f, 0.12f)
-            }
-        }
-        return model
-    }
-
     private fun buildFront(): Model = FlatModel().lit(Palette.STEEL) { fence(Court.FENCE_FRONT_Z) }.end()
 
-    private fun buildFloor(): Model = textured(Material(TextureAttribute.createDiffuse(floorTexture.texture))) {
+    private fun buildFloor(): Model = textured(Material(TextureAttribute.createDiffuse(floorTexture.texture), ColorAttribute.createSpecular(sheen()))) {
         val x = Court.FENCE_X
-        // u de -1 a 1: el envoltorio en espejo refleja la mitad izquierda.
         rect(
-            corner(-x, 0f, Court.FENCE_FRONT_Z, Vector3.Y, -1f, 1f),
+            corner(-x, 0f, Court.FENCE_FRONT_Z, Vector3.Y, 0f, 1f),
             corner(x, 0f, Court.FENCE_FRONT_Z, Vector3.Y, 1f, 1f),
             corner(x, 0f, Court.FENCE_BACK_Z, Vector3.Y, 1f, 0f),
-            corner(-x, 0f, Court.FENCE_BACK_Z, Vector3.Y, -1f, 0f)
+            corner(-x, 0f, Court.FENCE_BACK_Z, Vector3.Y, 0f, 0f)
         )
     }
+
+    /** Reflejo del suelo: sol cálido de tarde y brillo húmedo y frío de noche. */
+    private fun sheen() = Color(theme.horizon).lerp(Palette.LAMP, 0.45f).mul(0.30f + 0.08f * theme.stars)
 
     private fun buildGlass(): Model = textured(translucent(textures.board)) {
         val x = Court.BOARD_HALF_WIDTH
@@ -324,21 +308,34 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
     private fun corner(x: Float, y: Float, z: Float, normal: Vector3, u: Float, v: Float) =
         MeshPartBuilder.VertexInfo().set(Vector3(x, y, z), normal, null, Vector2(u, v))
 
-    private fun FlatMesh.trunk(x: Float, z: Float, size: Float) = loft(
-        6, Ring(0f, 0.17f * size, 0.17f * size, z, x), Ring(0.5f * size, 0.11f * size, 0.11f * size, z, x),
-        Ring(2.4f * size, 0.07f * size, 0.07f * size, z, x + 0.1f)
-    )
+    /** Tronco curvado con raíces y dos ramas. */
+    private fun FlatMesh.trunk(x: Float, z: Float, size: Float) {
+        loft(
+            8, Ring(0f, 0.24f * size, 0.22f * size, z, x), Ring(0.18f * size, 0.15f * size, 0.15f * size, z, x), Ring(0.9f * size, 0.105f * size, 0.105f * size, z, x + 0.03f),
+            Ring(1.8f * size, 0.085f * size, 0.085f * size, z, x + 0.10f), Ring(2.7f * size, 0.06f * size, 0.06f * size, z, x + 0.08f)
+        )
+        for (s in -1..1 step 2) loft(
+            6, Ring(1.7f * size, 0.055f * size, 0.055f * size, z, x + 0.08f), Ring(2.3f * size, 0.045f * size, 0.045f * size, z + 0.10f * s, x + 0.08f + 0.36f * s * size),
+            Ring(2.8f * size, 0.03f * size, 0.03f * size, z + 0.16f * s, x + 0.08f + 0.60f * s * size)
+        )
+    }
 
-    /** Copas en tres volúmenes; [kind] separa las verdes de las otoñales. */
-    private fun FlatMesh.trees(kind: Float, size: Float) {
+    /** Copas de seis volúmenes facetados: [layer] 0 la masa en sombra y 1 los penachos al sol; [kind] el tipo de hoja. */
+    private fun FlatMesh.trees(kind: Float, size: Float, layer: Int) {
         for (i in TREES.indices step 4) {
             if (TREES[i + 3] != kind) continue
             val x = TREES[i]
             val z = TREES[i + 1]
             val s = TREES[i + 2] * size
-            foliage(Vector3(x, 2.9f * s, z), 1.25f * s, i)
-            foliage(Vector3(x + 0.75f * s, 3.5f * s, z + 0.25f), 0.85f * s, i + 1)
-            foliage(Vector3(x - 0.65f * s, 3.7f * s, z - 0.2f), 0.90f * s, i + 2)
+            if (layer == 0) {
+                foliage(Vector3(x + 0.05f, 2.95f * s, z), 1.20f * s, i)
+                foliage(Vector3(x + 0.80f * s, 3.05f * s, z + 0.20f * s), 0.78f * s, i + 1)
+                foliage(Vector3(x - 0.78f * s, 3.10f * s, z - 0.15f * s), 0.82f * s, i + 2)
+            } else {
+                foliage(Vector3(x + 0.30f * s, 3.72f * s, z + 0.22f * s), 0.84f * s, i + 3)
+                foliage(Vector3(x - 0.48f * s, 3.80f * s, z + 0.12f * s), 0.70f * s, i + 5)
+                foliage(Vector3(x + 0.72f * s, 3.45f * s, z + 0.42f * s), 0.46f * s, i + 6)
+            }
         }
     }
 
@@ -403,17 +400,44 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
         }
     }
 
+    /** Postes con capuchón, travesaños, tensores en cruz y abrazaderas. */
     private fun FlatMesh.fence(z: Float) {
         val width = Court.FENCE_X * 2f
-        for (i in 0..8) prism(0f, FENCE_HEIGHT, 0.045f, 0.045f, 5, cx = -Court.FENCE_X + width * i / 8f, cz = z)
+        for (i in 0..8) {
+            val x = -Court.FENCE_X + width * i / 8f
+            prism(0f, FENCE_HEIGHT + 0.06f, 0.048f, 0.048f, 8, cx = x, cz = z)
+            prism(FENCE_HEIGHT + 0.06f, FENCE_HEIGHT + 0.14f, 0.062f, 0.012f, 8, cx = x, cz = z)
+            prism(0f, 0.10f, 0.11f, 0.07f, 8, cx = x, cz = z)
+            for (y in floatArrayOf(0.60f, 1.15f, 2.25f, 2.85f)) prism(y, y + 0.05f, 0.062f, 0.062f, 8, cx = x, cz = z)
+        }
         for (y in RAILS) box(0f, y, z, width, 0.05f, 0.05f)
+        // Cable tensor del primer y último vano.
+        for (end in -1..1 step 2) {
+            val a = Vector3(end * Court.FENCE_X, 0.12f, z)
+            val b = Vector3(end * (Court.FENCE_X - width / 8f), FENCE_HEIGHT, z)
+            val up = Vector3(0.016f, 0f, 0f)
+            val out = Vector3(0f, 0f, 0.012f)
+            val inside = Vector3(a).lerp(b, 0.5f)
+            for (k in 0..3) {
+                val p = Vector3(if (k % 2 == 0) up else out).scl(if (k < 2) 1f else -1f)
+                val q = Vector3(if (k % 2 == 0) out else up).scl(if (k in 0..0 || k == 3) 1f else -1f)
+                quadOut(Vector3(a).add(p), Vector3(a).add(q), Vector3(b).add(q), Vector3(b).add(p), inside)
+            }
+        }
     }
 
+    /** Farola urbana: base con anillos, mástil ahusado, brazo curvo y pantalla acampanada. */
     private fun FlatMesh.lampPost(x: Float) {
-        prism(0f, 0.5f, 0.16f, 0.12f, 6, cx = x, cz = LAMP_Z)
-        prism(0.5f, LAMP_Y, 0.08f, 0.055f, 6, cx = x, cz = LAMP_Z)
-        box(x * (1f + LAMP_INSET) / 2f, LAMP_Y, LAMP_Z + 0.17f, 0.6f, 0.07f, 0.40f)
-        box(x * LAMP_INSET, LAMP_Y - 0.02f, LAMP_Z + 0.35f, 0.52f, 0.12f, 0.34f)
+        loft(8, Ring(0f, 0.20f, 0.20f, LAMP_Z, x), Ring(0.35f, 0.15f, 0.15f, LAMP_Z, x), Ring(0.45f, 0.17f, 0.17f, LAMP_Z, x), Ring(0.55f, 0.09f, 0.09f, LAMP_Z, x))
+        prism(0.5f, LAMP_Y - 0.15f, 0.085f, 0.055f, 8, cx = x, cz = LAMP_Z)
+        val head = x * LAMP_INSET
+        for (k in 0 until 6) {
+            val a = k / 6f
+            val b = (k + 1) / 6f
+            val rise = 0.16f * sin((a + b) * 0.5f * MathUtils.PI)
+            box(MathUtils.lerp(x, head, (a + b) / 2f), LAMP_Y - 0.12f + rise, LAMP_Z + 0.35f * (a + b) / 2f, abs(head - x) / 6f + 0.07f, 0.07f, 0.12f)
+        }
+        loft(10, Ring(LAMP_Y - 0.08f, 0.34f, 0.24f, LAMP_Z + 0.35f, head), Ring(LAMP_Y + 0.02f, 0.27f, 0.19f, LAMP_Z + 0.35f, head), Ring(LAMP_Y + 0.12f, 0.09f, 0.07f, LAMP_Z + 0.35f, head))
     }
 
     companion object {
@@ -422,7 +446,6 @@ class CourtRenderer(val theme: CourtTheme, private val textures: ProceduralTextu
         private const val WALL_Z = -2.75f
         private const val WALL_HEIGHT = 2.3f
         private const val WALL_WIDTH = 18.4f
-        private const val SEATS = 10
         private const val CULL_MARGIN = 0.3f
         private const val SIDE_CENTER = (Court.FENCE_BACK_Z + Court.FENCE_FRONT_Z) / 2f
         private val RAILS = floatArrayOf(0.12f, 1.7f, FENCE_HEIGHT)

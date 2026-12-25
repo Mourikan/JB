@@ -6,6 +6,7 @@ import com.badlogic.gdx.Input
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.jb.hoops3v3.ai.AiSkill
+import com.jb.hoops3v3.audio.StreetAudio
 import com.jb.hoops3v3.career.CareerProgress
 import com.jb.hoops3v3.career.CareerStage
 import com.jb.hoops3v3.gameplay.Attributes
@@ -39,6 +40,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     private lateinit var world: WorldRenderer
     private lateinit var ui: UiCanvas
     private lateinit var hud: StreetHud
+    private lateinit var audio: StreetAudio
     private val uiInput = UiInput()
     private val move = Vector2()
 
@@ -61,6 +63,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         controls = TouchControls(session, ::pauseMatch)
         world = WorldRenderer()
         hud = StreetHud(ui)
+        audio = StreetAudio()
         world.request(theme)
         quickCourt = seed().mod(CourtTheme.ALL.size)
         Gdx.input.setCatchKey(Input.Keys.BACK, true)
@@ -87,6 +90,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         if (loading) veil = 1f
         if (!loading) advance(dt)
         world.render(dt, session, orbiting = mode == Mode.MENU)
+        if (!loading && mode != Mode.PAUSED) audio.update(dt, world.cues, if (mode == Mode.PLAY) 1f else 0.30f)
 
         ui.begin()
         when (mode) {
@@ -207,5 +211,6 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     override fun dispose() {
         world.dispose()
         ui.dispose()
+        audio.dispose()
     }
 }

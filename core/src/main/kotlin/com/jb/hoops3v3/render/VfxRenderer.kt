@@ -1,0 +1,277 @@
+package com.jb.hoops3v3.render
+
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.graphics.Camera
+import com.badlogic.gdx.graphics.Color
+import com.badlogic.gdx.graphics.GL20
+import com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20
+import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Vector3
+import com.badlogic.gdx.utils.Disposable
+import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.physics.Court
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+/** Polvo, chispas, ondas de choque y estela del balón. Todo sale de los sucesos de [GameWatcher]. */
+class VfxRenderer : Disposable {
+    private enum class Shape { DUST, SPARK, RING }
+
+    private class Particle {
+        var shape = Shape.DUST
+        var age = 0f
+        var life = 0f
+        var size = 0f
+        var alpha = 0f
+        var spin = 0f
+        val pos = Vector3()
+        val vel = Vector3()
+        val color = Color()
+    }
+
+    private val renderer = ImmediateModeRenderer20(9000, false, true, 0)
+    private val pool = Array(CAPACITY) { Particle() }
+    private var cursor = 0
+
+    // Azar propio del dibujo: la simulación tiene el suyo y sigue siendo determinista.
+    private val random = Random(7)
+    private val trail = Array(TRAIL) { Vector3() }
+    private var trailCount = 0
+    private var trailClock = 0f
+    private var trailHue = 0f
+    private val ink = Color()
+    private val u = Vector3()
+    private val v = Vector3()
+    private val side = Vector3()
+
+    private fun next(shape: Shape, life: Float, size: Float, alpha: Float, color: Color): Particle {
+        val p = pool[cursor]
+        cursor = (cursor + 1) % CAPACITY
+        p.shape = shape
+        p.age = 0f
+        p.life = life
+        p.size = size
+        p.alpha = alpha
+        p.spin = random.nextFloat() * MathUtils.PI2
+        p.color.set(color)
+        return p
+    }
+
+    private fun spread(range: Float) = (random.nextFloat() - 0.5f) * 2f * range
+
+    fun react(cue: Cue, theme: CourtTheme) {
+        when (cue.kind) {
+            CueKind.CUT -> dust(cue, theme, 4, 0.10f, 0.9f)
+            CueKind.LAND -> dust(cue, theme, (4 * cue.power).toInt() + 2, 0.11f, 1.1f)
+            CueKind.FALL -> dust(cue, theme, 14, 0.19f, 1.9f)
+            CueKind.DIVE -> dust(cue, theme, 16, 0.18f, 2.2f)
+            CueKind.DUNK_LAND -> {
+                dust(cue, theme, 16, 0.17f, 2.6f)
+                ring(cue, 2.7f, 0.50f, 0.55f, Palette.IVORY)
+                ring(cue, 1.7f, 0.62f, 0.45f, theme.paintB)
+            }
+            CueKind.DUNK -> {
+                sparks(cue.pos, 34, 5.2f, Palette.SUN_YELLOW)
+                sparks(cue.pos, 14, 3.6f, Color.WHITE)
+            }
+            CueKind.TRIPLE -> sparks(cue.pos, 16, 2.6f, theme.paintC)
+            CueKind.PERFECT -> sparks(cue.pos, 10, 1.9f, Palette.SUN_YELLOW)
+            else -> Unit
+        }
+    }
+
+    private fun dust(cue: Cue, theme: CourtTheme, count: Int, size: Float, speed: Float) {
+        repeat(count) {
+            val p = next(Shape.DUST, 0.38f + 0.40f * random.nextFloat(), size * (0.7f + 0.7f * random.nextFloat()), 0.34f, theme.lit)
+            p.color.lerp(theme.apron, 0.34f)
+            val a = random.nextFloat() * MathUtils.PI2
+            // El polvo sale despedido en contra del impulso.
+            p.vel.set(cos(a) * 0.6f - cue.dirX * 0.7f, 0.35f + 0.5f * random.nextFloat(), sin(a) * 0.6f - cue.dirZ * 0.7f).scl(speed * (0.5f + 0.6f * random.nextFloat()))
+            p.pos.set(cue.pos).add(spread(0.12f), 0.04f, spread(0.12f))
+        }
+    }
+
+    private fun sparks(from: Vector3, count: Int, speed: Float, color: Color) {
+        repeat(count) {
+            val p = next(Shape.SPARK, 0.30f + 0.40f * random.nextFloat(), 0.014f + 0.012f * random.nextFloat(), 1f, color)
+            val a = random.nextFloat() * MathUtils.PI2
+            p.vel.set(cos(a), 0.25f + spread(0.7f), sin(a)).nor().scl(speed * (0.45f + 0.75f * random.nextFloat()))
+            p.pos.set(from).mulAdd(p.vel, 0.03f)
+        }
+    }
+
+    private fun ring(cue: Cue, radius: Float, life: Float, alpha: Float, color: Color) {
+        val p = next(Shape.RING, life, radius, alpha, color)
+        p.pos.set(cue.pos.x, 0.030f, cue.pos.z)
+        p.vel.setZero()
+    }
+
+    fun update(dt: Float, session: GameSession, ballPos: Vector3) {
+        for (p in pool) {
+            if (p.age >= p.life) continue
+            p.age += dt
+            when (p.shape) {
+                Shape.DUST -> p.vel.scl(1f - (3.2f * dt).coerceAtMost(1f))
+                Shape.SPARK -> p.vel.y -= Court.GRAVITY * 0.9f * dt
+                Shape.RING -> Unit
+            }
+            p.pos.mulAdd(p.vel, dt)
+            if (p.shape == Shape.SPARK && p.pos.y < 0.02f) {
+                p.pos.y = 0.02f
+                p.vel.y *= -0.4f
+            }
+        }
+        trailHue += dt
+        if (!session.trail || session.handler.state != BallState.LOOSE) {
+            // Se recoge desde la cola en lugar de desaparecer de golpe.
+            if (trailCount > 0) trailCount--
+            return
+        }
+        trailClock += dt
+        if (trailClock < TRAIL_INTERVAL && trailCount > 0) return
+        trailClock = 0f
+        for (i in TRAIL - 1 downTo 1) trail[i].set(trail[i - 1])
+        trail[0].set(ballPos)
+        if (trailCount < TRAIL) trailCount++
+    }
+
+    fun render(camera: Camera, theme: CourtTheme, ballPos: Vector3) {
+        val gl = Gdx.gl
+        u.set(camera.direction).crs(camera.up).nor()
+        v.set(u).crs(camera.direction).nor()
+        gl.glEnable(GL20.GL_DEPTH_TEST)
+        gl.glDepthFunc(GL20.GL_LEQUAL)
+        gl.glDisable(GL20.GL_CULL_FACE)
+        gl.glEnable(GL20.GL_BLEND)
+        gl.glDepthMask(false)
+        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
+        for (p in pool) if (p.age < p.life) when (p.shape) {
+            Shape.DUST -> puff(p)
+            Shape.RING -> shock(p)
+            Shape.SPARK -> Unit
+        }
+        if (trailCount > 1) {
+            // Tres capas de tinta: contorno de cómic, color de la cancha y núcleo claro.
+            ribbonTrail(camera, ballPos, 1.12f, CelOutlineRenderer.INK, CelOutlineRenderer.INK, 0.42f)
+            ribbonTrail(camera, ballPos, 0.94f, Palette.CORAL, theme.paintC, 0.92f)
+            ribbonTrail(camera, ballPos, 0.46f, Palette.SUN_YELLOW, Palette.IVORY, 0.95f)
+        }
+        renderer.end()
+        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE)
+        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
+        for (p in pool) if (p.age < p.life && p.shape == Shape.SPARK) streak(camera, p)
+        if (trailCount > 1) glow(ballPos, 0.42f + 0.05f * sin(trailHue * 22f), ink(Palette.SUN_YELLOW, 0.50f))
+        renderer.end()
+        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+        gl.glDisable(GL20.GL_BLEND)
+        gl.glDepthMask(true)
+    }
+
+    /** Bocanada de cómic: polígono de siete lados que crece, gira y se deshace. */
+    private fun puff(p: Particle) {
+        val t = p.age / p.life
+        val r = p.size * (0.55f + 1.35f * t * (2f - t))
+        val alpha = p.alpha * (1f - t) * (1f - t * 0.4f)
+        for (i in 0 until 7) {
+            corner(p.pos, 0f, 0f, ink(p.color, alpha))
+            for (k in 0..1) {
+                val a = p.spin + t * 0.8f + MathUtils.PI2 * (i + k) / 7f
+                corner(p.pos, cos(a) * r, sin(a) * r, ink(p.color, alpha * 0.55f))
+            }
+        }
+    }
+
+    private fun shock(p: Particle) {
+        val t = p.age / p.life
+        val ease = 1f - (1f - t) * (1f - t)
+        val outer = 0.25f + p.size * ease
+        val inner = outer - 0.30f * (1f - t) - 0.03f
+        val alpha = p.alpha * (1f - t)
+        for (i in 0 until 36) {
+            val a = MathUtils.PI2 * i / 36f
+            val b = MathUtils.PI2 * (i + 1) / 36f
+            flat(p.pos, a, inner, ink(p.color, 0f))
+            flat(p.pos, a, outer, ink(p.color, alpha))
+            flat(p.pos, b, outer, ink(p.color, alpha))
+            flat(p.pos, a, inner, ink(p.color, 0f))
+            flat(p.pos, b, outer, ink(p.color, alpha))
+            flat(p.pos, b, inner, ink(p.color, 0f))
+        }
+    }
+
+    private fun streak(camera: Camera, p: Particle) {
+        val t = p.age / p.life
+        side.set(p.vel).crs(camera.position.x - p.pos.x, camera.position.y - p.pos.y, camera.position.z - p.pos.z)
+        if (side.len2() < 1e-8f) return
+        side.nor().scl(p.size * (1f - 0.5f * t))
+        val tail = 0.045f
+        ink(p.color, p.alpha * (1f - t * t))
+        vertex(p.pos.x + side.x, p.pos.y + side.y, p.pos.z + side.z, ink)
+        vertex(p.pos.x - side.x, p.pos.y - side.y, p.pos.z - side.z, ink)
+        ink.a = 0f
+        vertex(p.pos.x - p.vel.x * tail, p.pos.y - p.vel.y * tail, p.pos.z - p.vel.z * tail, ink)
+    }
+
+    private fun glow(center: Vector3, r: Float, color: Color) {
+        val alpha = color.a
+        for (i in 0 until 14) {
+            ink.a = alpha
+            corner(center, 0f, 0f, ink)
+            ink.a = 0f
+            for (k in 0..1) {
+                val a = MathUtils.PI2 * (i + k) / 14f
+                corner(center, cos(a) * r, sin(a) * r, ink)
+            }
+        }
+    }
+
+    private fun ribbonTrail(camera: Camera, ballPos: Vector3, width: Float, head: Color, tail: Color, alpha: Float) {
+        for (i in 0 until trailCount - 1) {
+            val p = if (i == 0) ballPos else trail[i]
+            val q = trail[i + 1]
+            side.set(q).sub(p).crs(camera.position.x - p.x, camera.position.y - p.y, camera.position.z - p.z)
+            if (side.len2() < 1e-10f) continue
+            side.nor()
+            val t0 = i / (TRAIL - 1f)
+            val t1 = (i + 1) / (TRAIL - 1f)
+            val w0 = Court.R_BALL * width * (1f - t0)
+            val w1 = Court.R_BALL * width * (1f - t1)
+            fun point(at: Vector3, w: Float, t: Float) {
+                ink.set(head).lerp(tail, t).a = alpha * (1f - t)
+                vertex(at.x + side.x * w, at.y + side.y * w, at.z + side.z * w, ink)
+            }
+            point(p, w0, t0)
+            point(p, -w0, t0)
+            point(q, -w1, t1)
+            point(p, w0, t0)
+            point(q, -w1, t1)
+            point(q, w1, t1)
+        }
+    }
+
+    private fun ink(base: Color, alpha: Float): Color {
+        ink.set(base).a = alpha
+        return ink
+    }
+
+    private fun corner(c: Vector3, x: Float, y: Float, color: Color) =
+        vertex(c.x + u.x * x + v.x * y, c.y + u.y * x + v.y * y, c.z + u.z * x + v.z * y, color)
+
+    private fun flat(c: Vector3, angle: Float, r: Float, color: Color) = vertex(c.x + cos(angle) * r, c.y, c.z + sin(angle) * r, color)
+
+    private fun vertex(x: Float, y: Float, z: Float, color: Color) {
+        renderer.color(color.r, color.g, color.b, color.a)
+        renderer.vertex(x, y, z)
+    }
+
+    override fun dispose() = renderer.dispose()
+
+    private companion object {
+        const val CAPACITY = 160
+        const val TRAIL = 20
+        const val TRAIL_INTERVAL = 1f / 60f
+    }
+}

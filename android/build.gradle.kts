@@ -1,9 +1,12 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-val gdxVersion = "1.12.1"
+val gdxVersion = "1.14.2"
 
 val natives: Configuration by configurations.creating {
     isCanBeConsumed = false
@@ -13,14 +16,14 @@ val natives: Configuration by configurations.creating {
 
 android {
     namespace = "com.jb.hoops3v3"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.jb.hoops3v3"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        targetSdk = 35
+        versionCode = 5
+        versionName = "0.5.0"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         }
@@ -31,6 +34,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // Sin comprimir y alineadas a 16 KB: Android 15 o superior las carga directamente desde el APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
     }
 
     kotlinOptions {
@@ -47,6 +57,10 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation("com.badlogicgames.gdx:gdx-backend-android:$gdxVersion")
+    // libGDX pide androidx.core 1.17, que exige compileSdk 36 y AGP 8.9.
+    implementation("androidx.core:core") {
+        version { strictly("1.15.0") }
+    }
 
     natives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-armeabi-v7a")
     natives("com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a")
@@ -58,12 +72,23 @@ dependencies {
     natives("com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-x86_64")
 }
 
+/** Menor alineación de los segmentos PT_LOAD de una biblioteca ELF de 64 bits. */
+fun loadAlignment(library: File): Long {
+    val elf = ByteBuffer.wrap(library.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    val table = elf.getLong(0x20).toInt()
+    val size = elf.getShort(0x36).toInt()
+    val count = elf.getShort(0x38).toInt()
+    return (0 until count).map { table + it * size }.filter { elf.getInt(it) == 1 }.minOf { elf.getLong(it + 0x30) }
+}
+
 val copyAndroidNatives by tasks.registering {
     description = "Descomprime los .so de libGDX en android/libs/<abi>/"
     val outputRoot = layout.projectDirectory.dir("libs").asFile
     inputs.files(natives)
     outputs.dir(outputRoot)
     doLast {
+        // Fuera cualquier .so de una versión anterior de libGDX.
+        delete(outputRoot)
         natives.files.forEach { jar ->
             val abi = jar.nameWithoutExtension.substringAfter("natives-")
             copy {
@@ -73,7 +98,9 @@ val copyAndroidNatives by tasks.registering {
             }
         }
         for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) for (library in listOf("libgdx.so", "libgdx-freetype.so")) {
-            check(outputRoot.resolve("$abi/$library").isFile) { "Falta $library para $abi" }
+            val file = outputRoot.resolve("$abi/$library")
+            check(file.isFile) { "Falta $library para $abi" }
+            if (abi == "arm64-v8a" || abi == "x86_64") check(loadAlignment(file) >= 16384L) { "$abi/$library no admite páginas de 16 KB" }
         }
     }
 }

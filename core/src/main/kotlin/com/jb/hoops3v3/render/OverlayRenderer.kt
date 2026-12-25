@@ -8,7 +8,6 @@ import com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
-import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
@@ -18,7 +17,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Geometría dinámica en el mundo: sombras, anillos, estela, halos, barra de tiro y red. */
+/** Geometría dinámica en el mundo: sombras, anillos, halos y conos de las farolas, barra de tiro y red. */
 class OverlayRenderer : Disposable {
     private val renderer = ImmediateModeRenderer20(8192, false, true, 0)
     private val shadowColor = Color(0.10f, 0.07f, 0.24f, Palette.SHADOW_ALPHA)
@@ -30,14 +29,9 @@ class OverlayRenderer : Disposable {
     private val axisV = Vector3()
     private val center = Vector3()
 
-    private val trail = Array(TRAIL) { Vector3() }
-    private var trailCount = 0
-    private var trailClock = 0f
-
     fun render(
-        dt: Float, camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
+        camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
     ) {
-        updateTrail(dt, session, ballPos)
         val gl = Gdx.gl
         gl.glEnable(GL20.GL_DEPTH_TEST)
         gl.glDepthFunc(GL20.GL_LEQUAL)
@@ -56,7 +50,6 @@ class OverlayRenderer : Disposable {
         shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
         session.controlled?.let { markers(session, it, positions) }
         if (session.landingVisible) landingMarker(session)
-        trail(camera)
         renderer.end()
 
         gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE)
@@ -185,40 +178,47 @@ class OverlayRenderer : Disposable {
         ring(session.landingX, session.landingZ, 0.02f, 0.07f, ink(Palette.IVORY, 0.55f))
     }
 
-    private fun updateTrail(dt: Float, session: GameSession, ballPos: Vector3) {
-        if (!session.trail || session.handler.state != BallState.LOOSE) {
-            // Se recoge desde la cola en lugar de desaparecer de golpe.
-            if (trailCount > 0) trailCount--
-            return
-        }
-        trailClock += dt
-        if (trailClock < TRAIL_INTERVAL && trailCount > 0) return
-        trailClock = 0f
-        for (i in TRAIL - 1 downTo 1) trail[i].set(trail[i - 1])
-        trail[0].set(ballPos)
-        if (trailCount < TRAIL) trailCount++
-    }
-
-    private fun trail(camera: Camera) {
-        for (i in 0 until trailCount - 1) {
-            val w0 = Court.R_BALL * 0.8f * (1f - i / TRAIL.toFloat())
-            val w1 = Court.R_BALL * 0.8f * (1f - (i + 1) / TRAIL.toFloat())
-            ribbon(camera, trail[i], trail[i + 1], w0, w1, ink(Palette.SUN_YELLOW, 0.5f * (1f - i / TRAIL.toFloat())))
-        }
-    }
-
     /** Halos y charcos de luz de las farolas (mezcla aditiva). */
     private fun lamps(camera: Camera, theme: CourtTheme) {
         val power = 0.45f + 0.75f * theme.stars
         axisU.set(camera.direction).crs(camera.up).nor()
         axisV.set(axisU).crs(camera.direction).nor()
-        for (x in CourtRenderer.LAMP_X) {
-            center.set(x * CourtRenderer.LAMP_INSET, CourtRenderer.LAMP_Y - 0.12f, CourtRenderer.LAMP_Z + 0.35f)
+        for (x in CourtEnvironmentRenderer.LAMP_X) {
+            center.set(x * CourtEnvironmentRenderer.LAMP_INSET, CourtEnvironmentRenderer.LAMP_Y - 0.12f, CourtEnvironmentRenderer.LAMP_Z + 0.35f)
             halo(0.45f, 0.75f * power)
             halo(1.7f, 0.30f * power)
             pool(x * 0.80f, 0.9f, 3.4f, 0.17f * power)
+            cone(camera, x * 0.80f, 0.9f, 0.13f * power)
         }
     }
+
+    /** Haz volumétrico de la pantalla al suelo: denso en el eje y nulo en los bordes. */
+    private fun cone(camera: Camera, footX: Float, footZ: Float, alpha: Float) {
+        a.set(center)
+        b.set(footX, 0f, footZ).sub(a)
+        side.set(b).crs(camera.position.x - a.x, camera.position.y - a.y, camera.position.z - a.z).nor()
+        for (i in 0 until CONE_STEPS) {
+            val t0 = i / CONE_STEPS.toFloat()
+            val t1 = (i + 1) / CONE_STEPS.toFloat()
+            for (s in -1..1 step 2) for (core in 0..1) {
+                // Dos capas: haz ancho y núcleo estrecho.
+                val spread = if (core == 0) 1f else 0.45f
+                val w0 = s * spread * (0.20f + 1.95f * t0)
+                val w1 = s * spread * (0.20f + 1.95f * t1)
+                val a0 = alpha * (1f - t0) * (1f - 0.35f * t0)
+                val a1 = alpha * (1f - t1) * (1f - 0.35f * t1)
+                beam(t0, 0f, a0)
+                beam(t0, w0, 0f)
+                beam(t1, w1, 0f)
+                beam(t0, 0f, a0)
+                beam(t1, w1, 0f)
+                beam(t1, 0f, a1)
+            }
+        }
+    }
+
+    private fun beam(t: Float, across: Float, alpha: Float) =
+        vertex(a.x + b.x * t + side.x * across, a.y + b.y * t + side.y * across, a.z + b.z * t + side.z * across, ink(Palette.LAMP, alpha))
 
     private fun halo(radius: Float, alpha: Float) {
         for (i in 0 until HALO_SIDES) {
@@ -285,9 +285,8 @@ class OverlayRenderer : Disposable {
         const val RING_Y = 0.024f
         const val HALO_SIDES = 16
         const val POOL_Y = 0.008f
+        const val CONE_STEPS = 6
         const val CORD_HALF_WIDTH = 0.006f
-        const val TRAIL = 14
-        const val TRAIL_INTERVAL = 1f / 60f
         const val BAR_START = -42f
         const val BAR_SPAN = 84f
     }

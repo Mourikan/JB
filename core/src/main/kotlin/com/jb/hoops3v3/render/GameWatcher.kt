@@ -1,0 +1,136 @@
+package com.jb.hoops3v3.render
+
+import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Vector3
+import com.badlogic.gdx.utils.Array as GdxArray
+import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.physics.Court
+
+enum class CueKind {
+    BOUNCE, RIM, BOARD, FENCE, SWISH, DUNK, TRIPLE, BASKET, PERFECT, WHISTLE,
+
+    /** Arrancada, frenada o cambio de dirección brusco. */
+    CUT,
+    LAND, DUNK_LAND, FALL, DIVE
+}
+
+/** Suceso puntual del partido con lugar, intensidad 0..1 y dirección horizontal. */
+class Cue(val kind: CueKind, val power: Float, x: Float, y: Float, z: Float, val dirX: Float = 0f, val dirZ: Float = 0f) {
+    val pos = Vector3(x, y, z)
+}
+
+/** Deduce los sucesos observando la simulación entre cuadros; nunca la modifica. Alimenta efectos, sonido y público. */
+class GameWatcher {
+    val cues = GdxArray<Cue>()
+
+    private class Seen {
+        val vel = Vector3()
+        var grounded = true
+        var fallSpeed = 0f
+        var move = Move.NONE
+        var dunked = false
+        var cooldown = 0f
+    }
+
+    private val seen = Array(GameSession.TEAM * 2) { Seen() }
+    private var session: GameSession? = null
+    private var floor = 0
+    private var hoop = 0
+    private var board = 0
+    private var fence = 0
+    private var score = 0
+    private var fouls = 0
+    private var messageAge = 0f
+    private var ballSpeed = 0f
+
+    fun update(dt: Float, now: GameSession) {
+        cues.clear()
+        val w = now.world
+        val total = now.match.score[0] + now.match.score[1]
+        val fouled = now.players.sumOf { it.fouls }
+        if (now !== session) {
+            session = now
+            sync(now, total, fouled)
+            return
+        }
+        val ball = w.ball
+        val b = ball.pos
+        if (w.floorHits != floor) add(CueKind.BOUNCE, MathUtils.clamp(ball.vel.len() / 7f, 0.15f, 1f), b.x, 0.01f, b.z)
+        val boardHit = w.boardHits != board
+        if (boardHit) add(CueKind.BOARD, MathUtils.clamp(ballSpeed / 8f, 0.25f, 1f), b.x, b.y, b.z)
+        else if (w.hoopHits != hoop) add(CueKind.RIM, MathUtils.clamp(ballSpeed / 7f, 0.25f, 1f), b.x, b.y, b.z)
+        if (w.fenceHits != fence) add(CueKind.FENCE, MathUtils.clamp(ballSpeed / 8f, 0.2f, 1f), b.x, b.y, b.z)
+
+        val text = now.feedback.text
+        val fresh = now.feedback.age < messageAge
+        if (fresh && text.startsWith("¡PERFECTO")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
+        if (total > score) {
+            val dunk = text.startsWith("CLAVADA") || text.startsWith("ALLEY")
+            val triple = text.startsWith("¡TRIPLE")
+            add(CueKind.SWISH, if (dunk) 0.6f else 1f, Court.HOOP_X, Court.HOOP_Y - 0.3f, Court.HOOP_Z)
+            val kind = if (dunk) CueKind.DUNK else if (triple) CueKind.TRIPLE else CueKind.BASKET
+            add(kind, if (text.startsWith("ALLEY")) 1f else 0.8f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+            if (dunk) for (s in seen) if (s.move == Move.DUNK || s.move == Move.OOP) s.dunked = true
+        }
+        if (fouled > fouls || fresh && (text == "FUERA" || text == "TIEMPO")) add(CueKind.WHISTLE, if (fouled > fouls) 1f else 0.6f, b.x, b.y, b.z)
+        for (p in now.players) if (p.active) body(dt, p, seen[p.index])
+        sync(now, total, fouled)
+    }
+
+    private fun body(dt: Float, p: Player, s: Seen) {
+        s.cooldown -= dt
+        if (p.grounded && !s.grounded && !p.prone) {
+            val power = MathUtils.clamp(s.fallSpeed / 5f, 0.2f, 1f)
+            add(if (s.dunked) CueKind.DUNK_LAND else CueKind.LAND, power, p.pos.x, 0.01f, p.pos.z)
+            s.dunked = false
+        }
+        if (p.move != s.move) when (p.move) {
+            Move.FALLEN -> add(CueKind.FALL, 1f, p.pos.x, 0.01f, p.pos.z, p.fallX, p.fallZ)
+            Move.DIVE -> add(CueKind.DIVE, 1f, p.pos.x, 0.01f, p.pos.z, p.fallX, p.fallZ)
+            Move.CROSSOVER, Move.STEP_BACK -> cut(p, s, 1f, p.burst.x, p.burst.z)
+            else -> Unit
+        }
+        val dx = p.vel.x - s.vel.x
+        val dz = p.vel.z - s.vel.z
+        // Cambio de velocidad de un cuadro llevado a aceleración: solo cuentan los apoyos fuertes.
+        if (p.grounded && s.grounded && !p.prone && dt > 1e-4f) {
+            val a = kotlin.math.sqrt(dx * dx + dz * dz) / dt
+            if (a > HARD_CUT && p.speed + s.vel.len() > 3f) cut(p, s, MathUtils.clamp(a / 60f, 0.3f, 1f), dx, dz)
+        }
+    }
+
+    private fun cut(p: Player, s: Seen, power: Float, x: Float, z: Float) {
+        if (s.cooldown > 0f) return
+        s.cooldown = 0.45f
+        val l = kotlin.math.sqrt(x * x + z * z).coerceAtLeast(1e-3f)
+        add(CueKind.CUT, power, p.pos.x, 0.01f, p.pos.z, x / l, z / l)
+    }
+
+    private fun add(kind: CueKind, power: Float, x: Float, y: Float, z: Float, dirX: Float = 0f, dirZ: Float = 0f) =
+        cues.add(Cue(kind, power, x, y, z, dirX, dirZ))
+
+    private fun sync(now: GameSession, total: Int, fouled: Int) {
+        val w = now.world
+        floor = w.floorHits
+        hoop = w.hoopHits
+        board = w.boardHits
+        fence = w.fenceHits
+        score = total
+        fouls = fouled
+        messageAge = now.feedback.age
+        ballSpeed = w.ball.vel.len()
+        for (p in now.players) {
+            val s = seen[p.index]
+            if (!p.grounded) s.fallSpeed = -p.vel.y
+            s.grounded = p.grounded
+            s.vel.set(p.vel.x, 0f, p.vel.z)
+            s.move = p.move
+        }
+    }
+
+    private companion object {
+        const val HARD_CUT = 26f
+    }
+}

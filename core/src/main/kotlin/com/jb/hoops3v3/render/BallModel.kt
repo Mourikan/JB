@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.VertexAttributes.Usage
 import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Model
+import com.badlogic.gdx.graphics.g3d.attributes.FloatAttribute
 import com.badlogic.gdx.graphics.g3d.attributes.TextureAttribute
 import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
 import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
@@ -24,7 +25,7 @@ object BallModel {
         val builder = ModelBuilder()
         builder.begin()
         val attributes = (Usage.Position or Usage.Normal or Usage.TextureCoordinates).toLong()
-        val part = builder.part("ball", GL20.GL_TRIANGLES, attributes, Material(TextureAttribute.createDiffuse(texture)))
+        val part = builder.part("ball", GL20.GL_TRIANGLES, attributes, Material(TextureAttribute.createDiffuse(texture), FloatAttribute.createShininess(0.62f)))
         val index = Array(PARALLELS + 1) { j -> ShortArray(MERIDIANS + 1) { i -> part.vertex(vertex(i, j)) } }
         for (j in 0 until PARALLELS) {
             for (i in 0 until MERIDIANS) {
