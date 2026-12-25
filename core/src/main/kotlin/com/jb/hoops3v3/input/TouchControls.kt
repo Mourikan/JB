@@ -99,6 +99,7 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
 
     /** Suelta todo sin disparar (pausa, cambio de superficie). */
     fun releaseAll() {
+        if (actionPressed && !catchAndShoot) session.controlled?.let { session.cancelPress(it) }
         stickPointer = NONE
         anchorPointer = NONE
         actionPointer = NONE
@@ -205,6 +206,8 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     }
 
     override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+        // El sistema se quedó con el dedo: no hubo suelta, así que el tiro no puede quedarse cargando.
+        if (pointer == actionPointer && !catchAndShoot) session.controlled?.let { session.cancelPress(it) }
         lift(pointer)
         return true
     }

@@ -120,7 +120,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
     fun request(from: Player, to: Player): Boolean {
         if (!session.hasBall(from) || !to.available || to.team != from.team || handOff != null) return false
         val airborne = !from.grounded && from.shooting && from.holdTime < 0f
-        if (!airborne && (!from.balanced || (from.move != Move.NONE && from.move != Move.CROSSOVER))) return false
+        if (!airborne && (!from.balanced || (from.move != Move.NONE && from.move != Move.CROSSOVER && from.move != Move.HESI))) return false
         session.handler.hold()
         if (from.distanceTo(to) < HAND_OFF_RANGE && from.grounded) {
             from.begin(Move.HANDOFF)
@@ -179,7 +179,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
             return
         }
         // Se acercaron durante el gesto: vuelve a ser una entrega en mano.
-        if (from.grounded && from.distanceTo(to) < HAND_OFF_RANGE) {
+        if (from.grounded && from.distanceTo(to) < HAND_OFF_RANGE && session.match.phase == Phase.LIVE_PLAY) {
             from.begin(Move.HANDOFF)
             handOff = HandOff(from.index, to.index)
             return

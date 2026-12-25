@@ -39,9 +39,15 @@ class ClipLibrary(private val skeleton: Skeleton18) {
             Clip.GUARD -> guard()
             Clip.DEFENSE_SLIDE -> defenseSlide()
             Clip.TRIPLE_THREAT -> tripleThreat()
-            Clip.DRIBBLE_RUN -> dribble(low = false)
+            Clip.SIZE_UP_IDLE -> sizeUp()
+            Clip.DRIBBLE_WALK -> dribble(low = false)
+            Clip.DRIBBLE_SPRINT -> sprint()
             Clip.DRIBBLE_LOW -> dribble(low = true)
-            Clip.CROSSOVER -> crossover()
+            Clip.CROSSOVER_FRONT -> crossover()
+            Clip.BETWEEN_THE_LEGS -> betweenLegs()
+            Clip.BEHIND_THE_BACK -> behindBack()
+            Clip.HESI_PULL -> hesitation()
+            Clip.SPIN_MOVE -> spinMove()
             Clip.STEP_BACK -> stepBack()
             Clip.JAB -> jab()
             Clip.GATHER -> gather()
@@ -63,7 +69,8 @@ class ClipLibrary(private val skeleton: Skeleton18) {
             Clip.HAND_OFF -> handOff()
             Clip.BOARD_PASS -> boardPass()
             Clip.HUSTLE_DIVE -> hustleDive()
-            Clip.KNOCKDOWN_FALL -> knockdown()
+            Clip.KNOCKDOWN_FALL, Clip.GET_UP -> knockdown()
+            Clip.CELEBRATE -> celebrate()
         }
     }
 
@@ -366,11 +373,14 @@ class ClipLibrary(private val skeleton: Skeleton18) {
         o.bend(Pose.CHEST, 3f, -7f * side * sell, 6f * side * sell)
         o.bend(Pose.NECK, -16f * dip, 10f * side * sell, -9f * side * sell)
         torso()
+        swapHands(Pose.smooth(0.02f, 0.15f, time), -0.55f)
+    }
+
+    /** La mano que manda el balón lo sigue hasta media distancia; la otra lo espera al otro lado. */
+    private fun swapHands(u: Float, down: Float) {
         val b = c.ball
-        val u = Pose.smooth(0.02f, 0.15f, time)
         for (k in 0..1) {
             val s = sign(k)
-            // La mano que manda el balón lo sigue hasta media distancia; la otra lo espera abajo.
             val follow = if (k == handSide) u else 1f - u
             reach(k, 0.10f, -0.50f, 0.26f)
             val a = Pose.ARMS + k * Pose.ARM
@@ -378,10 +388,152 @@ class ClipLibrary(private val skeleton: Skeleton18) {
                 k, MathUtils.lerp(o.v[a], b.x + 0.12f * s, follow), MathUtils.lerp(o.v[a + 1], b.y + 0.06f, follow),
                 MathUtils.lerp(o.v[a + 2], b.z - 0.07f, follow)
             )
-            o.fingers(k, -0.7f * s, -0.55f, 0.6f)
+            o.fingers(k, -0.7f * s, down, 0.6f)
             o.elbow(k, 0.7f * s, -0.2f, -0.9f)
             c.grip[k] = true
         }
+    }
+
+    /** Parado con el balón vivo: el cuerpo baila sobre el bote y mide al defensor. */
+    private fun sizeUp() {
+        val free = sign(otherSide)
+        val beat = wave(c.clock, 4.4f, c.player.index * 1.3f)
+        val roll = wave(c.clock, 2.2f, c.player.index * 0.7f)
+        val pound = MathUtils.clamp(1f - (c.ball.y - 0.2f) / 0.7f, 0f, 1f)
+        locomotion(56f + 6f * abs(roll) + 5f * pound, 0.55f)
+        o.v[Pose.PELVIS_POS] = 0.055f * roll
+        o.bend(Pose.PELVIS, 9f, free * 7f + 5f * roll, 3.5f * roll)
+        o.bend(Pose.SPINE, 8f + 2f * pound, free * 4f - 4f * roll, -4f * roll)
+        o.bend(Pose.CHEST, 2f, free * 4f + 7f * beat, -3.5f * roll)
+        o.bend(Pose.NECK, -13f - 2f * pound, -free * 7f - 4f * beat, 2f * roll)
+        o.bend(Pose.HEAD, 3f * pound, -3f * beat, 3f * roll)
+        o.shrug(handSide, 5f - 11f * pound, 6f)
+        o.shrug(otherSide, 3f + 5f * roll * free, 8f)
+        // La pierna sin peso levanta el talón a compás.
+        for (side in 0..1) {
+            val s = sign(side)
+            val light = max(-roll * s, 0f)
+            o.foot(side, 0.215f * s, BodyShape.ANKLE + 0.03f * light, (if (side == otherSide) 0.10f else -0.05f) + 0.03f * light, 16f * light, 0.4f)
+        }
+        torso()
+        followDribble(low = false)
+        reach(otherSide, 0.25f, -0.22f + 0.04f * beat, 0.27f + 0.03f * roll)
+        o.fingers(otherSide, 0.35f * free, 0.5f, 0.75f)
+        relaxedElbow(otherSide, 1f)
+    }
+
+    /** Balón empujado por delante, tronco volcado y zancada larga. */
+    private fun sprint() {
+        val free = sign(otherSide)
+        locomotion(34f + 6f * (1f - c.run))
+        val pound = MathUtils.clamp(1f - (c.ball.y - 0.2f) / 0.7f, 0f, 1f)
+        o.bend(Pose.PELVIS, 11f * c.run + 3f, free * 4f)
+        o.bend(Pose.SPINE, 9f + 2f * pound, free * 3f, -free * 2f)
+        o.bend(Pose.CHEST, 3f, free * 3f, -free * 2f)
+        o.bend(Pose.NECK, -17f, -free * 6f)
+        o.shrug(handSide, 2f - 8f * pound, 12f)
+        o.shrug(otherSide, 2f, 6f)
+        torso()
+        followDribble(low = false)
+        swingArm(otherSide, c.run)
+    }
+
+    /** Zancada abierta en el sitio y balón por debajo de la cadera. */
+    private fun betweenLegs() {
+        val time = c.player.moveTime
+        val k = Pose.curve(time, 0f, 0.30f, 0.09f, 1f, 0.20f, 1f, 0.31f, 0.2f)
+        val s = sign(handSide)
+        locomotion(50f + 16f * k, 0.5f)
+        o.bend(Pose.PELVIS, 13f * k, -8f * s * k, 4f * s * k)
+        o.bend(Pose.SPINE, 13f * k, -5f * s * k, 5f * s * k)
+        o.bend(Pose.CHEST, 4f)
+        o.bend(Pose.NECK, -20f * k, 10f * s * k, -5f * s * k)
+        for (side in 0..1) {
+            // Delante, la pierna del lado al que llega el balón.
+            val q = Pose.LEGS + side * Pose.LEG
+            val lead = if (side == handSide) 1f else -1f
+            o.foot(
+                side, MathUtils.lerp(o.v[q], 0.19f * sign(side), k), MathUtils.lerp(o.v[q + 1], BodyShape.ANKLE + if (lead < 0f) 0.05f else 0f, k),
+                MathUtils.lerp(o.v[q + 2], 0.36f * lead, k), MathUtils.lerp(o.v[q + 3], if (lead < 0f) 30f else 0f, k), 0.45f
+            )
+        }
+        torso()
+        swapHands(Pose.smooth(0.07f, 0.20f, time), -0.7f)
+    }
+
+    /** En carrera: la mano rodea la cadera y el hombro contrario se adelanta. */
+    private fun behindBack() {
+        val time = c.player.moveTime
+        val k = Pose.curve(time, 0f, 0.2f, 0.12f, 1f, 0.22f, 0.9f, 0.34f, 0.1f)
+        val s = sign(handSide)
+        locomotion(46f + 10f * k, 0.3f)
+        val wrap = Pose.curve(time, 0f, 0f, 0.13f, 1f, 0.34f, -0.3f)
+        o.bend(Pose.PELVIS, 8f * k, 6f * s * wrap, 5f * s * k)
+        o.bend(Pose.SPINE, 7f * k, 9f * s * wrap, 3f * s * k)
+        o.bend(Pose.CHEST, 2f, 12f * s * wrap)
+        o.bend(Pose.NECK, -12f * k, -20f * s * wrap, -4f * s * k)
+        torso()
+        val b = c.ball
+        val u = Pose.smooth(0.12f, 0.21f, time)
+        for (side in 0..1) {
+            val q = sign(side)
+            val follow = if (side == handSide) u else 1f - u
+            reach(side, 0.24f, -0.34f, 0.16f)
+            val a = Pose.ARMS + side * Pose.ARM
+            o.wrist(
+                side, MathUtils.lerp(o.v[a], b.x + 0.10f * q, follow), MathUtils.lerp(o.v[a + 1], b.y + 0.05f, follow),
+                MathUtils.lerp(o.v[a + 2], b.z - 0.08f, follow)
+            )
+            o.fingers(side, -0.8f * q, -0.5f, 0.2f)
+            o.elbow(side, 0.9f * q, 0.1f, -0.8f)
+            c.grip[side] = follow > 0.5f
+        }
+    }
+
+    /** Frena, se yergue y mira al aro como si fuera a tirar; luego vuelve a caer sobre el bote. */
+    private fun hesitation() {
+        val time = c.player.moveTime
+        val up = Pose.curve(time, 0f, 0f, 0.10f, 1f, 0.22f, 1f, 0.36f, 0f)
+        val free = sign(otherSide)
+        locomotion(46f - 24f * up, 0.3f)
+        o.bend(Pose.PELVIS, 9f - 10f * up, free * 4f)
+        o.bend(Pose.SPINE, 8f - 13f * up)
+        o.bend(Pose.CHEST, 2f - 9f * up)
+        o.bend(Pose.NECK, -13f + 5f * up)
+        o.bend(Pose.HEAD, -16f * up)
+        shrugBoth(11f * up, 4f)
+        torso()
+        followDribble(low = false)
+        // La mano libre sube como si fuera a guiar el tiro.
+        reach(otherSide, 0.20f - 0.10f * up, -0.24f + 0.16f * up, 0.28f)
+        o.fingers(otherSide, 0f, 0.6f + 0.4f * up, 0.7f)
+        relaxedElbow(otherSide, 0.9f)
+    }
+
+    /** Vuelta completa sobre el pie de pivote: balón pegado a la cadera y codo libre protegiendo. */
+    private fun spinMove() {
+        val time = c.player.moveTime
+        val k = Pose.curve(time, 0f, 0.2f, 0.10f, 1f, 0.34f, 1f, 0.46f, 0.2f)
+        val s = sign(handSide)
+        locomotion(50f + 18f * k, 0.6f)
+        o.bend(Pose.PELVIS, 12f * k, 0f, 5f * s * k)
+        o.bend(Pose.SPINE, 12f * k, 0f, 4f * s * k)
+        o.bend(Pose.CHEST, 6f * k)
+        o.bend(Pose.NECK, -17f * k)
+        // Pasos cortos de pivote alrededor del centro.
+        val tap = abs(sin(time / 0.46f * MathUtils.PI2))
+        for (side in 0..1) {
+            val lead = if (side == handSide) 1f else -1f
+            o.foot(side, 0.18f * sign(side), BodyShape.ANKLE + 0.09f * tap * (if (lead > 0f) 1f else 0.25f), 0.13f * lead * k, 14f * tap, 0.4f)
+        }
+        torso()
+        o.wrist(handSide, c.ball.x + 0.09f * s, c.ball.y + 0.08f, c.ball.z + 0.02f)
+        o.fingers(handSide, -0.7f * s, -0.5f, 0.6f)
+        o.elbow(handSide, 0.9f * s, 0.1f, -0.7f)
+        c.grip[handSide] = true
+        reach(otherSide, 0.10f, -0.20f, 0.36f)
+        o.fingers(otherSide, 0.8f * s, 0.1f, 0.5f)
+        o.elbow(otherSide, -1f * s, 0.05f, 0.2f)
     }
 
     private fun stepBack() {
@@ -840,32 +992,26 @@ class ClipLibrary(private val skeleton: Skeleton18) {
 
     // ---------------------------------------------------------------- en el asfalto
 
-    /**
-     * Tumba el cuerpo a lo largo de la dirección de caída. [down] 0 en pie y 1 tendido; [hips] altura de la pelvis.
-     * De espaldas ([back]) cae sentado y con las rodillas dobladas.
-     */
-    private fun lay(down: Float, hips: Float, roll: Float, back: Boolean, trail: Float) {
+    /** Tumba el cuerpo boca abajo a lo largo de la plancha. [down] 0 en pie y 1 tendido; [hips] altura de la pelvis. */
+    private fun lay(down: Float, hips: Float, roll: Float, trail: Float) {
         val p = c.player
         val fallFront = p.fallX * p.forward.x + p.fallZ * p.forward.z
         val fallRight = p.fallX * p.right.x + p.fallZ * p.right.z
-        val angle = if (back) atan2(fallRight, -fallFront) else atan2(-fallRight, fallFront)
-        val yaw = angle * MathUtils.radiansToDegrees * Pose.smooth(0f, 0.6f, down)
-        val lean = if (back) -78f else 80f
+        val yaw = atan2(-fallRight, fallFront) * MathUtils.radiansToDegrees * Pose.smooth(0f, 0.6f, down)
         o.pelvis(0f, hips, 0f)
-        o.turn(Pose.PELVIS, lean * down, yaw, roll)
-        o.turn(Pose.SPINE, if (back) 10f * down else -7f * down)
-        o.turn(Pose.CHEST, if (back) 12f * down else -9f * down)
-        o.turn(Pose.NECK, if (back) 18f * down else -22f * down)
-        o.turn(Pose.HEAD, if (back) 12f * down else -20f * down)
+        o.turn(Pose.PELVIS, 80f * down, yaw, roll)
+        o.turn(Pose.SPINE, -7f * down)
+        o.turn(Pose.CHEST, -9f * down)
+        o.turn(Pose.NECK, -22f * down)
+        o.turn(Pose.HEAD, -20f * down)
         for (side in 0..1) {
             val s = sign(side)
-            val along = if (back) -0.62f + 0.12f * s else -trail + 0.08f * s
+            val along = -trail + 0.08f * s
             // Los pies quedan al otro lado de la caída y vuelven debajo del cuerpo al levantarse.
             val wide = 0.15f * s
-            val x = fallRight * along * down + wide * MathUtils.lerp(1f, if (back) -fallFront else fallFront, down)
-            val z = fallFront * along * down + wide * MathUtils.lerp(0f, if (back) fallRight else -fallRight, down)
-            val lift = if (back) 0.02f else 0.05f + 0.10f * (0.5f + 0.5f * s) * down
-            o.foot(side, x, BodyShape.ANKLE + lift * down, z, (if (back) -34f else 74f) * down, 0.25f)
+            val x = fallRight * along * down + wide * MathUtils.lerp(1f, fallFront, down)
+            val z = fallFront * along * down + wide * MathUtils.lerp(0f, -fallRight, down)
+            o.foot(side, x, BodyShape.ANKLE + (0.05f + 0.10f * (0.5f + 0.5f * s) * down) * down, z, 74f * down, 0.25f)
         }
         torso()
     }
@@ -877,7 +1023,7 @@ class ClipLibrary(private val skeleton: Skeleton18) {
         val down = Pose.curve(time, 0f, 0.35f, 0.15f, 1f, 0.70f, 1f, 0.92f, 0.45f, Player.DIVE_TIME, 0f)
         val hips = Pose.curve(time, 0f, 0.80f, 0.12f, 0.50f, 0.26f, 0.19f, 0.70f, 0.19f, 0.92f, 0.52f, Player.DIVE_TIME, height(30f))
         val roll = Pose.curve(time, 0.45f, 0f, 0.74f, 34f, Player.DIVE_TIME, 0f)
-        lay(down, hips, roll, back = false, trail = 0.84f)
+        lay(down, hips, roll, trail = 0.84f)
         val front = p.fallX * p.forward.x + p.fallZ * p.forward.z
         val right = p.fallX * p.right.x + p.fallZ * p.right.z
         val getUp = Pose.smooth(0.62f, 0.80f, time)
@@ -892,34 +1038,131 @@ class ClipLibrary(private val skeleton: Skeleton18) {
         }
     }
 
-    /** Las manos frenan el golpe, el cuerpo resbala y se levanta apoyando una rodilla. */
+    /**
+     * Derribo: 0-0.20 s pierde el equilibrio con los brazos abiertos; hasta 0.45 cae sentado sobre cadera y mano, con las
+     * rodillas flexionadas y la barbilla recogida; hasta 0.70 resbala; después apoya una rodilla y una mano y se levanta.
+     */
     private fun knockdown() {
         val p = c.player
-        val back = p.fallX * p.forward.x + p.fallZ * p.forward.z < 0f
-        variant = if (back) 1 else 0
-        val time = if (p.grounded) p.moveTime else 0f
+        val fallFront = p.fallX * p.forward.x + p.fallZ * p.forward.z
+        val fallRight = p.fallX * p.right.x + p.fallZ * p.right.z
+        val time = if (p.grounded) p.moveTime else min(p.moveTime, 0.16f)
         val end = Player.FALL_TIME
-        val down = Pose.curve(time, 0f, 0.30f, 0.17f, 0.95f, 0.25f, 1f, 0.58f, 1f, 0.84f, 0.42f, end, 0f)
-        val hips = Pose.curve(time, 0f, 0.84f, 0.14f, 0.36f, 0.23f, 0.19f, 0.30f, 0.22f, 0.58f, 0.19f, 0.84f, 0.50f, end, height(30f))
-        lay(down, hips, 0f, back, 0.80f)
-        val front = p.fallX * p.forward.x + p.fallZ * p.forward.z
-        val right = p.fallX * p.right.x + p.fallZ * p.right.z
-        val rest = Pose.smooth(0.80f, end, time)
+        // Lado que toca primero el suelo.
+        val prop = if (fallRight >= 0f) 1 else 0
+        val s = sign(prop)
+        variant = prop
+        // La cadera mira al lado contrario de la caída, sin girar más de lo que da el tronco.
+        val turn = Pose.curve(time, 0f, 0.2f, 0.24f, 1f, 0.72f, 1f, end, 0f)
+        val yaw = MathUtils.clamp(atan2(fallRight, -fallFront) * MathUtils.radiansToDegrees, -70f, 70f) * turn
+        val sin = MathUtils.sinDeg(yaw)
+        val cos = MathUtils.cosDeg(yaw)
+        fun x(right: Float, front: Float) = right * cos - front * sin
+        fun z(right: Float, front: Float) = right * sin + front * cos
+
+        val tilt = Pose.curve(time, 0f, -4f, 0.12f, -17f, 0.20f, -27f, 0.33f, -42f, 0.45f, -46f, 0.70f, -38f, 0.90f, 24f, end, 6f)
+        val hips = Pose.curve(time, 0f, height(38f), 0.12f, 0.80f, 0.20f, 0.62f, 0.33f, 0.18f, 0.39f, 0.215f, 0.45f, 0.18f, 0.70f, 0.18f, 0.90f, 0.50f, end, height(30f))
+        val side = Pose.curve(time, 0f, 0f, 0.20f, 9f, 0.33f, 15f, 0.70f, 11f, 0.92f, 4f, end, 0f) * s
+        val rise = Pose.smooth(0.70f, 0.88f, time)
+        val stand = Pose.smooth(0.92f, end, time)
+        val down = Pose.smooth(0.16f, 0.33f, time) * (1f - rise)
+        o.pelvis(0f, hips, 0f)
+        o.turn(Pose.PELVIS, tilt, yaw, side)
+        o.turn(Pose.SPINE, 9f * down + 8f * rise * (1f - stand), 0f, -side * 0.35f)
+        o.turn(Pose.CHEST, 11f * down, 0f, -side * 0.35f)
+        // La nuca nunca va hacia atrás.
+        o.turn(Pose.NECK, max(-tilt, 0f) * 0.42f - 16f * rise * (1f - stand), -yaw * 0.3f, -side * 0.2f)
+        o.turn(Pose.HEAD, max(-tilt, 0f) * 0.26f - 8f * rise * (1f - stand))
+
+        for (k in 0..1) {
+            val q = sign(k)
+            // Al levantarse, la pierna del lado de la mano apoya la rodilla y la otra planta el pie.
+            val kneeling = k == prop
+            val seat = if (kneeling) 0.50f else 0.60f
+            val front = Pose.curve(
+                time, 0f, 0.04f, 0.10f, if (kneeling) 0.02f else 0.16f, 0.20f, if (kneeling) 0.16f else 0.34f, 0.34f, seat, 0.70f, seat - 0.05f,
+                0.90f, if (kneeling) -0.30f else 0.24f, end, 0.03f
+            )
+            val lift = Pose.curve(time, 0f, 0f, 0.12f, if (kneeling) 0f else 0.10f, 0.26f, if (kneeling) 0.03f else 0.16f, 0.38f, 0f, 0.80f, if (kneeling) 0.06f else 0f, 0.92f, 0.02f, end, 0f)
+            val pitch = Pose.curve(time, 0f, 0f, 0.22f, -12f, 0.36f, -10f, 0.70f, 0f, 0.90f, if (kneeling) 62f else 0f, end, 0f)
+            val wide = (0.155f + 0.05f * down) * q
+            o.foot(k, x(wide, front), BodyShape.ANKLE + lift, z(wide, front), pitch, 0.32f)
+        }
+        torso()
+
+        val open = Pose.smooth(0f, 0.10f, time)
+        val flail = wave(c.clock, 15f)
+        for (k in 0..1) {
+            val q = sign(k)
+            // Reflejo: brazos abiertos en cruz buscando equilibrio.
+            reach(k, 0.12f + 0.32f * open, -0.42f + 0.40f * open + 0.05f * flail * q, 0.16f)
+            val a = Pose.ARMS + k * Pose.ARM
+            if (k == prop) {
+                // La mano llega al suelo justo antes que la cadera y luego empuja para ponerse de pie.
+                val floor = Pose.smooth(0.16f, 0.29f, time) * (1f - Pose.smooth(0.90f, 1.06f, time))
+                val back = MathUtils.lerp(-0.30f, 0.14f, rise)
+                val out = 0.34f * q
+                o.wrist(k, MathUtils.lerp(o.v[a], x(out, back), floor), MathUtils.lerp(o.v[a + 1], 0.07f, floor), MathUtils.lerp(o.v[a + 2], z(out, back), floor))
+                o.fingers(k, x(0.8f * q, -0.4f + rise), MathUtils.lerp(0.5f, 0.02f, floor) - 0.8f * stand, z(0.8f * q, -0.4f + rise))
+                o.elbow(k, x(0.5f * q, -0.8f), 0.25f - 0.5f * stand, z(0.5f * q, -0.8f))
+            } else {
+                // La otra guarda el equilibrio por delante y se apoya en el muslo al subir.
+                val settle = Pose.smooth(0.22f, 0.42f, time)
+                val lapX = x(0.20f * q, MathUtils.lerp(0.34f, 0.26f, rise))
+                val lapZ = z(0.20f * q, MathUtils.lerp(0.34f, 0.26f, rise))
+                val lapY = MathUtils.lerp(0.52f, 0.62f, rise)
+                val keep = settle * (1f - stand)
+                o.wrist(k, MathUtils.lerp(o.v[a], lapX, keep), MathUtils.lerp(o.v[a + 1], lapY, keep), MathUtils.lerp(o.v[a + 2], lapZ, keep))
+                o.fingers(k, x(0.3f * q, 0.8f), MathUtils.lerp(0.5f, -0.3f, settle), z(0.3f * q, 0.8f))
+                o.elbow(k, 0.9f * q, -0.4f, -0.3f)
+            }
+            if (stand > 0f) {
+                val wx = o.v[a]
+                val wy = o.v[a + 1]
+                val wz = o.v[a + 2]
+                reach(k, 0.20f, -0.34f, 0.24f)
+                o.wrist(k, MathUtils.lerp(wx, o.v[a], stand), MathUtils.lerp(wy, o.v[a + 1], stand), MathUtils.lerp(wz, o.v[a + 2], stand))
+            }
+        }
+    }
+
+    /** Puño apretado y grito; con un triple, los dos brazos arriba. */
+    private fun celebrate() {
+        val time = c.session.match.phaseTime
+        val triple = c.session.basketValue == 2
+        val up = Pose.smooth(0.02f, 0.20f, time)
+        val pump = Pose.curve(time, 0f, 0f, 0.16f, 1f, 0.32f, 0.2f, 0.48f, 1f, 0.66f, 0.3f, 0.85f, 0.7f)
+        variant = if (triple) 1 else 0
+        locomotion(30f + 18f * pump, 0.4f)
+        o.bend(Pose.PELVIS, 2f + 5f * pump, 0f)
+        o.bend(Pose.SPINE, if (triple) -7f * up else 4f + 5f * pump, if (triple) 0f else 9f * pump)
+        o.bend(Pose.CHEST, if (triple) -6f * up else 2f, if (triple) 0f else 7f * pump)
+        o.bend(Pose.NECK, -7f * up, if (triple) 0f else -10f * pump)
+        o.bend(Pose.HEAD, -6f * up + 6f * pump)
+        shrugBoth(if (triple) 14f * up else 5f * pump, 4f)
+        torso()
         for (side in 0..1) {
             val s = sign(side)
-            val shoulder = c.shoulders[side]
-            // Palmas abajo, un poco por delante del pecho o detrás de la cadera si cae de espaldas.
-            val ahead = if (back) 0.02f else 0.10f
-            val across = (if (back) 0.20f else 0.24f) * s * if (back) -front else front
-            val depth = (if (back) 0.20f else 0.24f) * s * if (back) right else -right
-            val ground = MathUtils.lerp(shoulder.y - 0.46f, 0.06f, Pose.smooth(0.02f, 0.14f, time))
-            o.wrist(side, shoulder.x + right * ahead + across, MathUtils.lerp(ground, shoulder.y - 0.46f, rest), shoulder.z + front * ahead + depth)
-            o.fingers(side, right * 0.6f, MathUtils.lerp(0.05f, -0.8f, rest), front * 0.6f + if (back) 0.3f else 0f)
-            o.elbow(side, across * 3f - right * 0.4f, 0.55f, depth * 3f - front * 0.4f)
+            if (triple) {
+                reach(side, 0.12f + 0.10f * up, -0.45f + (0.86f + 0.07f * pump) * up, 0.18f)
+                o.fingers(side, 0.1f * s, 1f, 0.1f)
+                o.elbow(side, 0.9f * s, -0.5f, 0.1f)
+            } else if (side == 1) {
+                reach(1, 0.10f, -0.05f - 0.24f * pump, 0.30f - 0.06f * pump)
+                o.fingers(1, -0.3f, 0.9f, 0.4f)
+                o.elbow(1, 0.6f, -1f, -0.5f)
+                o.palm(1, 120f)
+            } else {
+                reach(0, 0.24f, -0.36f, 0.06f - 0.06f * pump)
+                o.fingers(0, -0.2f, -0.6f, 0.7f)
+                relaxedElbow(0, 0.9f)
+            }
         }
     }
 
     companion object {
+        /** Fin del resbalón de un derribo y comienzo de la incorporación. */
+        const val SLIDE_END = 0.70f
         private const val PALM_GAP = 0.145f
 
         /** Carga del mate: 1 con el balón tras la cabeza y 0 ya sobre el aro. */

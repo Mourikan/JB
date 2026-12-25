@@ -1,7 +1,9 @@
 package com.jb.hoops3v3.ui
 
+import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.Vector2
+import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
@@ -11,14 +13,19 @@ import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.gameplay.Tone
 import com.jb.hoops3v3.input.TouchControls
+import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.render.Palette
 import kotlin.math.ceil
 
 /** Marcador minimalista, faltas, avisos breves y botones táctiles del partido. */
 class StreetHud(private val ui: UiCanvas) {
-    fun render(session: GameSession, controls: TouchControls, rivalColor: Color) {
+    private val meter = ShotMeterRenderer(ui)
+
+    /** [feet]: posición dibujada de cada jugador. */
+    fun render(session: GameSession, controls: TouchControls, rivalColor: Color, camera: Camera, feet: (Int) -> Vector3) {
         val cx = ui.width / 2
         scoreboard(session, cx, rivalColor)
+        session.meter.player?.let { meter.render(session, camera, feet(it.index)) }
         if (session.match.phase == Phase.OVER) return
         notices(session, cx)
         controls(session, controls)
@@ -52,10 +59,10 @@ class StreetHud(private val ui: UiCanvas) {
         val bx = if (match.possession == 0) cx - 112f else cx + 100f
         ui.circle(bx + if (match.possession == 0) 0f else 6f, y + 9f, 4f, Palette.SUN_YELLOW, 0.95f)
 
-        val urgent = match.phase == Phase.LIVE && match.shotClock < 5f
+        val urgent = match.phase == Phase.LIVE_PLAY && match.shotClock < 5f
         ui.panel(cx - 62f, y - 26f, 124f, 24f, 12f, if (urgent) Palette.BAD else Palette.INK, if (urgent) 0.95f else 0.55f)
         if (urgent) ui.text("TIRO ${ceil(match.shotClock).toInt()}", cx, y - 14f, 17f, Palette.IVORY, 1f, Align.CENTER)
-        else ui.text("A ${match.target} PTS", cx, y - 14f, 17f, Palette.IVORY, 0.9f, Align.CENTER)
+        else ui.text(if (match.exact) "A 21 EXACTOS" else "A ${match.target} PTS", cx, y - 14f, 17f, Palette.IVORY, 0.9f, Align.CENTER)
     }
 
     /** Cinco puntos por jugador; se encienden con cada falta. */
@@ -77,7 +84,7 @@ class StreetHud(private val ui: UiCanvas) {
 
     private fun notices(session: GameSession, cx: Float) {
         val feedback = session.feedback
-        if (feedback.age < MESSAGE_TIME && feedback.text.isNotEmpty()) {
+        if (feedback.age < feedback.life && feedback.text.isNotEmpty()) {
             val tone = when (feedback.tone) {
                 Tone.GOOD -> Palette.SUN_YELLOW
                 Tone.BAD -> Palette.BAD
@@ -85,16 +92,21 @@ class StreetHud(private val ui: UiCanvas) {
             }
             // Entra con un leve rebote de escala y se desvanece.
             val pop = 1f + 0.30f * (1f - feedback.age / 0.12f).coerceIn(0f, 1f)
-            val alpha = ((MESSAGE_TIME - feedback.age) / 0.30f).coerceAtMost(1f)
-            ui.text(feedback.text, cx + 2.5f, 109.5f, 42f * pop, Palette.INK, 0.6f * alpha, Align.CENTER)
-            ui.text(feedback.text, cx, 112f, 42f * pop, tone, alpha, Align.CENTER)
+            val alpha = ((feedback.life - feedback.age) / 0.30f).coerceAtMost(1f)
+            // Los avisos de regla son largos y se leen con el juego parado: arriba y más grandes.
+            val rule = feedback.life > 2f
+            val y = if (rule) 566f else 112f
+            val size = (if (rule) 52f else 42f) * pop
+            val room = ui.width * if (rule) 0.7f else 0.46f
+            ui.text(feedback.text, cx + 2.5f, y - 2.5f, size, Palette.INK, (if (rule) 0.9f else 0.6f) * alpha, Align.CENTER, maxWidth = room)
+            ui.text(feedback.text, cx, y, size, tone, alpha, Align.CENTER, maxWidth = room)
         }
         val match = session.match
         val me = session.controlled ?: return
         val hint = when {
-            match.phase == Phase.CHECK -> if (match.possession == 0) "ATACAS" else "DEFIENDES"
-            match.phase == Phase.MADE && match.possession == 0 -> "RECOGE EL BALÓN"
+            match.phase == Phase.INBOUND_CHECK -> if (match.possession == 0) "TOCA PASE PARA SACAR" else "SACA EL RIVAL: DEFIENDE"
             match.mustClear && session.hasBall(me) -> "SACA EL BALÓN DEL ARCO"
+            match.onEdge(0) && session.hasBall(me) -> if (me.hoopDistance > Court.THREE_POINT_RADIUS) "DESDE AQUÍ VALE 2: BAJARÍAS A 15" else "UN PUNTO Y GANAS"
             else -> return
         }
         val w = ui.measure(hint, 20f) + 44f
@@ -117,7 +129,9 @@ class StreetHud(private val ui: UiCanvas) {
         val me = session.controlled ?: return
         val mine = session.hasBall(me)
         val attacking = c.attacking
-        val busy = me.recovery > 0f || me.prone
+        // Durante el saque solo cuenta el pase.
+        val inbound = session.match.phase == Phase.INBOUND_CHECK
+        val busy = me.recovery > 0f || me.prone || inbound
         // La acción concreta que saldrá del botón principal va en pequeño bajo su nombre.
         val detail = when {
             attacking && !mine -> "AL RECIBIR"
@@ -184,7 +198,6 @@ class StreetHud(private val ui: UiCanvas) {
     }
 
     private companion object {
-        const val MESSAGE_TIME = 1.25f
         val GUARD_BLUE = Color(0.16f, 0.42f, 0.78f, 1f)
     }
 }

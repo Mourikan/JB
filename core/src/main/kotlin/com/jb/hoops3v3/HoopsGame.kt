@@ -93,7 +93,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         ui.begin()
         when (mode) {
             Mode.MENU -> menu.render(dt, this)
-            Mode.PLAY -> hud.render(session, controls, theme.rivalMain)
+            Mode.PLAY -> hud.render(session, controls, theme.rivalMain, world.rig.camera, world::position)
             Mode.PAUSED, Mode.RESULT -> {
                 hud.score(session, theme.rivalMain)
                 menu.render(dt, this)
@@ -125,8 +125,8 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     private fun startMatch(config: MatchConfig, court: CourtTheme) {
         theme = court
         world.request(court)
-        session = GameSession(config)
         controls.releaseAll()
+        session = GameSession(config)
         controls.session = session
         overTime = 0f
         mode = Mode.PLAY
@@ -143,7 +143,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     private fun startQuick() = startMatch(
         MatchConfig(
             target = target, hero = Attributes(5, 5, 5, 5), mates = Attributes(4, 4, 4, 4), rivals = Attributes(4, 4, 4, 4),
-            rivalSkill = AiSkill(shotSpread = 0.095f), seed = seed()
+            rivalSkill = AiSkill(shotSpread = 0.125f), seed = seed()
         ),
         CourtTheme.ALL[quickCourt]
     )
@@ -192,6 +192,8 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
 
     override fun onQuit() {
         mode = Mode.MENU
+        overTime = 0f
+        controls.releaseAll()
         session = streetBall()
         controls.session = session
         Gdx.input.inputProcessor = uiInput

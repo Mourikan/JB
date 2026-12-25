@@ -43,6 +43,9 @@ object Court {
     fun outside(x: Float, z: Float, margin: Float) =
         kotlin.math.abs(x) > HALF_WIDTH + margin || z < -margin || z > LENGTH + margin
 
+    /** Balón perdido: salió del todo por encima de las líneas, aunque aún no haya botado. */
+    fun lost(x: Float, z: Float) = x < -7.8f || x > 7.8f || z < -0.5f || z > 11.5f
+
     /** Distancia horizontal al centro del aro. */
     fun distanceToHoop(x: Float, z: Float): Float {
         val dx = x - HOOP_X

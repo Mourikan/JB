@@ -93,8 +93,8 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
     /** Atacando hacia la pintura entre 2.6 y 5.8 m del aro: la zona en la que existe el botón TABLERO. */
     fun canLob(p: Player): Boolean {
         if (!session.hasBall(p) || !p.balanced || lob != null || session.match.mustClear) return false
-        if (session.match.phase != Phase.LIVE) return false
-        if (p.move != Move.NONE && p.move != Move.CROSSOVER) return false
+        if (session.match.phase != Phase.LIVE_PLAY) return false
+        if (p.move != Move.NONE && p.move != Move.CROSSOVER && p.move != Move.HESI) return false
         val dx = Court.HOOP_X - p.pos.x
         val dz = Court.HOOP_Z - p.pos.z
         val d = sqrt(dx * dx + dz * dz)

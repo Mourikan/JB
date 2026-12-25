@@ -79,6 +79,10 @@ class WorldRenderer : Disposable {
     }
 
     private val positions = Array(GameSession.TEAM * 2) { Vector3() }
+
+    /** Pies de un jugador tal como se dibujaron en el último cuadro. */
+    fun position(index: Int): Vector3 = positions[index]
+
     private val ballPos = Vector3()
     private val drawnBall = Vector3()
     private var shakesSeen = 0
@@ -253,7 +257,6 @@ class WorldRenderer : Disposable {
         scene.renderGlass(batch, environment)
         batch.end()
 
-        if (!orbiting) overlay.renderShotBar(rig.camera, session, positions)
     }
 
     private fun model(index: Int) = checkNotNull(cast[index]) { "Falta el jugador $index" }

@@ -57,7 +57,15 @@ enum class Move {
 
     /** Ofrece el balón a un compañero que cruza. */
     HANDOFF,
+
+    /** Cambio de mano; el gesto concreto está en [Player.dribble]. */
     CROSSOVER,
+
+    /** Amago de freno: pecho arriba y a arrancar otra vez. */
+    HESI,
+
+    /** Giro completo protegiendo el balón. */
+    SPIN,
     STEP_BACK,
     JAB,
     STEAL,
@@ -73,6 +81,11 @@ enum class Move {
 
     /** En el asfalto tras perder el equilibrio. */
     FALLEN
+}
+
+/** Repertorio del botón FINTA botando. [time]: segundos hasta que el balón vuelve a la mano. */
+enum class Dribble(val time: Float) {
+    CROSSOVER_FRONT(0.18f), BETWEEN_THE_LEGS(0.27f), BEHIND_THE_BACK(0.30f), HESI_PULL(0.36f), SPIN_MOVE(0.46f), STEP_BACK(0.32f)
 }
 
 /** Cinemática y acciones de un jugador. Humano e IA comparten exactamente estas leyes. */
@@ -167,6 +180,46 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     var aimX = 0f
     var aimZ = 0f
 
+    /** Última finta de bote. */
+    var dribble = Dribble.CROSSOVER_FRONT
+        private set
+
+    /** Sentido del giro: +1 hacia la izquierda del jugador. */
+    private var spinSide = 1f
+
+    // Barra de tiro: el llenado es una parábola del tiempo de pulsación, como la subida del salto.
+    private var meterStart = 0f
+    private var meterSpan = 1f
+    private val meterEase: Float get() = MathUtils.clamp(attributes.meterEase + if (move == Move.LAYUP || move == Move.HOOK) 0.12f else 0f, 0f, 0.8f)
+
+    /** Llenado de la barra con [clock] segundos de pulsación: 1 en el ápice y más allá, sobrecarga. */
+    fun fillAt(clock: Float): Float {
+        val e = meterEase
+        val u = max(0f, (clock - meterStart) / meterSpan)
+        return if (u <= 1f) u * (1f + e - e * u) else 1f + (u - 1f) * (1f - e)
+    }
+
+    /** Pulsación con la que la barra llega a [fill]. */
+    fun clockAt(fill: Float): Float = meterStart + meterSpan * share(fill)
+
+    private fun share(fill: Float): Float {
+        val e = meterEase
+        return if (fill > 1f) 1f + (fill - 1f) / (1f - e) else (1f + e - sqrt((1f + e) * (1f + e) - 4f * e * fill)) / (2f * e)
+    }
+
+    /** Recalibra la barra para llegar a [fill] en [clock] sin que lo ya llenado dé un salto. */
+    private fun tuneMeter(clock: Float, fill: Float, now: Float) {
+        val from = share(now)
+        meterSpan = (clock - pressClock) / max(share(fill) - from, 0.05f)
+        meterStart = pressClock - from * meterSpan
+    }
+
+    /** Se pulsa TIRO: la barra empieza a cero. */
+    fun startMeter() {
+        meterStart = 0f
+        meterSpan = GameSession.TAP_TIME + APEX_TIME
+    }
+
     /** Dirección del último impulso explosivo. */
     val burst = Vector3()
 
@@ -209,9 +262,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         pickupLock = 0f
         recovery = 0f
         slip = 0f
-        lockLost = 0f
         guardPress = -1f
         contested = false
+        airTime = 0f
+        pressClock = 0f
+        pressBase = 0f
+        lockLost = 0f
         clutched = false
         wishX = 0f
         wishZ = 0f
@@ -227,7 +283,15 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     /** Impulso explosivo de crossover o step-back en la dirección dada. */
     fun beginBurst(next: Move, dirX: Float, dirZ: Float) {
         begin(next)
+        if (next == Move.STEP_BACK) dribble = Dribble.STEP_BACK
         burst.set(dirX, 0f, dirZ).nor()
+    }
+
+    fun beginDribble(style: Dribble, dirX: Float, dirZ: Float) {
+        beginBurst(if (style == Dribble.SPIN_MOVE) Move.SPIN else if (style == Dribble.HESI_PULL) Move.HESI else Move.CROSSOVER, dirX, dirZ)
+        dribble = style
+        // Gira dando la espalda al lado que abandona.
+        spinSide = if (burst.x * right.x + burst.z * right.z > 0f) 1f else -1f
     }
 
     fun jump(next: Move) {
@@ -331,6 +395,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         clutched = true
         optimalAir = optimal
         clutchSide = side
+        tuneMeter(GameSession.TAP_TIME + optimal, ShotSolver.SWEET, min(fillAt(pressClock), 0.6f))
     }
 
     /** El dedo se levantó en el mismo instante del despegue: era una finta. */
@@ -344,8 +409,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         grounded = false
         airTime = 0f
         jumpSpeed = speed
-        optimalAir = apexTime
         clutched = false
+        if (move == Move.DUNK) {
+            // El mate se suelta con el balón ya sobre el aro.
+            tuneMeter(GameSession.TAP_TIME + apexTime, ShotSolver.SWEET, fillAt(pressClock))
+        } else if (shooting) tuneMeter(GameSession.TAP_TIME + apexTime, 1f, fillAt(pressClock))
+        optimalAir = if (shooting) clockAt(ShotSolver.SWEET) - GameSession.TAP_TIME else apexTime
         armReach = DUNK_BODY_OFFSET
         vel.y = speed
     }
@@ -407,6 +476,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
                 maxSpeed *= 0.35f
                 agility = 0.6f
             }
+            move == Move.HESI -> {
+                // Clava el freno y arranca con todo.
+                if (moveTime < HESI_BRAKE) maxSpeed *= 0.22f else agility = 1.25f * attributes.agility
+            }
             input.body && hasBall -> maxSpeed = POST_SPEED
             input.body -> {
                 maxSpeed = STANCE_SPEED * attributes.stance
@@ -416,8 +489,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         if (slip > 0f) agility = min(agility, SLIP_AGILITY)
 
         accel.setZero()
-        if ((move == Move.CROSSOVER || move == Move.STEP_BACK) && moveTime < BURST_TIME) {
-            val target = if (move == Move.CROSSOVER) CROSS_SPEED else STEP_BACK_SPEED
+        if ((move == Move.CROSSOVER || move == Move.SPIN || move == Move.STEP_BACK) && moveTime < BURST_TIME) {
+            val target = if (move == Move.STEP_BACK) STEP_BACK_SPEED else CROSS_SPEED
             val along = vel.dot(burst)
             val gain = min(BURST_ACCEL * attributes.agility * dt, max(0f, target - along))
             accel.set(burst).scl(gain / dt)
@@ -504,7 +577,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             vel.y = 0f
             grounded = true
             if (move == Move.BLOCK || move == Move.OOP) begin(Move.NONE)
-            if (move == Move.FALLEN) moveTime = 0f
+            if (move == Move.FALLEN) moveTime = min(moveTime, 0.16f)
         }
     }
 
@@ -514,6 +587,21 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         var tz = Court.HOOP_Z - pos.z
         var rate = 9f
         when {
+            move == Move.SPIN -> {
+                // Vuelta entera con arranque y final suaves.
+                val u = MathUtils.clamp(moveTime / Dribble.SPIN_MOVE.time, 0f, 1f)
+                yaw += spinSide * MathUtils.PI2 * 6f * u * (1f - u) * dt / Dribble.SPIN_MOVE.time
+                yaw %= MathUtils.PI2
+                updateAxes()
+                return
+            }
+            move == Move.FALLEN -> {
+                // Busca caer sentado o de costado: se gira hasta dar la espalda al golpe.
+                if (moveTime > TUMBLE_TIME || -(forward.x * fallX + forward.z * fallZ) > 0.55f) return
+                tx = -fallX
+                tz = -fallZ
+                rate = 9f
+            }
             move == Move.CROSSOVER || move == Move.HANDOFF || prone -> return
             move == Move.LAYUP -> rate = 6f
             move == Move.PASS && aimX * aimX + aimZ * aimZ > 0.01f -> {
@@ -628,13 +716,15 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         private const val LAYUP_AIM_COS = 0.45f
         private const val LAYUP_RADIUS = 0.78f
         private const val HOOK_JUMP_SPEED = 3.5f
-        const val FALL_TIME = 1.1f
+        const val FALL_TIME = 1.15f
+        private const val TUMBLE_TIME = 0.30f
+        private const val HESI_BRAKE = 0.20f
         const val DIVE_TIME = 1.15f
         private const val DIVE_SPEED = 6.6f
         const val LAST_STRIDE = 1.2f
         private const val RIM_GRIP = 22f
         private const val MAX_ARM_REACH = 0.72f
-        private const val SLIDE_FRICTION = 5.5f
+        private const val SLIDE_FRICTION = 5.0f
         private const val LINE_MARGIN = 0.25f
 
         const val BURST_TIME = 0.18f

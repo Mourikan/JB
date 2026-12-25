@@ -158,6 +158,12 @@ class UiCanvas : Disposable {
         for (i in 0 until n) strip(x, y, r, thickness, MathUtils.PI2 * (from + sweep * i / n), MathUtils.PI2 * (from + sweep * (i + 1) / n))
     }
 
+    /** Arco de anillo con [steps] tramos iguales, para piezas que deben encajar unas sobre otras. */
+    fun band(x: Float, y: Float, r: Float, thickness: Float, color: Color, alpha: Float, from: Float, to: Float, steps: Int) {
+        shape(color, alpha)
+        for (i in 0 until steps) strip(x, y, r, thickness, MathUtils.lerp(from, to, i / steps.toFloat()), MathUtils.lerp(from, to, (i + 1f) / steps))
+    }
+
     private fun strip(x: Float, y: Float, r: Float, t: Float, a: Float, b: Float) {
         val q = r - t
         quad(x + cos(a) * r, y + sin(a) * r, x + cos(b) * r, y + sin(b) * r, x + cos(b) * q, y + sin(b) * q, x + cos(a) * q, y + sin(a) * q)

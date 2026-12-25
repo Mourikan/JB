@@ -36,6 +36,9 @@ class VfxRenderer(private val batch: GlazeBatch) {
     private var trailCount = 0
     private var trailClock = 0f
     private var trailHue = 0f
+
+    /** Tiro perfecto: la estela va de verde a dorado. */
+    private var perfect = false
     private val ink = Color()
     private val u = Vector3()
     private val v = Vector3()
@@ -62,6 +65,7 @@ class VfxRenderer(private val batch: GlazeBatch) {
             CueKind.LAND -> dust(cue, theme, (4 * cue.power).toInt() + 2, 0.11f, 1.1f)
             CueKind.FALL -> dust(cue, theme, 14, 0.19f, 1.9f)
             CueKind.DIVE -> dust(cue, theme, 16, 0.18f, 2.2f)
+            CueKind.SLIDE -> dust(cue, theme, 2, 0.12f, 0.7f)
             CueKind.DUNK_LAND -> {
                 dust(cue, theme, 16, 0.17f, 2.6f)
                 ring(cue, 2.7f, 0.50f, 0.55f, Palette.IVORY)
@@ -72,7 +76,10 @@ class VfxRenderer(private val batch: GlazeBatch) {
                 sparks(cue.pos, 14, 3.6f, Color.WHITE)
             }
             CueKind.TRIPLE -> sparks(cue.pos, 16, 2.6f, theme.paintC)
-            CueKind.PERFECT -> sparks(cue.pos, 10, 1.9f, Palette.SUN_YELLOW)
+            CueKind.PERFECT -> {
+                sparks(cue.pos, 8, 1.9f, Palette.GOOD)
+                sparks(cue.pos, 6, 1.6f, Palette.SUN_YELLOW)
+            }
             else -> Unit
         }
     }
@@ -124,6 +131,7 @@ class VfxRenderer(private val batch: GlazeBatch) {
             if (trailCount > 0) trailCount--
             return
         }
+        perfect = session.perfectShot
         trailClock += dt
         if (trailClock < TRAIL_INTERVAL && trailCount > 0) return
         trailClock = 0f
@@ -143,11 +151,11 @@ class VfxRenderer(private val batch: GlazeBatch) {
         if (trailCount > 1) {
             // Dos capas de tinta: contorno de cómic y color de la cancha, más el brillo del balón.
             ribbonTrail(camera, ballPos, 1.12f, CelOutlineRenderer.INK, CelOutlineRenderer.INK, 0.42f)
-            ribbonTrail(camera, ballPos, 0.92f, Palette.SUN_YELLOW, theme.paintC, 0.92f)
+            ribbonTrail(camera, ballPos, 0.92f, if (perfect) Palette.GOOD else Palette.SUN_YELLOW, if (perfect) Palette.SUN_YELLOW else theme.paintC, 0.92f)
         }
         batch.luminous = true
         for (p in pool) if (p.age < p.life && p.shape == Shape.SPARK) streak(camera, p)
-        if (trailCount > 1) glow(ballPos, 0.42f + 0.05f * sin(trailHue * 22f), ink(Palette.SUN_YELLOW, 0.50f))
+        if (trailCount > 1) glow(ballPos, 0.42f + 0.05f * sin(trailHue * 22f), ink(if (perfect) Palette.GOOD else Palette.SUN_YELLOW, 0.50f))
         batch.luminous = false
     }
 

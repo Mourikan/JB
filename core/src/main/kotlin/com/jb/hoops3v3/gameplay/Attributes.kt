@@ -4,8 +4,8 @@ package com.jb.hoops3v3.gameplay
  * Atributos 0..10 de un jugador. Solo escalan parámetros físicos reales; el nivel 3 es neutro.
  */
 class Attributes(val shot: Int = 3, val handle: Int = 3, val jump: Int = 3, val defense: Int = 3) {
-    /** Multiplica la ventana verde de tiro. */
-    val shotWindow: Float get() = 0.85f + 0.05f * shot
+    /** Cuánto se frena la barra de tiro al llegar arriba: a más nivel, más dura la franja verde. */
+    val meterEase: Float get() = 0.36f + 0.028f * shot
 
     /** Multiplica la aceleración lateral botando y el impulso de las fintas. */
     val agility: Float get() = 0.91f + 0.03f * handle

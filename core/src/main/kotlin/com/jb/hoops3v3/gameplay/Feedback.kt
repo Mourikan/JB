@@ -19,7 +19,12 @@ class Feedback {
     var shakePower = 1f
         private set
 
-    fun show(message: String, tone: Tone) {
+    /** Segundos en pantalla. */
+    var life = 1.25f
+        private set
+
+    fun show(message: String, tone: Tone, life: Float = 1.25f) {
+        this.life = life
         text = message
         this.tone = tone
         age = 0f

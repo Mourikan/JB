@@ -83,13 +83,13 @@ class MatchAudit(private val session: GameSession) {
         val me = session.controlled ?: return
         val owner = session.handler.owner
         val receiver = owner?.let { session.passes.receiverOf(it) }
-        lag = if (session.match.phase == Phase.LIVE && owner != null && owner.team == me.team && owner !== me && receiver !== me) lag + 1 else 0
+        lag = if (session.match.phase == Phase.LIVE_PLAY && owner != null && owner.team == me.team && owner !== me && receiver !== me) lag + 1 else 0
         worstLag = maxOf(worstLag, lag)
         if (receiver != null || session.passes.active != null) passedAt = clock
         if (me === current) return
         // Los únicos cambios sin pausa son seguir al balón propio y saltar al receptor de un pase rival.
         val free = session.attacking(me.team) || clock - passedAt < 0.1f
-        if (session.match.phase == Phase.LIVE) {
+        if (session.match.phase == Phase.LIVE_PLAY) {
             if (session.attacking(me.team)) attackSwitches++ else defenseSwitches++
             if (!free && clock - switchedAt < 0.45f - TOLERANCE) pingPong++
         }
@@ -109,7 +109,7 @@ class MatchAudit(private val session: GameSession) {
             var crashes = 0
             for (rival in listOf(false, true)) for (standing in listOf(false, true)) for (jumping in 0..2) for (step in 0 until 24) {
                 val session = GameSession(MatchConfig(userControlled = false))
-                while (session.match.phase != Phase.LIVE) session.step(Court.DT)
+                while (session.match.phase != Phase.LIVE_PLAY) session.step(Court.DT)
                 val a = session.players[1]
                 val b = session.players[if (rival) 4 else 2]
                 val angle = step * 0.2618f

@@ -44,7 +44,7 @@ class FoulSystem(private val session: GameSession) {
     }
 
     fun call(offender: Player, victim: Player) {
-        if (session.match.phase != Phase.LIVE) return
+        if (session.match.phase != Phase.LIVE_PLAY) return
         offender.fouls++
         if (offender.move == Move.FOUL) offender.begin(Move.NONE)
         val tone = session.toneFor(victim.team)

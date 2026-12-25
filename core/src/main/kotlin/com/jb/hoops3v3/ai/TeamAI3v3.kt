@@ -19,7 +19,7 @@ class AiSkill(
     /** Tendencia a saltar, robar y cometer faltas, 0..1. */
     val aggression: Float = 0.6f,
     /** Error máximo de pulso en el tiro, en segundos. */
-    val shotSpread: Float = 0.085f,
+    val shotSpread: Float = 0.115f,
     /** Retraso con el que ve a los rivales, en segundos. */
     val latency: Float = 0.16f,
     /** Fracción de la velocidad máxima que usa sin balón. */
@@ -87,7 +87,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     }
 
     private val players = session.players
-    private val mateSkill = AiSkill(shotSpread = 0.08f)
+    private val mateSkill = AiSkill(shotSpread = 0.11f)
     private val memory = Array(players.size) { Array(MEMORY) { Percept() } }
     private var head = 0
     private var filled = 0
@@ -125,7 +125,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         clock += dt
         observe(dt)
         val phase = session.match.phase
-        if (phase != Phase.LIVE && phase != Phase.MADE) {
+        if (phase != Phase.LIVE_PLAY) {
             for (b in brains) b.pressing = false
             return
         }
@@ -463,7 +463,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             session.pressSecondary(me)
             return
         }
-        val range = d < 7.7f
+        val range = d < shotRange(me)
         // Recibe solo: tira sin pensarlo.
         if (range && gap > 2.3f && me.speed < 1f && b.planClock > 0.18f && chance(0.02f)) {
             shoot(b)
@@ -542,12 +542,15 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         go(me, x, z)
     }
 
+    /** Con 20 puntos en un partido a 21 nadie tira de dos: volvería a 15. */
+    private fun shotRange(me: Player) = if (session.match.onEdge(me.team)) Court.THREE_POINT_RADIUS - 0.35f else 7.7f
+
     private fun pullUp(b: Brain, d: Float, gap: Float) {
         val me = b.me
         stop(me)
         if (me.speed > 0.7f && b.planClock < 0.7f) return
         when {
-            d > 7.8f -> choose(b, Plan.DRIVE)
+            d > shotRange(me) + 0.1f -> choose(b, Plan.DRIVE)
             gap > 1.45f || d < 1.8f || chance(0.2f) -> shoot(b)
             chance(0.35f) -> pumpFake(b)
             else -> choose(b, if (d < 4.2f) Plan.POST else Plan.DRIVE)
@@ -813,14 +816,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val ball = session.world.ball
         val match = session.match
         val attacking = me.team == match.possession
-        if (match.phase == Phase.MADE) {
-            if (attacking) {
-                if (closest(me, ball.pos.x, ball.pos.z)) {
-                    steer(b, ball.pos.x + ball.vel.x * 0.25f, ball.pos.z + ball.vel.z * 0.25f, ball.vel.x, ball.vel.z, null)
-                } else toSlot(b)
-            } else retreat(b)
-            return
-        }
         val pass = session.passes.active
         if (pass != null) {
             when {
@@ -916,12 +911,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val step = min(0.8f, d * 0.5f)
         b.me.input.body = d < 5f
         steer(b, seen.x + hx / d * step, max(seen.z + hz / d * step, 2.3f), 0f, 0f, null)
-    }
-
-    /** Tras encajar o anotar: a colocarse entre su par y el aro. */
-    private fun retreat(b: Brain) {
-        val mark = b.me.mark ?: return
-        steer(b, mark.pos.x * 0.6f, max(mark.pos.z * 0.6f, Court.HOOP_Z + 1.4f), 0f, 0f, null)
     }
 
     private fun toSlot(b: Brain) {

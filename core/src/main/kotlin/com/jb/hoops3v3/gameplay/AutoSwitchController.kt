@@ -39,7 +39,7 @@ class AutoSwitchController(private val session: GameSession) {
         sinceSwitch += dt
         val me = session.controlled ?: return
         val phase = session.match.phase
-        if (phase != Phase.LIVE && phase != Phase.MADE) {
+        if (phase != Phase.LIVE_PLAY) {
             reset()
             return
         }
@@ -62,7 +62,7 @@ class AutoSwitchController(private val session: GameSession) {
                 threat = NOBODY
                 scramble = true
             }
-            phase == Phase.LIVE || session.match.possession == me.team -> chase(me)
+            else -> chase(me)
         }
     }
 

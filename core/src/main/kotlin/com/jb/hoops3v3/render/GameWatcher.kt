@@ -13,7 +13,10 @@ enum class CueKind {
 
     /** Arrancada, frenada o cambio de dirección brusco. */
     CUT,
-    LAND, DUNK_LAND, FALL, DIVE
+    LAND, DUNK_LAND, FALL, DIVE,
+
+    /** Cuerpo resbalando por el asfalto. */
+    SLIDE
 }
 
 /** Suceso puntual del partido con lugar, intensidad 0..1 y dirección horizontal. */
@@ -48,7 +51,7 @@ class GameWatcher {
     fun update(dt: Float, now: GameSession) {
         cues.clear()
         val w = now.world
-        val total = now.match.score[0] + now.match.score[1]
+        val total = now.baskets
         val fouled = now.players.sumOf { it.fouls }
         if (now !== session) {
             session = now
@@ -67,11 +70,12 @@ class GameWatcher {
         val fresh = now.feedback.age < messageAge
         if (fresh && text.startsWith("¡PERFECTO")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
         if (total > score) {
-            val dunk = text.startsWith("CLAVADA") || text.startsWith("ALLEY")
-            val triple = text.startsWith("¡TRIPLE")
+            val alley = now.basketMove == Move.OOP
+            val dunk = alley || now.basketMove == Move.DUNK
+            val triple = now.basketValue == 2
             add(CueKind.SWISH, if (dunk) 0.6f else 1f, Court.HOOP_X, Court.HOOP_Y - 0.3f, Court.HOOP_Z)
             val kind = if (dunk) CueKind.DUNK else if (triple) CueKind.TRIPLE else CueKind.BASKET
-            add(kind, if (text.startsWith("ALLEY")) 1f else 0.8f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+            add(kind, if (alley) 1f else 0.8f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
             if (dunk) for (s in seen) if (s.move == Move.DUNK || s.move == Move.OOP) s.dunked = true
         }
         if (fouled > fouls || fresh && (text == "FUERA" || text == "TIEMPO")) add(CueKind.WHISTLE, if (fouled > fouls) 1f else 0.6f, b.x, b.y, b.z)
@@ -89,8 +93,12 @@ class GameWatcher {
         if (p.move != s.move) when (p.move) {
             Move.FALLEN -> add(CueKind.FALL, 1f, p.pos.x, 0.01f, p.pos.z, p.fallX, p.fallZ)
             Move.DIVE -> add(CueKind.DIVE, 1f, p.pos.x, 0.01f, p.pos.z, p.fallX, p.fallZ)
-            Move.CROSSOVER, Move.STEP_BACK -> cut(p, s, 1f, p.burst.x, p.burst.z)
+            Move.CROSSOVER, Move.SPIN, Move.HESI, Move.STEP_BACK -> cut(p, s, 1f, p.burst.x, p.burst.z)
             else -> Unit
+        }
+        if (p.prone && p.grounded && p.moveTime > 0.2f && p.speed > 0.4f && s.cooldown <= 0f) {
+            s.cooldown = 0.05f
+            add(CueKind.SLIDE, MathUtils.clamp(p.speed / 4f, 0.2f, 1f), p.pos.x, 0.01f, p.pos.z, p.vel.x / p.speed, p.vel.z / p.speed)
         }
         val dx = p.vel.x - s.vel.x
         val dz = p.vel.z - s.vel.z

@@ -69,42 +69,6 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         }
     }
 
-    /** Se dibuja lo último, sin prueba de profundidad: siempre legible. */
-    fun renderShotBar(camera: Camera, session: GameSession, positions: Array<Vector3>) {
-        val p = session.controlled ?: return
-        if (!session.hasBall(p) || p.grounded || session.aerial.lob != null) return
-        if (!p.shooting) return
-        batch.begin(camera, depth = false)
-        axisU.set(camera.direction).crs(camera.up).nor()
-        axisV.set(axisU).crs(camera.direction).nor()
-        center.set(positions[p.index]).add(0f, 1.25f, 0f)
-        val flight = 2f * p.apexTime
-        val half = session.greenHalf(p) / flight
-        val sweet = p.optimalAir / flight
-        val progress = MathUtils.clamp((p.pressClock - GameSession.TAP_TIME) / flight, 0f, 1f)
-        bar(-0.015f, 1.015f, 0.84f, 1.04f, ink(Palette.INK, 0.75f))
-        bar(0f, 1f, 0.88f, 1.00f, ink(GREY, 0.75f))
-        bar(sweet - half, sweet + half, 0.86f, 1.02f, ink(Palette.GOOD, 0.95f))
-        val inside = abs(progress - sweet) <= half
-        bar(progress - 0.012f, progress + 0.012f, 0.82f, 1.07f, ink(if (inside) Color.WHITE else Palette.IVORY, 1f))
-        batch.end()
-    }
-
-    /** Tramo del arco de tiro: 0 abajo, 1 arriba, en el plano de la cámara y a la derecha del tirador. */
-    private fun bar(from: Float, to: Float, r0: Float, r1: Float, color: Color) {
-        val segments = MathUtils.ceil((to - from) * 22f).coerceAtLeast(1)
-        for (i in 0 until segments) {
-            val t0 = (BAR_START + BAR_SPAN * (from + (to - from) * i / segments)) * MathUtils.degreesToRadians
-            val t1 = (BAR_START + BAR_SPAN * (from + (to - from) * (i + 1) / segments)) * MathUtils.degreesToRadians
-            billboard(t0, r0, color)
-            billboard(t0, r1, color)
-            billboard(t1, r1, color)
-            billboard(t0, r0, color)
-            billboard(t1, r1, color)
-            billboard(t1, r0, color)
-        }
-    }
-
     private fun billboard(angle: Float, radius: Float, color: Color) {
         val u = cos(angle) * radius
         val v = sin(angle) * radius

@@ -20,6 +20,7 @@ import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.ui.MenuScreen
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -74,6 +75,7 @@ object PhoneTest {
                 if (played) return
                 played = true
                 try {
+                    RulesTest(failures).run()
                     journey()
                 } catch (t: Throwable) {
                     failures.add("La prueba se interrumpió: ${t.stackTraceToString()}")
@@ -210,7 +212,7 @@ object PhoneTest {
         mark("resto de canchas")
         layout()
         streetMatch()
-        mark("3v3 de 400 cuadros")
+        mark("3v3 de 500 cuadros")
 
         val error = Gdx.gl.glGetError()
         if (error != GL20.GL_NO_ERROR) failures.add("Error GL $error")
@@ -220,7 +222,17 @@ object PhoneTest {
 
     private fun live(step: String) = until("$step: saque", 20_000) {
         Thread.sleep(1)
-        game.session.match.phase == Phase.LIVE
+        serve()
+        game.session.match.phase == Phase.LIVE_PLAY && !game.session.inbounding
+    }
+
+    /** El usuario saca tocando PASE, como pide el cartel. */
+    private fun serve() {
+        val session = game.session
+        val me = session.controlled ?: return
+        if (session.match.phase != Phase.INBOUND_CHECK || !session.hasBall(me) || me.move != Move.NONE) return
+        down(game.controls.anchorCenter, 3)
+        up(game.controls.anchorCenter, 3)
     }
 
     private fun attack(session: GameSession, me: Player, x: Float, z: Float) {
@@ -307,7 +319,7 @@ object PhoneTest {
         } as Input
     }
 
-    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 200 defendiendo, cada uno auditado. */
+    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 300 defendiendo, cada uno auditado. */
     private fun streetMatch() {
         simulateTouchClock()
         game.onCareerMatch(2)
@@ -327,7 +339,7 @@ object PhoneTest {
             frame(step)
             simulated += 16_666_667L
             audit.after(1f / 60f)
-            if (session.match.phase == Phase.LIVE) live++
+            if (session.match.phase == Phase.LIVE_PLAY) live++
             for (p in session.players) {
                 if (p.move != was[p.index]) moves[p.move.ordinal]++
                 was[p.index] = p.move
@@ -336,7 +348,7 @@ object PhoneTest {
             val theirs = event != null && session.players[event.from].team == 1
             if (theirs && !rivalPass) rivalPasses++
             rivalPass = theirs
-            if (session.match.phase == Phase.LIVE && session.handler.owner == null && event == null) loose++
+            if (session.match.phase == Phase.LIVE_PLAY && session.handler.owner == null && event == null) loose++
         }
 
         fun tap(at: Vector2, held: Int) {
@@ -348,9 +360,10 @@ object PhoneTest {
         down(pad.stickHome, 0, 60f, 30f)
         var beat = 0
         while (live < 200) {
+            serve()
             val me = session.controlled!!
             drag(pad.stickHome, 0, if (beat / 20 % 2 == 0) 70f else -70f, 45f)
-            if (session.hasBall(me) && me.balanced && session.match.phase == Phase.LIVE) when (beat % 80) {
+            if (session.hasBall(me) && me.balanced && session.match.phase == Phase.LIVE_PLAY) when (beat % 80) {
                 8, 34, 60 -> tap(pad.feintCenter, 3)
                 20, 48 -> {
                     val receiver = session.passes.targetFor(me)
@@ -368,11 +381,13 @@ object PhoneTest {
         }
         val attackFrames = live
         session.stopPlay(1)
-        do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE)
+        do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE_PLAY)
+        val served = scripted(session, ::advance)
         down(pad.anchorCenter, 1)
         // Sigue hasta ver al menos un pase rival: es el cambio defensivo sin espera.
-        while (live < attackFrames + 200 || rivalPasses == 0 && live < 1500) {
+        while (live < attackFrames + 300 || rivalPasses == 0 && live < 1500) {
             drag(pad.stickHome, 0, if (beat / 45 % 2 == 0) 60f else -60f, if (beat / 30 % 2 == 0) 50f else -30f)
+            serve()
             // Medio partido marcando y medio suelto, con algún salto.
             when (beat % 120) {
                 50 -> up(pad.anchorCenter, 1)
@@ -383,12 +398,13 @@ object PhoneTest {
             // Si el usuario recupera el balón, saque rival: esta mitad es para defender.
             if (session.attacking(0) && beat % 60 == 59) {
                 session.stopPlay(1)
-                do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE)
+                do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE_PLAY)
             }
             beat++
         }
         game.controls.releaseAll()
 
+        println("Saques táctiles tras canasta: $served/4, control siempre en el receptor")
         println(
             "3v3 táctil: $live cuadros en juego, ${session.passes.completed} pases, $rivalPasses pases rivales, ${moves[Move.CROSSOVER.ordinal]} crossovers, " +
                 "${moves[Move.JUMP_SHOT.ordinal] + moves[Move.LAYUP.ordinal] + moves[Move.HOOK.ordinal] + moves[Move.DUNK.ordinal]} tiros, $loose cuadros de balón suelto"
@@ -402,6 +418,51 @@ object PhoneTest {
         if (audit.worstLag > 1) failures.add("El usuario tardó ${audit.worstLag} cuadros en manejar a quien tenía el balón")
         if (audit.defenseSwitches == 0) failures.add("El cambio automático no actuó en defensa")
         if (audit.attackSwitches == 0) failures.add("El cambio automático no actuó en ataque")
+    }
+
+    /** Cuatro canastas seguidas, dos por equipo: festejo, saque del que la encajó y vuelta al juego. */
+    private fun scripted(session: GameSession, advance: (String) -> Unit): Int {
+        var served = 0
+        repeat(4) { round ->
+            while (session.match.phase != Phase.LIVE_PLAY || session.inbounding) {
+                serve()
+                advance("saque previo")
+            }
+            val team = session.match.possession
+            val before = session.baskets
+            session.handler.owner?.let { session.dropBall(it) }
+            session.passes.reset()
+            for (p in session.players) if (p.hoopDistance < 3f) p.place(-5f + 2f * p.index, 7.5f)
+            session.world.ball.pos.set(0f, 3.4f, Court.HOOP_Z)
+            session.world.ball.vel.set(0f, -1f, 0f)
+            var left = 60
+            while (session.baskets == before && left-- > 0) advance("canasta $round")
+            check(session.baskets == before + 1) { "La canasta forzada $round no cuenta: fase ${session.match.phase}, sacar=${session.match.mustClear}, balón ${session.world.ball.pos}, dueño ${session.handler.owner?.index}, aviso ${session.feedback.text}" }
+            check(session.match.phase == Phase.SCORE_CELEBRATION) { "Sin festejo tras la canasta: ${session.match.phase}" }
+            left = 80
+            while (session.match.phase == Phase.SCORE_CELEBRATION && left-- > 0) advance("festejo $round")
+            check(session.match.phase == Phase.INBOUND_CHECK && session.match.possession == 1 - team) { "No saca el equipo que encajó" }
+            if (team == 1) {
+                // Sin tocar nada el sacador espera con el balón.
+                repeat(60) { advance("espera del saque") }
+                val me = session.controlled!!
+                check(session.match.phase == Phase.INBOUND_CHECK && session.hasBall(me)) { "El saque del usuario no espera a PASE" }
+                serve()
+                left = 60
+                while (session.match.phase == Phase.INBOUND_CHECK && left-- > 0) advance("saque del usuario")
+                val receiver = session.passes.active?.let { session.players[it.to] }
+                check(receiver != null && session.controlled === receiver) { "El control no pasa al receptor del saque" }
+            } else {
+                left = 120
+                while (session.match.phase == Phase.INBOUND_CHECK && left-- > 0) advance("saque rival")
+            }
+            check(session.match.phase == Phase.LIVE_PLAY) { "El saque $round no devuelve el balón al juego" }
+            left = 180
+            while (session.inbounding && left-- > 0) advance("pase de saque")
+            check(session.handler.owner?.team == 1 - team) { "El saque $round no llega a un compañero" }
+            served++
+        }
+        return served
     }
 
     /** Lo que hace Android al minimizar y volver. */

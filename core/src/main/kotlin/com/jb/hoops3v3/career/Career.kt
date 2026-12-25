@@ -7,7 +7,7 @@ import com.jb.hoops3v3.render.CourtTheme
 
 /** Atributos mejorables del protagonista. */
 enum class Skill(val label: String, val effect: String) {
-    SHOT("TIRO", "Ventana verde más ancha"),
+    SHOT("TIRO", "La franja verde dura más"),
     HANDLE("BOTE / FINTA", "Más aceleración lateral"),
     JUMP("SALTO / CLAVADA", "Más velocidad de despegue"),
     DEFENSE("DEFENSA / CUERPO", "Aguantas mejor el choque")
@@ -24,10 +24,10 @@ class CareerStage(
         const val REPLAY_REWARD = 2
 
         val ALL = listOf(
-            CareerStage("1. Parque del Barrio", CourtTheme.PARK, 7, Attributes(2, 2, 2, 2), AiSkill(0.45f, 0.125f, 0.22f, 0.86f), 4),
-            CareerStage("2. Cancha del Puente", CourtTheme.BRIDGE, 11, Attributes(3, 4, 3, 4), AiSkill(0.60f, 0.095f, 0.18f, 0.94f), 5),
-            CareerStage("3. Azotea Nocturna", CourtTheme.ROOFTOP, 11, Attributes(5, 5, 5, 5), AiSkill(0.70f, 0.075f, 0.15f, 1f), 6),
-            CareerStage("4. Final del Campeonato", CourtTheme.FINAL, 15, Attributes(7, 7, 7, 7), AiSkill(0.80f, 0.058f, 0.12f, 1f), 10)
+            CareerStage("1. Parque del Barrio", CourtTheme.PARK, 7, Attributes(2, 2, 2, 2), AiSkill(0.45f, 0.200f, 0.22f, 0.86f), 4),
+            CareerStage("2. Cancha del Puente", CourtTheme.BRIDGE, 11, Attributes(3, 4, 3, 4), AiSkill(0.60f, 0.125f, 0.18f, 0.94f), 5),
+            CareerStage("3. Azotea Nocturna", CourtTheme.ROOFTOP, 11, Attributes(5, 5, 5, 5), AiSkill(0.70f, 0.098f, 0.15f, 1f), 6),
+            CareerStage("4. Final del Campeonato", CourtTheme.FINAL, 21, Attributes(7, 7, 7, 7), AiSkill(0.80f, 0.078f, 0.12f, 1f), 10)
         )
     }
 }

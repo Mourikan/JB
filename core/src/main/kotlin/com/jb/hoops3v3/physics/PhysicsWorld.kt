@@ -2,6 +2,8 @@ package com.jb.hoops3v3.physics
 
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -26,6 +28,8 @@ class PhysicsWorld {
     var boardHits = 0
         private set
 
+    private val before = Vector3()
+    private var stuckTime = 0f
     private val normal = Vector3()
     private val arm = Vector3()
     private val tangent = Vector3()
@@ -34,14 +38,19 @@ class PhysicsWorld {
     /** Avanza un sub-paso. Con [ballFree] = false el balón es cinemático (en la mano). */
     fun step(dt: Float, ballFree: Boolean) {
         if (ballFree) {
+            before.set(ball.pos)
             ball.integrate(dt)
+            sweepBackboard()
             collideBackboard()
             collideRim()
             collidePole()
             collideFence()
             collideFloor(dt)
+            freeStuckBall(dt)
         } else {
+            keepOffBackboard()
             ball.omega.scl(HELD_SPIN_DECAY)
+            stuckTime = 0f
         }
         ball.integrateOrientation(dt)
         net.step(dt, ball, ballFree)
@@ -49,7 +58,9 @@ class PhysicsWorld {
 
     /** Sub-paso reducido para predecir trayectorias: mismo integrador y tablero, sin red. */
     fun stepProbe(dt: Float, withRim: Boolean, withFloor: Boolean = false) {
+        before.set(ball.pos)
         ball.integrate(dt)
+        sweepBackboard()
         collideBackboard()
         if (withRim) collideRim()
         if (withFloor) collideFloor(dt)
@@ -82,6 +93,53 @@ class PhysicsWorld {
             hoopHits++
             boardHits++
         }
+    }
+
+    /** El centro del balón cruzó el plano del tablero dentro de su rectángulo: vuelve a la cara por la que llegaba. */
+    private fun sweepBackboard() {
+        val p = ball.pos
+        val from = before.z - Court.BOARD_Z
+        val to = p.z - Court.BOARD_Z
+        if (from * to >= 0f) return
+        val t = from / (from - to)
+        val x = before.x + (p.x - before.x) * t
+        val y = before.y + (p.y - before.y) * t
+        if (x !in -Court.BOARD_HALF_WIDTH..Court.BOARD_HALF_WIDTH || y !in Court.BOARD_MIN_Y..Court.BOARD_MAX_Y) return
+        p.set(x, y, Court.BOARD_Z + if (from > 0f) CONTACT_SKIN else -CONTACT_SKIN)
+    }
+
+    /** Las manos tampoco meten el balón en el tablero. */
+    private fun keepOffBackboard() {
+        val p = ball.pos
+        if (p.x !in -Court.BOARD_HALF_WIDTH..Court.BOARD_HALF_WIDTH || p.y !in Court.BOARD_MIN_Y..Court.BOARD_MAX_Y) return
+        val depth = p.z - Court.BOARD_Z
+        if (abs(depth) >= Court.R_BALL) return
+        val front = ball.prevPos.z >= Court.BOARD_Z
+        val outZ = if (front) Court.R_BALL - depth else Court.R_BALL + depth
+        val outX = Court.BOARD_HALF_WIDTH - abs(p.x)
+        val outY = p.y - Court.BOARD_MIN_Y
+        // Sale por donde menos se mueva: si entró por un canto, por ese canto.
+        when {
+            outX < outZ && outX < outY -> p.x = if (p.x > 0f) Court.BOARD_HALF_WIDTH else -Court.BOARD_HALF_WIDTH
+            outY < outZ -> p.y = Court.BOARD_MIN_Y
+            else -> p.z = Court.BOARD_Z + if (front) Court.R_BALL else -Court.R_BALL
+        }
+    }
+
+    /** Un balón dormido entre el aro y el tablero, o encima, acaba venciéndose hacia la cancha. */
+    private fun freeStuckBall(dt: Float) {
+        val p = ball.pos
+        val perched = p.y > Court.BOARD_MIN_Y - Court.R_BALL && Court.distanceToHoop(p.x, p.z) < STUCK_RANGE
+        val still = p.dst2(before) < STUCK_SPEED * STUCK_SPEED * dt * dt
+        if (!perched || !still) {
+            stuckTime = max(0f, stuckTime - 2f * dt)
+            if (!perched) stuckTime = 0f
+            return
+        }
+        stuckTime += dt
+        if (stuckTime < STUCK_TIME) return
+        stuckTime = 0f
+        ball.vel.set(if (p.x >= Court.HOOP_X) 0.35f else -0.35f, 0.9f, 1.1f)
     }
 
     private fun collideRim() {
@@ -173,5 +231,9 @@ class PhysicsWorld {
         const val REST_SPEED = 0.15f
         const val ROLLING_RESISTANCE = 0.015f
         const val HELD_SPIN_DECAY = 0.97f
+        private const val CONTACT_SKIN = 0.001f
+        private const val STUCK_RANGE = 1.1f
+        private const val STUCK_SPEED = 0.15f
+        private const val STUCK_TIME = 0.6f
     }
 }

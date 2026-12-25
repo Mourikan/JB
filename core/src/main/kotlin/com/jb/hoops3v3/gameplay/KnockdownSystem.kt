@@ -95,7 +95,7 @@ class HustleDive(private val session: GameSession) {
 
     fun step(p: Player) {
         if (p.move != Move.DIVE || p.moveTime > ACTIVE_TIME || p.pickupLock > 0f) return
-        if (session.handler.state != BallState.LOOSE || session.match.phase != Phase.LIVE) return
+        if (session.handler.state != BallState.LOOSE || session.match.phase != Phase.LIVE_PLAY) return
         val ball = session.world.ball
         hands(p, hand)
         val dx = ball.pos.x - hand.x

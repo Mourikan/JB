@@ -3,12 +3,12 @@ package com.jb.hoops3v3.gameplay
 import com.jb.hoops3v3.physics.Court
 
 enum class Phase {
-    /** Saque desde arriba: jugadores colocados y controles en espera. */
-    CHECK,
-    LIVE,
+    /** Saque desde arriba del arco: jugadores colocados y el sacador con el balón en las manos. */
+    INBOUND_CHECK,
+    LIVE_PLAY,
 
-    /** Tras canasta: solo el equipo que la encajó puede recoger el balón. */
-    MADE,
+    /** Canasta recién anotada: marcador, festejo y público antes de recolocar a los seis. */
+    SCORE_CELEBRATION,
 
     /** Juego parado por falta, fuera o violación; al terminar se saca desde arriba. */
     DEAD,
@@ -18,7 +18,7 @@ enum class Phase {
 /** Reglas por equipos: puntos hasta la meta, posesión, salida del arco y reloj de posesión. */
 class MatchManager(val target: Int) {
     val score = IntArray(2)
-    var phase = Phase.CHECK
+    var phase = Phase.INBOUND_CHECK
         private set
     var phaseTime = 0f
         private set
@@ -33,57 +33,52 @@ class MatchManager(val target: Int) {
     var winner = -1
         private set
 
-    /** El nuevo atacante aún no ha salido del semicírculo tras recoger la canasta. */
-    var inboundProtected = false
+    /** La última canasta pasó de 21 y devolvió al equipo a 15. */
+    var busted = false
         private set
 
     /** Equipo que saca cuando termine [Phase.DEAD]. */
     var nextAttack = 0
         private set
 
+    /** Partido a 21 con la regla mexicana: hay que clavar 21 exactos. */
+    val exact: Boolean get() = target == EXACT_TARGET
+
+    /** Al equipo le queda un punto y un tiro de dos lo devolvería a 15. */
+    fun onEdge(team: Int) = exact && score[team] == EXACT_TARGET - 1
+
     fun restart(first: Int) {
         score.fill(0)
         winner = -1
+        busted = false
         startCheck(first)
     }
 
     fun startCheck(team: Int) {
         possession = team
         mustClear = false
-        inboundProtected = false
         shotClock = SHOT_CLOCK
-        enter(Phase.CHECK)
+        enter(Phase.INBOUND_CHECK)
+    }
+
+    /** El saque ya salió de las manos. */
+    fun goLive() {
+        if (phase == Phase.INBOUND_CHECK) enter(Phase.LIVE_PLAY)
     }
 
     fun step(dt: Float, owner: Player?) {
         phaseTime += dt
-        if (phase == Phase.CHECK && phaseTime >= CHECK_TIME) enter(Phase.LIVE)
-        if (phase != Phase.LIVE || owner == null) return
+        if (phase != Phase.LIVE_PLAY || owner == null) return
         shotClock = (shotClock - dt).coerceAtLeast(0f)
         if (mustClear && owner.grounded && owner.hoopDistance > Court.THREE_POINT_RADIUS) mustClear = false
-        if (inboundProtected && owner.hoopDistance > Court.NO_CHARGE_RADIUS + 0.6f) inboundProtected = false
     }
 
-    val clockExpired: Boolean get() = phase == Phase.LIVE && shotClock <= 0f
-
-    fun mayPickUp(player: Player) = when (phase) {
-        Phase.LIVE -> true
-        Phase.MADE -> player.team == possession
-        else -> false
-    }
-
-    val pickupOverdue: Boolean get() = phase == Phase.MADE && phaseTime > PICKUP_LIMIT
+    val clockExpired: Boolean get() = phase == Phase.LIVE_PLAY && shotClock <= 0f
+    val celebrationOver: Boolean get() = phase == Phase.SCORE_CELEBRATION && phaseTime >= CELEBRATION_TIME
     val deadOver: Boolean get() = phase == Phase.DEAD && phaseTime > DEAD_TIME
 
     /** Alguien aseguró el balón. Devuelve verdadero si cambia la posesión. */
     fun onSecured(player: Player): Boolean {
-        if (phase == Phase.MADE) {
-            enter(Phase.LIVE)
-            shotClock = SHOT_CLOCK
-            inboundProtected = true
-            mustClear = player.hoopDistance <= Court.THREE_POINT_RADIUS
-            return false
-        }
         if (player.team == possession) return false
         possession = player.team
         shotClock = SHOT_CLOCK
@@ -96,19 +91,23 @@ class MatchManager(val target: Int) {
         shotClock = SHOT_CLOCK
     }
 
-    /** Canasta. Devuelve los puntos concedidos: 0 si el balón no se había sacado del arco. */
+    /** Canasta. Devuelve los puntos del tiro: 0 si el balón no se había sacado del arco. Saca siempre el que la encajó. */
     fun onBasket(value: Int): Int {
-        val points = if (mustClear) 0 else value
-        score[possession] += points
-        if (score[possession] >= target) {
+        busted = false
+        if (mustClear) {
+            stop(1 - possession)
+            return 0
+        }
+        val total = score[possession] + value
+        busted = exact && total > EXACT_TARGET
+        score[possession] = if (busted) BUST_SCORE else total
+        if (!busted && total >= target) {
             finish(possession)
-            return points
+            return value
         }
         possession = 1 - possession
-        mustClear = true
-        shotClock = SHOT_CLOCK
-        enter(Phase.MADE)
-        return points
+        enter(Phase.SCORE_CELEBRATION)
+        return value
     }
 
     /** Para el juego; saca [team] desde arriba del arco. */
@@ -129,8 +128,9 @@ class MatchManager(val target: Int) {
 
     companion object {
         const val SHOT_CLOCK = 14f
-        private const val CHECK_TIME = 0.9f
+        const val EXACT_TARGET = 21
+        const val BUST_SCORE = 15
+        const val CELEBRATION_TIME = 0.85f
         private const val DEAD_TIME = 1.5f
-        private const val PICKUP_LIMIT = 6f
     }
 }

@@ -70,7 +70,8 @@ class StreetAudio : Disposable {
                 play(Sfx.CHEER, 0.85f, wait = 1.5f)
             }
             CueKind.TRIPLE -> play(Sfx.CHEER, 0.70f, 1.06f, 1.5f)
-            CueKind.BASKET, CueKind.PERFECT -> Unit
+            CueKind.BASKET -> play(Sfx.CHEER, 0.40f, 1f, 1.5f)
+            CueKind.PERFECT, CueKind.SLIDE -> Unit
         }
     }
 

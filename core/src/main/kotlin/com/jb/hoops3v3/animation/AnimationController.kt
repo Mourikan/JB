@@ -4,8 +4,10 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.entities.SpringVector
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -19,11 +21,12 @@ import kotlin.math.sqrt
 /** Animaciones disponibles y duración de su fundido de entrada en segundos. */
 enum class Clip(val fade: Float) {
     IDLE_STREET(0.22f), RUN(0.20f), GUARD(0.20f), DEFENSE_SLIDE(0.20f),
-    TRIPLE_THREAT(0.18f), DRIBBLE_RUN(0.18f), DRIBBLE_LOW(0.18f), CROSSOVER(0.14f), STEP_BACK(0.14f), JAB(0.14f),
+    TRIPLE_THREAT(0.18f), SIZE_UP_IDLE(0.22f), DRIBBLE_WALK(0.20f), DRIBBLE_SPRINT(0.20f), DRIBBLE_LOW(0.18f),
+    CROSSOVER_FRONT(0.12f), BETWEEN_THE_LEGS(0.12f), BEHIND_THE_BACK(0.12f), HESI_PULL(0.14f), SPIN_MOVE(0.14f), STEP_BACK(0.14f), JAB(0.14f),
     GATHER(0.14f), PUMP_FAKE(0.14f), JUMP_SHOT(0.14f), FOLLOW_THROUGH(0.14f),
     LAYUP_FINGER_ROLL(0.16f), DOUBLE_CLUTCH(0.14f), DUNK_TOMAHAWK(0.16f), DUNK_TWO_HAND(0.16f), STANDING_HOOK(0.16f),
     ALLEY_CATCH(0.16f), BLOCK_JUMP(0.14f), STEAL_SWIPE(0.14f), HARD_FOUL(0.14f), STUMBLE(0.16f),
-    PASS(0.14f), PASS_FOLLOW(0.14f), HAND_OFF(0.16f), BOARD_PASS(0.14f), HUSTLE_DIVE(0.16f), KNOCKDOWN_FALL(0.16f)
+    PASS(0.14f), PASS_FOLLOW(0.14f), HAND_OFF(0.16f), BOARD_PASS(0.14f), HUSTLE_DIVE(0.16f), KNOCKDOWN_FALL(0.12f), GET_UP(0.10f), CELEBRATE(0.18f)
 }
 
 /** Lo que un clip necesita saber del jugador en este cuadro. */
@@ -232,9 +235,9 @@ class AnimationController(shape: BodyShape) {
     // ---------------------------------------------------------------- selección y fundido
 
     private fun select(session: GameSession, p: Player, hasBall: Boolean): Clip = when (p.move) {
-        Move.FALLEN -> Clip.KNOCKDOWN_FALL
+        Move.FALLEN -> if (p.moveTime < ClipLibrary.SLIDE_END) Clip.KNOCKDOWN_FALL else Clip.GET_UP
         Move.DIVE -> Clip.HUSTLE_DIVE
-        Move.GATHER -> if (p.attackingRim()) Clip.DRIBBLE_RUN else Clip.GATHER
+        Move.GATHER -> if (p.attackingRim()) Clip.DRIBBLE_SPRINT else Clip.GATHER
         Move.PUMP_FAKE -> Clip.PUMP_FAKE
         Move.JUMP_SHOT -> if (hasBall) Clip.JUMP_SHOT else Clip.FOLLOW_THROUGH
         Move.LAYUP -> if (hasBall || !p.grounded) Clip.LAYUP_FINGER_ROLL else Clip.FOLLOW_THROUGH
@@ -246,21 +249,35 @@ class AnimationController(shape: BodyShape) {
         Move.LOB -> Clip.BOARD_PASS
         Move.PASS -> if (hasBall) Clip.PASS else Clip.PASS_FOLLOW
         Move.HANDOFF -> Clip.HAND_OFF
-        Move.CROSSOVER -> Clip.CROSSOVER
+        Move.CROSSOVER -> when (p.dribble) {
+            Dribble.BETWEEN_THE_LEGS -> Clip.BETWEEN_THE_LEGS
+            Dribble.BEHIND_THE_BACK -> Clip.BEHIND_THE_BACK
+            else -> Clip.CROSSOVER_FRONT
+        }
+        Move.HESI -> Clip.HESI_PULL
+        Move.SPIN -> Clip.SPIN_MOVE
         Move.STEP_BACK -> Clip.STEP_BACK
         Move.JAB -> Clip.JAB
         Move.STEAL -> Clip.STEAL_SWIPE
         Move.FOUL -> Clip.HARD_FOUL
         Move.NONE -> when {
             p.slip > 0f || p.recovery > 0f -> Clip.STUMBLE
+            session.match.phase == Phase.SCORE_CELEBRATION && session.scorer === p -> Clip.CELEBRATE
             hasBall && !session.handler.dribbling -> Clip.TRIPLE_THREAT
-            hasBall -> if (p.input.body) Clip.DRIBBLE_LOW else Clip.DRIBBLE_RUN
+            hasBall -> if (p.input.body) Clip.DRIBBLE_LOW else pace(p.speed)
             ctx.follow < FOLLOW_TIME -> if (passed) Clip.PASS_FOLLOW else Clip.FOLLOW_THROUGH
             p.input.body -> Clip.DEFENSE_SLIDE
             session.handler.owner != null && session.handler.owner?.team != p.team -> Clip.GUARD
             p.speed > 0.4f -> Clip.RUN
             else -> Clip.IDLE_STREET
         }
+    }
+
+    /** Marchas del bote, con histéresis para no saltar de una a otra en el límite. */
+    private fun pace(speed: Float): Clip = when {
+        speed > if (clip == Clip.DRIBBLE_SPRINT) 3.0f else 3.5f -> Clip.DRIBBLE_SPRINT
+        speed > if (clip == Clip.SIZE_UP_IDLE) 0.7f else 0.4f -> Clip.DRIBBLE_WALK
+        else -> Clip.SIZE_UP_IDLE
     }
 
     private fun blend(dt: Float, next: Clip) {

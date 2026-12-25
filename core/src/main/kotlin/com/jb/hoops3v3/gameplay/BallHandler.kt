@@ -44,6 +44,7 @@ class BallHandler(private val world: PhysicsWorld) {
     private val ball get() = world.ball
     private val offset = Vector3()
     private val startOffset = Vector3()
+    private val startLocal = Vector3()
     private val ideal = Vector3()
     private val previous = Vector3()
     private val toward = Vector3()
@@ -59,7 +60,7 @@ class BallHandler(private val world: PhysicsWorld) {
     fun dribbleOffset(p: Player, out: Vector3): Vector3 {
         return out.setZero()
             .mulAdd(p.right, MathUtils.lerp(SIDE_OFFSET, 0.34f, shield) * p.handSide)
-            .mulAdd(p.forward, MathUtils.lerp(FRONT_OFFSET + 0.20f * pace(p), 0.40f, shield))
+            .mulAdd(p.forward, MathUtils.lerp(FRONT_OFFSET + 0.30f * pace(p), 0.40f, shield))
     }
 
     /** 0 parado, 1 en sprint: marca la altura, la fuerza y el ritmo del bote. */
@@ -108,7 +109,8 @@ class BallHandler(private val world: PhysicsWorld) {
     fun cross() {
         val p = owner ?: return
         startOffset.set(ball.pos).sub(p.pos)
-        p.handSide = -p.handSide
+        startLocal.set(startOffset.dot(p.right), startOffset.y, startOffset.dot(p.forward))
+        if (p.dribble != Dribble.SPIN_MOVE) p.handSide = -p.handSide
         state = BallState.CROSS
         stateTime = 0f
     }
@@ -224,6 +226,7 @@ class BallHandler(private val world: PhysicsWorld) {
         }
         ideal.setZero().mulAdd(p.forward, front).mulAdd(p.right, side)
         ideal.y = height
+        clearRim(p)
         toward.set(ideal).sub(offset).scl(1f - exp(-rate * dt))
         // Las manos recogen el balón a velocidad humana: nunca salta hasta ellas.
         toward.limit((if (p.move == Move.NONE) HAND_SPEED else GESTURE_SPEED) * dt)
@@ -307,12 +310,64 @@ class BallHandler(private val world: PhysicsWorld) {
 
     private fun stepCross(dt: Float, p: Player) {
         previous.set(ball.pos)
-        val u = MathUtils.clamp(stateTime / Player.BURST_TIME, 0f, 1f)
+        val u = MathUtils.clamp(stateTime / p.dribble.time, 0f, 1f)
+        if (p.dribble != Dribble.CROSSOVER_FRONT) {
+            carry(p, u)
+            ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
+            if (u >= 1f) enterHand()
+            return
+        }
         dribbleOffset(p, ideal)
         val y = MathUtils.lerp(startOffset.y, 0.62f, u) - 0.28f * sin(MathUtils.PI * u)
         placeAround(p, u * u * (3f - 2f * u), y)
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
         if (u >= 1f) enterHand()
+    }
+
+    /** Entre las piernas, por la espalda o pegado al cuerpo en el giro: camino en el marco del jugador, que puede rotar. */
+    private fun carry(p: Player, u: Float) {
+        dribbleOffset(p, ideal)
+        val endRight = ideal.dot(p.right)
+        val endFront = ideal.dot(p.forward)
+        val s = u * u * (3f - 2f * u)
+        val arch = 4f * s * (1f - s)
+        val right: Float
+        val front: Float
+        val y: Float
+        when (p.dribble) {
+            Dribble.BETWEEN_THE_LEGS -> {
+                right = MathUtils.lerp(startLocal.x, endRight, s)
+                front = MathUtils.lerp(startLocal.z, endFront, s) * (1f - arch) - 0.02f * arch
+                // Bota justo debajo de la cadera.
+                y = MathUtils.lerp(MathUtils.lerp(startLocal.y, 0.62f, s), Court.R_BALL + 0.02f, sqrt(arch).let { it * it * it })
+            }
+            Dribble.BEHIND_THE_BACK -> {
+                right = MathUtils.lerp(startLocal.x, endRight, s)
+                front = MathUtils.lerp(startLocal.z, endFront, s) * (1f - arch) - 0.36f * arch
+                y = MathUtils.lerp(startLocal.y, 0.68f, minOf(s * 3f, 1f)) - 0.08f * arch
+            }
+            else -> {
+                right = MathUtils.lerp(startLocal.x, 0.30f * p.handSide, minOf(s * 3f, 1f))
+                front = MathUtils.lerp(startLocal.z, 0.24f, minOf(s * 3f, 1f))
+                y = MathUtils.lerp(startLocal.y, 0.84f, minOf(s * 3f, 1f))
+            }
+        }
+        offset.setZero().mulAdd(p.right, right).mulAdd(p.forward, front)
+        // Si venía de muy arriba baja a la velocidad de un brazo, no de golpe.
+        val floor = max(Court.R_BALL, previous.y - CARRY_DROP * Court.DT)
+        ball.pos.set(p.pos.x + offset.x, (p.pos.y + y).coerceAtLeast(floor), p.pos.z + offset.z)
+    }
+
+    /** Bajo el aro el brazo rodea el hierro: nunca suelta el balón desde dentro del cilindro. */
+    private fun clearRim(p: Player) {
+        if (p.grounded || !p.shooting || p.move == Move.DUNK) return
+        val x = p.pos.x + ideal.x - Court.HOOP_X
+        val z = p.pos.z + ideal.z - Court.HOOP_Z
+        val r = sqrt(x * x + z * z)
+        if (r >= RIM_CLEARANCE) return
+        val k = if (r > 1e-3f) RIM_CLEARANCE / r - 1f else 0f
+        ideal.x += x * k
+        ideal.z += if (r > 1e-3f) z * k else RIM_CLEARANCE
     }
 
     companion object {
@@ -327,6 +382,8 @@ class BallHandler(private val world: PhysicsWorld) {
         private const val LAYUP_HEIGHT = 2.42f
         private const val HOOK_HEIGHT = 2.46f
         private const val SHIELD_RATE = 7f
+        private const val CARRY_DROP = 9f
+        private const val RIM_CLEARANCE = 0.52f
         private const val HAND_SPEED = 7f
         private const val GESTURE_SPEED = 13f
         private const val RETURN_TIME = 0.33f
