@@ -42,7 +42,7 @@ object PhoneTest {
     private const val MAX_DRAWS = 60
     private const val MAX_TRIANGLES = 90_000
 
-    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion, vivo, gltf, abuso, contacto. Vacío = todos. */
+    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion, vivo, gltf, mocap, abuso, contacto. Vacío = todos. */
     private var only = emptySet<String>()
 
     private fun wants(part: String) = only.isEmpty() || part in only
@@ -90,6 +90,7 @@ object PhoneTest {
                 try {
                     if (wants("reglas")) RulesTest(failures).run()
                     if (wants("gltf")) GltfAssetTest(failures).run()
+                    if (wants("mocap")) MocapTest(failures).run()
                     if (wants("abuso")) AntiExploitTest(failures).run()
                     if (wants("defensa")) DefenseTest(failures).run()
                     journey()
@@ -529,6 +530,10 @@ object PhoneTest {
         val moves = IntArray(Move.entries.size)
         var live = 0
         var rivalPasses = 0
+        var bodies = 0
+        var captured = 0
+        @Suppress("UNCHECKED_CAST")
+        val cast = world.javaClass.getDeclaredField("cast").also { it.isAccessible = true }.get(world) as Array<com.jb.hoops3v3.render.GltfCharacter?>
         var rivalPass = false
         var loose = 0
         val was = Array(session.players.size) { Move.NONE }
@@ -539,6 +544,10 @@ object PhoneTest {
             simulated += 16_666_667L
             audit.after(1f / 60f)
             if (session.match.phase == Phase.LIVE_PLAY) live++
+            for (c in cast) if (c != null) {
+                bodies++
+                if (c.animator.captured) captured++
+            }
             for (p in session.players) {
                 if (p.move != was[p.index]) moves[p.move.ordinal]++
                 was[p.index] = p.move
@@ -619,6 +628,8 @@ object PhoneTest {
 
         println("Pausas con pérdida de contexto: $hidden, faltas pitadas ${session.players.sumOf { it.fouls }}")
         println(plays)
+        println("Cuerpos movidos por captura en el 3v3: ${100 * captured / maxOf(bodies, 1)} %")
+        if (captured * 100 < bodies * 75) failures.add("La captura solo mueve $captured de $bodies cuerpos")
         println("Saques táctiles tras canasta: $served/4, control siempre en el receptor")
         println(
             "3v3 táctil: $live cuadros en juego, ${session.passes.completed} pases, $rivalPasses pases rivales, ${moves[Move.CROSSOVER.ordinal]} crossovers, " +
@@ -683,7 +694,7 @@ object PhoneTest {
     /** Shammgod, mate, tapón y robo provocados con el joystick y los botones en pleno 3v3. */
     private fun highlights(session: GameSession, advance: (String) -> Unit, tap: (Vector2, Int) -> Unit): String {
         val pad = game.controls
-        val names = arrayOf("shammgod", "mate", "tapón", "robo")
+        val names = arrayOf("shammgod", "mate", "tapón", "robo", "ajuste")
         val done = IntArray(names.size)
         val rival = session.players[GameSession.TEAM]
         for (kind in names.indices) for (attempt in 0 until 8) {
@@ -699,7 +710,19 @@ object PhoneTest {
             for (p in session.players) p.place(-6.5f + 2.6f * p.index, 10.4f)
             val me = session.players[0]
             session.takeControl(me)
-            if (kind < 2) {
+            if (kind == 4) {
+                attack(session, me, 0f, 4.2f)
+                session.match.onSecured(me)
+                down(pad.actionCenter, 1)
+                var left = 60
+                while ((me.grounded || me.airTime < 0.14f) && left-- > 0) advance(step)
+                down(pad.feintCenter, 2)
+                repeat(3) { advance(step) }
+                up(pad.feintCenter, 2)
+                if (me.clutched && me.move == Move.CLUTCH) done[kind]++
+                up(pad.actionCenter, 1)
+                repeat(40) { advance(step) }
+            } else if (kind < 2) {
                 attack(session, me, 0.3f, if (kind == 0) 9f else 7f)
                 session.match.onSecured(me)
                 session.handler.enterHand()

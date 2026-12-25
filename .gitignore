@@ -10,3 +10,4 @@ local.properties
 # Generado por :android:copyAndroidNatives
 android/libs/
 __pycache__/
+tools/mocap/raw/

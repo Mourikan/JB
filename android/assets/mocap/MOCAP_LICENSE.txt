@@ -1,0 +1,223 @@
+MOTION CAPTURE DATA - SOURCES AND LICENSE
+=========================================
+
+All clips in compiled/ come from real human motion capture recorded at 120 FPS by the
+Carnegie Mellon University Graphics Lab, http://mocap.cs.cmu.edu
+BVH conversion by Bruce Hahne (cgspeed.com), mirrored at https://github.com/una-dinosauria/cmu-mocap
+
+Usage rights, as stated by CMU and quoted in the READMEFIRST.txt of the BVH release:
+
+  "Use this data! This data is free for use in research and commercial projects worldwide.
+   If you publish results obtained using this data, we would appreciate it if you would send the
+   citation to your published paper to jkh+mocap@cs.cmu.edu, and also would add this text to your
+   acknowledgments section: The data used in this project was obtained from mocap.cs.cmu.edu.
+   The database was created with funding from NSF EIA-0196217."
+
+  "CMU places no restrictions on the use of the original dataset, and I (Bruce) place no
+   additional restrictions on the use of this particular BVH conversion."
+
+Acknowledgment: The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+
+Changes made here (tools/mocap/mocap_retarget.py): retargeted to the game skeleton, resampled to
+30 FPS and packed. No proprietary game assets are used.
+
+Clip     Captured  Compiled  Description / URL / SHA-256 of the source file
+06_01      494 f    124 f    walk
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_01.bvh
+         fa33f300eea425b5cab5deeafbfbcc7ee26112dec6b2b7c4f3f655d80063f596
+06_02      721 f    181 f    basketball - forward dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_02.bvh
+         eee115a4d646fe07caa23807d5d42d59d0a9d018f989c67bdc1a294cf0d04812
+06_03      527 f    132 f    basketball - forward dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_03.bvh
+         927a5b26d33227f5a0ae9e63af29e8ba9ea108f35cdc8c7b7c6f3b08c810356b
+06_04      396 f     99 f    basketball - forward dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_04.bvh
+         eca1e30887a9c5233a00b98a2076d89e1912df0ae07c54f9829c658adce56082
+06_05      385 f     97 f    basketball - forward dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_05.bvh
+         b86f267598a970a88014f5c03a63be16cceab159a0d1a86d2330b0dd35c65b91
+06_06      402 f    101 f    basketball - backward dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_06.bvh
+         dcceaf3cc365ff4b64ce5cc87b13af1f212384325ae4592a6ba707bf4d799024
+06_07      576 f    144 f    basketball - backward dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_07.bvh
+         72bf88c4ba67c7d3076ecd95af61c1fe6d2a461fb0969d71b18fa76dff605000
+06_08      342 f     86 f    basketball - sideways dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_08.bvh
+         ab4fc21dcac6ba4f313e116248d901a7f61cfe09892b865a0d365eeaeabc4f0d
+06_09      301 f     76 f    basketball - sideways dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_09.bvh
+         9d775a21a02beda083ceb2911030fa603eed55ea31785a53eca6ca6060d5154a
+06_10     1113 f    279 f    basketball - forward dribble, 90-degree left turns
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_10.bvh
+         f200ef89a69a795dcb21ef27cd5fdb2aad793b9b62a1b5e6aaf591466f092095
+06_11     1146 f    287 f    basketball - forward dribble, 90-degree right turns
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_11.bvh
+         c51be61d58998d2f6414206915a8feb81111423a1fe69eb210c33db72ce82808
+06_12     1222 f    306 f    basketball - forward dribble, right turns, crossover dribble
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_12.bvh
+         f5741499f6353d99dda378d4b4bce1c19715652860e5e42d236e5e1d4f54114f
+06_13     4905 f   1227 f    basketball - low, fast free style dribble, dribble through legs
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_13.bvh
+         84da9e6e6f3094984b65214a8c5aa5143402365779a09401fcb6d8aae93fa33d
+06_14      479 f    120 f    basketball - crossover dribble, shoot
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_14.bvh
+         76d42138b69cbb1d00aa5ec2d8f219943b9290522d4d2c9170db138863bf38cd
+06_15      545 f    137 f    basketball - dribble, shoot
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/006/06_15.bvh
+         b0132f43db552d83bbe1eccc2aa2a19fba4f5b473c6e4630e1f2226173c1f31c
+09_12     1918 f    480 f    navigate - walk forward, backward, sideways
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/009/09_12.bvh
+         1e1f2d1468fba783cedf4c42a6de60d5113e891a91566b6da1d77c5a1a3a2238
+16_08      239 f     60 f    run/jog, sudden stop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_08.bvh
+         63cf40ddd89cbe348d8a155d40ed4c1a8b77947a6e57b12bc07dcf556a3b2ed0
+16_33      285 f     72 f    slow walk, stop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_33.bvh
+         e4600cd3ab9bc61ce24d15fd40d07bcd1e8782c0bccc5899a4e8bdc12c97d240
+16_35      162 f     41 f    run/jog
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_35.bvh
+         d20d54a9ccebd7aaf4aa6c4d7662c4905d47009401895de216a914edecf287be
+16_36      189 f     48 f    run/jog
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_36.bvh
+         bc99c89352df21f9fed601b4529f430e364c174b6e87527144b6143e04005caf
+16_41      160 f     40 f    run/jog, 90-degree left turn
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_41.bvh
+         4a41df6f5c06ae6c5562f8d427c01cb6b73ccc6a6c4afcfe96750a18eb356bf8
+16_43      210 f     53 f    run/jog, 90-degree right turn
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_43.bvh
+         dd4efb8fe3df03f5a8b76a4d7b78e1f6ddc017dabe63c18d879032450b171fae
+16_57      268 f     67 f    run/jog, sudden stop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/016/16_57.bvh
+         b400e99a6acc63ccf04434a678c82673ad58f93f87bdaac87303c2dc2f775afc
+35_17      167 f     42 f    run/jog
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/035/35_17.bvh
+         50c6469efea1edbba0f7acd46b1fa72e0b74b78e1698aa1b441990bd2a78d730
+40_10     2400 f    600 f    wait for bus
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/040/40_10.bvh
+         bae07b3e33b646f7b6cc14af8b041bf7e126e4b15c6802cf32dbb484a0fe2ec1
+102_01     277 f     70 f    basketball - RightWideTurn
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_01.bvh
+         00c863d8a9d1a950616d9f99036182a1f0e999eb72067ead990988f43acf63a3
+102_02     174 f     44 f    basketball - LeftWideTurn
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_02.bvh
+         ec5276eff6350e02e0e6fa4a39e65d80f36ffb490a2898e75f113df23c1c149e
+102_03     152 f     38 f    basketball - SuperTightLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_03.bvh
+         7c5969d5ac31359600d7cead5bac817177fd0f04d2bace533446886d1fba6681
+102_04     167 f     42 f    basketball - SuperTightRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_04.bvh
+         d407473f6dd634c18b11f67a3b6c375223de07ca52332ba33956b9c8912ef7c8
+102_06     141 f     36 f    basketball - RunningWideRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_06.bvh
+         5833bba0f6c89efd74c7d212ebd4480d240680b7197793818eeacda291435568
+102_08     140 f     35 f    basketball - RunningTighterRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_08.bvh
+         0eab85379aa1fc1b2b638f8400755b2d416e8bde43322e335db8f7e4b9a2bcf4
+102_11     174 f     44 f    basketball - OffensiveMoveSpinLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_11.bvh
+         7aebb0abe9f64efebc1afafa5a5c97f184e886bfaa5f9e8c42aaa4407615bb2d
+102_12     171 f     43 f    basketball - OffensiveMoveSpinLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_12.bvh
+         dedcfadee356ee4b64359ae8222fceef7236ca373366fafed43c6269239975e4
+102_13     152 f     38 f    basketball - OffensiveMoveGoRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_13.bvh
+         a736fd38540141691b3be4403d2773942fe95a82cda95988606d373cee2cf2d7
+102_14     196 f     49 f    basketball - OffensiveMoveGoLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_14.bvh
+         b89cfcebc95776b78d9d2677142bfec6fd5599a8ae88fb68135714b7df435da3
+102_15     179 f     45 f    basketball - OffensiveMoveSpinRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_15.bvh
+         6607c6c3577ae44bbe3dc5d651762a74dec4ddf4c9c92a43cb3352c7250212b2
+102_16     213 f     54 f    basketball - WalkEvasiveLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_16.bvh
+         8e49c148887711b21c33fcebd1cf98eaa2d2d370ee7a87b937ee9147dcabf806
+102_17     176 f     44 f    basketball - WalkEvasiveRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_17.bvh
+         a637da9043496b482d947e32886b2ebc798f584e1c782d3cebe6b1a7caf2847d
+102_18     230 f     58 f    basketball - FeintLeftMoveRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_18.bvh
+         1f91326f68633e14257ea0b88d0570d618964f56b653406f246b9bdc70f6568d
+102_19     226 f     57 f    basketball - FeintRightMoveLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_19.bvh
+         761e135f22fa428962a7e57f63ac03caf33443493bf26fff9e4952c084e2d4fd
+102_20     606 f    152 f    basketball - FakeShotBreakRight
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_20.bvh
+         0e5d11f2802851d75f15b1590d3d33bfaab2808e5ae16706f466b8e8b6ddff1e
+102_21     519 f    130 f    basketball - FakeShotBreakLeft
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_21.bvh
+         e2d03f09172680803241c15ce59a78f0f2e786f2b0b9218fb3bc2d87155625d6
+102_22     246 f     62 f    basketball - DefensiveStraightNoStop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_22.bvh
+         95b5e412ce55e1d729233ac2f1d0f265cfefee083c1d2dfd99bddef490bdf853
+102_23     356 f     89 f    basketball - DefensiveStraightWithStop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_23.bvh
+         cc4a64b95041ad4c697a85cb33002f3444ac9b4decaf66bbfe28db7a335c9a42
+102_24     326 f     82 f    basketball - DefensiveRightStopToStop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_24.bvh
+         810fcba67fbf159bd98ac19335662345d1fd75e82f4ee4b1bc13381d2746bd7c
+102_25     296 f     74 f    basketball - DefensiveLeftStopToStop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_25.bvh
+         86d5a52ed2d6b520ddd38a76c962e39d66045f56d2d6bf352bc943485d23d9b8
+102_26     448 f    112 f    basketball - DefensiveMoveZigZag
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_26.bvh
+         4513edcaf32f200e55501a56f04967704b7a4f5d5493171b05f4b31c677b7f88
+102_27     171 f     43 f    basketball - DefensiveMoveSideToSide
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_27.bvh
+         e290d70ef33f028502ef057bcc0c9f84357a8ce9d923bf0b8bb211ce59300134
+102_28     703 f    176 f    basketball - DefensiveMoveSideToSide
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_28.bvh
+         455ccef9efad173482ddb66ea622cc5f089269107bf1e1b3573fe164f367480d
+102_29     798 f    200 f    basketball - Pivoting
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_29.bvh
+         a97e6fd79ac0a4e69a9abc4986ce9cbef95a60a80e820318a5b8adf696d7471e
+102_30     214 f     54 f    basketball - StraightDriveFromStop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_30.bvh
+         611bd4b9fe9a021d155e31556c7f0a5da25d1f2aa39837df38650a3acec907b2
+102_31     229 f     58 f    basketball - RightDrive (left then right)
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_31.bvh
+         dbe34bd6f79e97f04c835fa13b811dab72ea850c20592852f8d57280e449928f
+102_32     305 f     77 f    basketball - LeftDrive (right then left)
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_32.bvh
+         e1005c27caac858130b1f3a130f51a8a5aa00f0946a82aaa45f9d77fbf4c3fb9
+102_33     220 f     55 f    basketball - RightTightTurn
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/102/102_33.bvh
+         d37077bfe46a12ef0db49ac4ca093bfcac29ae17384d057f75fe2e7b9a437976
+124_05     789 f    198 f    Basketball Jump Shot
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/124/124_05.bvh
+         4e240edfadeae9f0b611f91dd318e0336d3143e921d28873c8b04066c2b75f9f
+124_06     694 f    174 f    Basketball Lay Up
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/124/124_06.bvh
+         b9fa361ee09e541b3206813a585722363321da01619da3f84b26ff793590eaa7
+127_03     332 f     83 f    Run
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_03.bvh
+         345910174422668dfc6785a43f233b7aa4db9ad78ea277eaa53ca7855c3c80c6
+127_04     446 f    112 f    Walk to Run
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_04.bvh
+         b33d3440caa994fcb82143b18114cd5118a0a581322fa511db6eaf47e59f7ae1
+127_05     387 f     97 f    Run to Quick Stop
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_05.bvh
+         302c1681bb27966fd389b567c4403ec2cbae874b5d5017ff0116a7a4955a89ea
+127_06     173 f     44 f    Run
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_06.bvh
+         593b94f246912ad5fd488bd6a9753c04844f4010c3ac83152e2925fc10214c80
+127_13     185 f     47 f    Run Side Step Left
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_13.bvh
+         77bcfc6720553045d9461ab2d75eef5a6b6db090979f4a5662a3b62038f1b75a
+127_14     151 f     38 f    Run Side Step Right
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_14.bvh
+         5f6efe6324e387f9adad53ee12e28c604f46e91bb0dcc44570f9086714117b0c
+127_15     163 f     41 f    Run Turn Left
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_15.bvh
+         6f8f4bbafe823f15e7d9e8719f49712c12adb6eb7c1815fd26eaee5d0f20a6d7
+127_16     258 f     65 f    Run Turn Right
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_16.bvh
+         494d9c9fcdbdbd087aebe2398aa252dc89591824b720a42def8d4661e3a6d4b9
+127_17     381 f     96 f    Run Stop Run
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_17.bvh
+         5014cb1d4992f277bc60a1ff79112c4ef4a733730aa0e5d852d88a355aa7a795
+127_19     440 f    110 f    Run Quick Stop Run
+         https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/127/127_19.bvh
+         2c2a74268738afec8500d2f163785c804b5adb65bc4da108ba442ad82350c32d

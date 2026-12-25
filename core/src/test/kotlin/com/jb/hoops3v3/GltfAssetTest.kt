@@ -163,7 +163,7 @@ class GltfAssetTest(private val failures: MutableList<String>) {
                 for (side in 0..1) {
                     anim.joint3d(Bone.FEET[side], foot)
                     val stands = anim.stands(side)
-                    if (p.grounded && !p.prone && anim.legsWeight < 0.02f && anim.baked.gait && p.speed > 0.5f) {
+                    if (p.grounded && !p.prone && anim.legsWeight < 0.02f && anim.captured && p.speed > 0.5f) {
                         strides++
                         if (stands && stood[p.index][side]) {
                             val dx = foot.x - before[p.index][side].x
