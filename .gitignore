@@ -9,3 +9,4 @@ local.properties
 .DS_Store
 # Generado por :android:copyAndroidNatives
 android/libs/
+__pycache__/
