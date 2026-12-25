@@ -88,6 +88,34 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
         return nearest
     }
 
+    /** Compañero al que [p] está entregando o pasando el balón en este gesto. */
+    fun receiverOf(p: Player): Player? = when {
+        !session.hasBall(p) -> null
+        p.move == Move.PASS -> session.players[receiver]
+        p.move == Move.HANDOFF -> handOff?.let { session.players[it.to] }
+        else -> null
+    }
+
+    /**
+     * Punto al que debe acudir [p] para recibir, en [out]. El usuario ya lo maneja mientras el balón viaja: el stick solo
+     * matiza la carrera hacia el encuentro.
+     */
+    fun meeting(p: Player, out: Vector3): Boolean {
+        val ball = world.ball
+        val event = active
+        when {
+            handOff?.to == p.index -> out.set(ball.pos)
+            event != null && event.to == p.index ->
+                if (event.arrival - event.time > 0.05f) out.set(event.target) else out.set(ball.pos).mulAdd(ball.vel, 0.12f)
+            else -> {
+                val owner = session.handler.owner ?: return false
+                if (receiverOf(owner) !== p) return false
+                out.set(p.pos)
+            }
+        }
+        return true
+    }
+
     /** Por debajo de 1.9 m nunca hay pase aéreo: siempre entrega en mano. */
     fun request(from: Player, to: Player): Boolean {
         if (!session.hasBall(from) || !to.available || to.team != from.team || handOff != null) return false

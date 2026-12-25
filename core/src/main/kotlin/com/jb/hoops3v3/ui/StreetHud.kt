@@ -2,10 +2,13 @@ package com.jb.hoops3v3.ui
 
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.Vector2
+import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.PassSystem
 import com.jb.hoops3v3.gameplay.Phase
+import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.gameplay.Tone
 import com.jb.hoops3v3.input.TouchControls
 import com.jb.hoops3v3.render.Palette
@@ -112,10 +115,12 @@ class StreetHud(private val ui: UiCanvas) {
         }
 
         val me = session.controlled ?: return
-        val attacking = session.hasBall(me)
+        val mine = session.hasBall(me)
+        val attacking = c.attacking
         val busy = me.recovery > 0f || me.prone
         // La acción concreta que saldrá del botón principal va en pequeño bajo su nombre.
         val detail = when {
+            attacking && !mine -> "AL RECIBIR"
             attacking -> when (session.shotKind(me)) {
                 Move.DUNK -> "CLAVADA"
                 Move.LAYUP -> "DEJADA"
@@ -127,30 +132,38 @@ class StreetHud(private val ui: UiCanvas) {
             session.fouls.victimFor(me) != null -> "MANTÉN: FALTA"
             else -> "TAPÓN"
         }
-        button(c.primaryCenter, c.primaryRadius, if (attacking) "TIRO" else "SALTO", detail, 34f * k, Palette.CORAL, Palette.IVORY, c.primaryPressed, busy)
+        button(c.actionCenter, c.actionRadius, if (attacking) "TIRO" else "SALTO", detail, 30f * k, Palette.CORAL, Palette.IVORY, c.actionPressed, busy)
         // Barrido que avisa de que mantener pulsado será falta dura.
         if (me.guardPress >= 0f) {
             ui.ring(
-                c.primaryCenter.x, c.primaryCenter.y, c.primaryRadius + 15f * k, 8f * k, Palette.BAD, 1f, 0.25f,
+                c.actionCenter.x, c.actionCenter.y, c.actionRadius + 15f * k, 8f * k, Palette.BAD, 1f, 0.25f,
                 (me.guardPress / FoulSystem.HOLD_TIME).coerceIn(0.02f, 1f)
             )
         }
-        val small = c.secondaryRadius
-        val mateHasIt = session.handler.owner.let { it != null && it !== me && it.team == 0 }
-        button(c.secondaryCenter, small, if (attacking) "FINTA" else "ROBO", "", 23f * k, Palette.INK, Palette.IVORY, c.secondaryPressed, busy)
-        button(c.bodyCenter, small, if (attacking) "CUERPO" else "MARCA", "", 22f * k, Palette.INK, Palette.IVORY, c.bodyPressed, false)
-        val pass = if (attacking) "PASE" else if (mateHasIt) "PIDE" else "CAMBIO"
-        button(c.passCenter, small, pass, "", 23f * k, Palette.SUN_YELLOW, Palette.INK, c.passPressed, false)
-        if (attacking) button(c.boardCenter, small, "TABLERO", "", 21f * k, Palette.IVORY, Palette.INK, c.boardPressed, !session.aerial.canLob(me))
+        if (attacking) button(c.anchorCenter, c.anchorRadius, "PASE", passDetail(session, me, mine), 38f * k, Palette.SUN_YELLOW, Palette.INK, c.anchorPressed, !mine)
+        else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.anchorPressed, me.prone)
+        val small = c.satelliteRadius
+        button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed, busy || attacking && !mine)
+        if (c.boardVisible || c.boardPressed) button(c.boardCenter, small, "TABLERO", "", 20f * k, Palette.IVORY, Palette.INK, c.boardPressed, false)
     }
 
-    /** Pulsado: se hunde, se aclara y suelta un halo que no tapa el dedo. */
+    private fun passDetail(session: GameSession, me: Player, mine: Boolean): String {
+        val target = (if (mine) session.passes.targetFor(me) else null) ?: return ""
+        return if (target.distanceTo(me) < PassSystem.HAND_OFF_RANGE) "EN MANO" else "TENSO"
+    }
+
+    private fun guardDetail(session: GameSession) = if (session.handler.state == BallState.LOOSE) "REBOTE" else "MANTÉN"
+
+    /** Pulsado: se hunde, se aclara y suelta un doble halo que no tapa el dedo. */
     private fun button(
         at: Vector2, radius: Float, label: String, detail: String, size: Float, base: Color, ink: Color, pressed: Boolean, disabled: Boolean
     ) {
         val r = if (pressed) radius * 0.92f else radius
         val alpha = if (disabled) 0.26f else if (pressed) 1f else if (base === Palette.INK) 0.50f else 0.80f
-        if (pressed) ui.ring(at.x, at.y, radius * 1.24f, radius * 0.14f, Palette.IVORY, 0.55f)
+        if (pressed) {
+            ui.ring(at.x, at.y, radius * 1.22f, radius * 0.12f, Palette.IVORY, 0.60f)
+            ui.ring(at.x, at.y, radius * 1.40f, radius * 0.16f, base, 0.35f)
+        }
         ui.circle(at.x, at.y, r, if (pressed) pressedInk.set(base).lerp(Color.WHITE, 0.28f) else base, alpha)
         ui.ring(at.x, at.y, r + 4f, 4f, Palette.IVORY, if (pressed) 1f else if (disabled) 0.30f else 0.70f)
         val shown = if (disabled) 0.5f else 1f
@@ -172,5 +185,6 @@ class StreetHud(private val ui: UiCanvas) {
 
     private companion object {
         const val MESSAGE_TIME = 1.25f
+        val GUARD_BLUE = Color(0.16f, 0.42f, 0.78f, 1f)
     }
 }

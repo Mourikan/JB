@@ -484,7 +484,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
 
     private fun drive(b: Brain, d: Float, gap: Float, guarded: Boolean, hoopX: Float, hoopZ: Float, fx: Float, fz: Float) {
         val me = b.me
-        if (!b.lobChecked && session.aerial.canLob(me)) {
+        if (!b.lobChecked && session.aerial.canLob(me) && (session.aerial.laneOpen(me) || session.aerial.cutterFor(me) != null)) {
             b.lobChecked = true
             if (chance(if (session.aerial.cutterFor(me) != null) 0.55f else 0.10f)) {
                 session.pressLob(me)
@@ -857,7 +857,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             } else boxOut(b)
             return
         }
-        if (session.hustle.available(me) && (session.hustle.leaving() || rivalCloser(me)) && chance(DIVE_RATE * dt)) {
+        if (session.hustle.available(me) && session.hustle.leaving() && chance(DIVE_RATE * dt)) {
             session.pressPrimary(me)
             return
         }
@@ -945,12 +945,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         }
     }
 
-    private fun rivalCloser(me: Player): Boolean {
-        val ball = session.world.ball.pos
-        val mine = flat(me, ball.x, ball.z)
-        return players.any { it.team != me.team && it.available && flat(it, ball.x, ball.z) < mine }
-    }
-
     // ---------------------------------------------------------------- movimiento
 
     private fun stop(me: Player) {
@@ -1034,6 +1028,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val FAKE_HOLD = 0.10f
         private const val PASS_PERIOD = 0.22f
         private const val CUT_TIME = 1.5f
-        private const val DIVE_RATE = 6f
+        private const val DIVE_RATE = 4f
     }
 }

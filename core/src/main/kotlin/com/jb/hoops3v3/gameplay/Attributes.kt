@@ -13,7 +13,7 @@ class Attributes(val shot: Int = 3, val handle: Int = 3, val jump: Int = 3, val 
     /** Multiplica la velocidad vertical de despegue. */
     val spring: Float get() = 0.97f + 0.01f * jump
 
-    /** Multiplica el impacto necesario para acabar en el suelo. */
+    /** Peso relativo en los choques de cuerpos. */
     val balance: Float get() = 0.79f + 0.07f * defense
 
     /** Multiplica velocidad y tracción en postura defensiva. */

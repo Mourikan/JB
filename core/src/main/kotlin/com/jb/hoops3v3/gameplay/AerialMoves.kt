@@ -71,35 +71,15 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
     fun clutch(p: Player, foe: Player): Boolean {
         if (p.grounded || p.clutched || !p.shooting) return false
         if (p.airTime < 0.04f || p.airTime > 2f * p.apexTime - CLUTCH_MIN_REMAINING) return false
-        val fromDunk = p.move == Move.DUNK || p.move == Move.LAYUP
         val optimal = max(p.airTime + CLUTCH_DELAY, p.apexTime + 0.10f)
         p.beginClutch(minOf(optimal, 2f * p.apexTime - 0.14f), sideAwayFrom(p, foe))
-        if (fromDunk) dodge(p) else {
-            // En el tiro en suspensión el cuerpo se desplaza hacia el lado libre.
-            p.vel.mulAdd(p.right, p.clutchSide * JUMPER_DODGE_SPEED)
-        }
+        // En el aire no hay de dónde empujarse: el cuerpo sigue su inercia y solo el brazo aparta el balón.
         return true
     }
 
     private fun sideAwayFrom(p: Player, foe: Player): Float {
         val lateral = (foe.pos.x - p.pos.x) * p.right.x + (foe.pos.z - p.pos.z) * p.right.z
         return if (lateral > 0f) -1f else 1f
-    }
-
-    /** Sale de la vertical del aro hacia el costado libre, con un cambio de velocidad acotado. */
-    private fun dodge(p: Player) {
-        val rx = p.pos.x - Court.HOOP_X
-        val rz = max(p.pos.z - Court.HOOP_Z, 0.15f)
-        val r = sqrt(rx * rx + rz * rz)
-        val gx = Court.HOOP_X + rx / r * 0.75f + p.right.x * p.clutchSide * 0.55f
-        val gz = Court.HOOP_Z + rz / r * 0.75f + p.right.z * p.clutchSide * 0.55f
-        val t = max(p.optimalAir - p.airTime, 0.1f)
-        val dvx = (gx - p.pos.x) / t - p.vel.x
-        val dvz = (gz - p.pos.z) / t - p.vel.z
-        val dv = sqrt(dvx * dvx + dvz * dvz)
-        val k = if (dv > CLUTCH_DODGE_SPEED) CLUTCH_DODGE_SPEED / dv else 1f
-        p.vel.x += dvx * k
-        p.vel.z += dvz * k
     }
 
     // ---------------------------------------------------------------- pase al tablero
@@ -110,7 +90,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
             (it.vel.x * -it.pos.x + it.vel.z * (Court.HOOP_Z - it.pos.z)) > 1.2f * it.hoopDistance
     }
 
-    /** Atacando hacia la pintura, a la distancia justa y con el carril abierto o un compañero cortando. */
+    /** Atacando hacia la pintura entre 2.6 y 5.8 m del aro: la zona en la que existe el botón TABLERO. */
     fun canLob(p: Player): Boolean {
         if (!session.hasBall(p) || !p.balanced || lob != null || session.match.mustClear) return false
         if (session.match.phase != Phase.LIVE) return false
@@ -119,9 +99,14 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         val dz = Court.HOOP_Z - p.pos.z
         val d = sqrt(dx * dx + dz * dz)
         if (d !in LOB_MIN..LOB_MAX || -dz / d < 0.35f) return false
-        if (cutterFor(p) != null) return true
-        if (p.vel.x * dx + p.vel.z * dz < LOB_MIN_SPEED * d) return false
-        // Carril: nadie entre el atacante y el aro.
+        return p.vel.x * dx + p.vel.z * dz > LOB_MIN_SPEED * d
+    }
+
+    /** Carril sin nadie entre [p] y el aro. */
+    fun laneOpen(p: Player): Boolean {
+        val dx = Court.HOOP_X - p.pos.x
+        val dz = Court.HOOP_Z - p.pos.z
+        val d = max(sqrt(dx * dx + dz * dz), 0.01f)
         for (foe in session.players) {
             if (foe.team == p.team || !foe.available) continue
             val fx = foe.pos.x - p.pos.x
@@ -174,6 +159,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         b.omega.set(world.ball.omega)
         var best = Float.MAX_VALUE
         val steps = (OOP_LATEST / Court.DT).toInt()
+        val fastest = leapSpeed(p)
         for (i in 1..steps) {
             probe.stepProbe(Court.DT, withRim = true)
             val t = i * Court.DT
@@ -185,7 +171,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
             val travel = max(0f, d - 0.32f)
             val speed = travel / t
             val handY = Player.HAND_REACH_Y + Player.DUNK_JUMP_SPEED * p.attributes.spring * t - 0.5f * Court.GRAVITY * t * t
-            val cost = abs(b.pos.y - handY) + max(0f, speed - OOP_SPEED) * 0.4f
+            val cost = abs(b.pos.y - handY) + max(0f, speed - fastest) * 0.4f
             if (cost < best) {
                 best = cost
                 planTime = t
@@ -197,12 +183,16 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         return best < Float.MAX_VALUE
     }
 
+    /** Velocidad horizontal con la que puede despegar: la que trae más la última zancada. */
+    private fun leapSpeed(p: Player) = MathUtils.clamp(p.speed + Player.LAST_STRIDE, 2.4f, Player.MAX_SPEED)
+
     /** TIRO sin balón durante la ventana: despega en carrera hacia el balón. */
     fun tryOop(p: Player): Boolean {
         val event = lob ?: return false
         if (session.players[event.throwerId].team != p.team || !forecast(p)) return false
         val speed = sqrt(planX * planX + planZ * planZ)
-        val k = if (speed > OOP_SPEED) OOP_SPEED / speed else 1f
+        val fastest = leapSpeed(p)
+        val k = if (speed > fastest) fastest / speed else 1f
         p.jumpToCatch(planX * k, planZ * k)
         return true
     }
@@ -221,7 +211,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
 
     companion object {
         const val LOB_GESTURE = 0.15f
-        private const val LOB_MIN = 2.8f
+        private const val LOB_MIN = 2.6f
         private const val LOB_MAX = 5.8f
         private const val LOB_MIN_SPEED = 1.5f
         private const val LANE_WIDTH = 0.75f
@@ -233,11 +223,8 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         private const val OOP_RANGE = 3.8f
         private const val OOP_EARLIEST = 0.10f
         private const val OOP_LATEST = 0.48f
-        private const val OOP_SPEED = 6.0f
         private const val CLUTCH_DELAY = 0.24f
         private const val CLUTCH_MIN_REMAINING = 0.38f
-        private const val JUMPER_DODGE_SPEED = 1.35f
-        private const val CLUTCH_DODGE_SPEED = 3.0f
 
         /** La ventana verde del tiro rectificado es más estrecha. */
         const val CLUTCH_DIFFICULTY = 1.35f

@@ -110,8 +110,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
                 world.rig.toWorld(controls.stick, move)
                 it.input.moveX = move.x
                 it.input.moveZ = move.y
-                it.input.body = controls.bodyPressed
-                it.input.lock = controls.bodyPressed
+                controls.apply(it)
             }
         }
         session.update(dt)

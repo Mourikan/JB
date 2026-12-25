@@ -4,38 +4,42 @@ import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.sqrt
 
-/** Desequilibrios: decide a partir del impacto real si un jugador acaba en el asfalto. */
-class KnockdownSystem(private val session: GameSession) {
+/** Únicas razones por las que un jugador puede acabar en el asfalto. */
+enum class FallCause { HARD_FOUL, AERIAL_COLLISION, ANKLE_BREAKER }
 
-    /**
-     * Impacto recibido en m/s de velocidad de choque ya repartida por peso.
-     * Devuelve verdadero si [p] cae hacia (dirX, dirZ).
-     */
-    fun impact(p: Player, speed: Float, dirX: Float, dirZ: Float): Boolean {
-        if (p.prone || speed < threshold(p)) return false
-        fall(p, dirX, dirZ, speed * 0.55f)
+/** Caídas. Correr, frenar, girar, rozarse o chocar de pie nunca derriba a nadie: solo los tres casos de [FallCause]. */
+class KnockdownSystem(private val session: GameSession) {
+    /** Caídas por causa desde el inicio (telemetría de las pruebas). */
+    val falls = IntArray(FallCause.entries.size)
+
+    /** Falta dura señalada: el atacante cae hacia (dirX, dirZ). */
+    fun hardFoul(victim: Player, dirX: Float, dirZ: Float) = fall(victim, dirX, dirZ, FOUL_PUSH, FallCause.HARD_FOUL)
+
+    /** Choque de dos rivales en pleno salto, con (nx, nz) de [a] hacia [b] e [impact] la velocidad a la que se encuentran. Devuelve verdadero si caen. */
+    fun aerialCollision(a: Player, b: Player, nx: Float, nz: Float, impact: Float): Boolean {
+        if (a.grounded || b.grounded || impact <= AERIAL_LIMIT) return false
+        fall(a, -nx, -nz, 0f, FallCause.AERIAL_COLLISION)
+        fall(b, nx, nz, 0f, FallCause.AERIAL_COLLISION)
         return true
     }
 
-    private fun threshold(p: Player): Float {
-        val base = if (p.grounded) GROUND_LIMIT else AIR_LIMIT
-        return base * p.attributes.balance * if (p.input.body && p.grounded) 1.4f else 1f
-    }
-
     /**
-     * Ankle breaker: el cambio va contra [against] m/s de inercia del defensor. Si la suela no lo aguanta, cae
-     * en la dirección que llevaba.
+     * Ankle breaker: el defensor corría a más de [ANKLE_SPEED] justo en contra del cambio, pegado al atacante.
+     * [against]: velocidad del defensor contraria al cambio. Cada defensor queda a salvo [ANKLE_COOLDOWN] segundos.
      */
     fun ankleBreaker(attacker: Player, defender: Player, against: Float): Boolean {
-        if (defender.prone || !defender.grounded) return false
-        if (against < ANKLE_LIMIT * defender.attributes.balance / attacker.attributes.agility) return false
+        if (defender.prone || !defender.grounded || defender.ankleCooldown > 0f) return false
+        if (against <= ANKLE_SPEED || defender.distanceTo(attacker) >= ANKLE_RANGE) return false
+        defender.ankleCooldown = ANKLE_COOLDOWN
         val v = defender.speed
-        fall(defender, defender.vel.x / v, defender.vel.z / v, 0.4f)
+        fall(defender, defender.vel.x / v, defender.vel.z / v, 0f, FallCause.ANKLE_BREAKER)
         session.feedback.show("¡TOBILLOS ROTOS!", session.toneFor(attacker.team))
         return true
     }
 
-    fun fall(p: Player, dirX: Float, dirZ: Float, push: Float) {
+    private fun fall(p: Player, dirX: Float, dirZ: Float, push: Float, cause: FallCause) {
+        if (p.prone) return
+        falls[cause.ordinal]++
         val length = sqrt(dirX * dirX + dirZ * dirZ)
         val x = if (length > 1e-3f) dirX / length else -p.forward.x
         val z = if (length > 1e-3f) dirZ / length else -p.forward.z
@@ -46,10 +50,12 @@ class KnockdownSystem(private val session: GameSession) {
         p.fall(x, z, push)
     }
 
-    private companion object {
-        const val GROUND_LIMIT = 6.3f
-        const val AIR_LIMIT = 3.9f
-        const val ANKLE_LIMIT = 3.0f
+    companion object {
+        const val AERIAL_LIMIT = 5.8f
+        const val ANKLE_SPEED = 3.2f
+        const val ANKLE_RANGE = 1.5f
+        const val ANKLE_COOLDOWN = 7f
+        private const val FOUL_PUSH = 1.2f
     }
 }
 

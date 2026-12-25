@@ -4,6 +4,7 @@ import com.badlogic.gdx.ApplicationListener
 import com.badlogic.gdx.Files
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Graphics
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration
 import com.badlogic.gdx.graphics.GL20
@@ -16,6 +17,7 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.graphics.profiling.GLProfiler
 import com.badlogic.gdx.math.Vector2
 import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.ui.MenuScreen
@@ -46,6 +48,8 @@ object PhoneTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        MatchAudit.contacts(failures)
+        MatchAudit.matches(6, failures)
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)
@@ -204,6 +208,9 @@ object PhoneTest {
         game.onQuit()
         frames(10, "menú final")
         mark("resto de canchas")
+        layout()
+        streetMatch()
+        mark("3v3 de 400 cuadros")
 
         val error = Gdx.gl.glGetError()
         if (error != GL20.GL_NO_ERROR) failures.add("Error GL $error")
@@ -226,26 +233,26 @@ object PhoneTest {
         live(step)
         val session = game.session
         val pad = game.controls
-        val me = checkNotNull(session.controlled)
         for (i in 0 until 200) {
             when (i) {
                 0 -> down(pad.stickHome, 0, 40f, 0f)
                 in 1..30 -> drag(pad.stickHome, 0, 90f - i * 6f, i * 3f)
-                32 -> down(pad.secondaryCenter, 1)
-                36 -> up(pad.secondaryCenter, 1)
+                32 -> down(pad.feintCenter, 1)
+                36 -> up(pad.feintCenter, 1)
                 44 -> {
-                    attack(session, me, 1f, 6.5f)
-                    down(pad.primaryCenter, 1)
+                    attack(session, session.controlled!!, 1f, 6.5f)
+                    down(pad.actionCenter, 1)
                 }
-                66 -> up(pad.primaryCenter, 1)
+                66 -> up(pad.actionCenter, 1)
                 84 -> {
-                    attack(session, me, 0.5f, 7f)
-                    down(pad.passCenter, 1)
+                    attack(session, session.controlled!!, 0.5f, 7f)
+                    down(pad.anchorCenter, 1)
                 }
-                88 -> up(pad.passCenter, 1)
+                88 -> up(pad.anchorCenter, 1)
                 100 -> {
-                    attack(session, me, 0f, 5.2f)
-                    me.vel.set(0f, 0f, -4f)
+                    val runner = session.controlled!!
+                    attack(session, runner, 0f, 5.2f)
+                    runner.vel.set(0f, 0f, -4f)
                     down(pad.boardCenter, 1)
                 }
                 104 -> up(pad.boardCenter, 1)
@@ -254,19 +261,147 @@ object PhoneTest {
                     val rival = session.players[GameSession.TEAM]
                     attack(session, rival, 0f, 6f)
                     session.controlled?.place(0f, 5.1f)
-                    down(pad.primaryCenter, 1)
+                    down(pad.actionCenter, 1)
                 }
-                160 -> up(pad.primaryCenter, 1)
-                165 -> down(pad.bodyCenter, 2)
-                172 -> up(pad.bodyCenter, 2)
+                160 -> up(pad.actionCenter, 1)
+                165 -> down(pad.anchorCenter, 2)
+                172 -> up(pad.anchorCenter, 2)
                 180 -> up(pad.stickHome, 0)
             }
             frame("$step, cuadro $i")
         }
+        // La falta dura del guion puede haber parado ya el juego.
+        live(step)
         val victim = session.players[GameSession.TEAM]
         session.fouls.call(session.players[0], victim)
         frames(30, "$step, falta")
         check(session.players[0].fouls > 0) { "La falta no se anotó" }
+    }
+
+    /** Ninguna zona táctil pisa a otra ni se sale de la pantalla. */
+    private fun layout() {
+        val pad = game.controls
+        val slop = 1.12f
+        val zones = listOf(
+            pad.anchorCenter to pad.anchorRadius * slop, pad.actionCenter to pad.actionRadius * slop,
+            pad.feintCenter to pad.satelliteRadius * slop, pad.boardCenter to pad.satelliteRadius * slop,
+            pad.pauseCenter to pad.pauseRadius * 1.6f
+        )
+        for ((i, a) in zones.withIndex()) {
+            check(a.first.x + a.second / slop <= pad.width && a.first.y - a.second / slop >= 0f && a.first.x - a.second > pad.width / 2) { "Botón $i fuera de su zona" }
+            for (b in zones.drop(i + 1)) check(a.first.dst(b.first) > a.second + b.second) { "Dos zonas táctiles se pisan" }
+        }
+    }
+
+    private var simulated = 0L
+
+    /** El reloj de los toques avanza con los cuadros simulados: mantener pulsado dura lo mismo que en el móvil. */
+    private fun simulateTouchClock() {
+        val real = Gdx.input
+        Gdx.input = Proxy.newProxyInstance(Input::class.java.classLoader, arrayOf(Input::class.java)) { _, method, arguments ->
+            if (method.name == "getCurrentEventTime") simulated else try {
+                method.invoke(real, *(arguments ?: emptyArray()))
+            } catch (e: InvocationTargetException) {
+                throw e.targetException
+            }
+        } as Input
+    }
+
+    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 200 defendiendo, cada uno auditado. */
+    private fun streetMatch() {
+        simulateTouchClock()
+        game.onCareerMatch(2)
+        live("3v3")
+        val session = game.session
+        val audit = MatchAudit(session)
+        val pad = game.controls
+        val moves = IntArray(Move.entries.size)
+        var live = 0
+        var rivalPasses = 0
+        var rivalPass = false
+        var loose = 0
+        val was = Array(session.players.size) { Move.NONE }
+
+        fun advance(step: String) {
+            audit.before()
+            frame(step)
+            simulated += 16_666_667L
+            audit.after(1f / 60f)
+            if (session.match.phase == Phase.LIVE) live++
+            for (p in session.players) {
+                if (p.move != was[p.index]) moves[p.move.ordinal]++
+                was[p.index] = p.move
+            }
+            val event = session.passes.active
+            val theirs = event != null && session.players[event.from].team == 1
+            if (theirs && !rivalPass) rivalPasses++
+            rivalPass = theirs
+            if (session.match.phase == Phase.LIVE && session.handler.owner == null && event == null) loose++
+        }
+
+        fun tap(at: Vector2, held: Int) {
+            down(at, 1)
+            repeat(held) { advance("3v3, botón") }
+            up(at, 1)
+        }
+
+        down(pad.stickHome, 0, 60f, 30f)
+        var beat = 0
+        while (live < 200) {
+            val me = session.controlled!!
+            drag(pad.stickHome, 0, if (beat / 20 % 2 == 0) 70f else -70f, 45f)
+            if (session.hasBall(me) && me.balanced && session.match.phase == Phase.LIVE) when (beat % 80) {
+                8, 34, 60 -> tap(pad.feintCenter, 3)
+                20, 48 -> {
+                    val receiver = session.passes.targetFor(me)
+                    down(pad.anchorCenter, 1)
+                    if (receiver != null && session.passes.receiverOf(me) != null) {
+                        check(session.controlled === receiver) { "El control no salta al receptor al lanzar el pase" }
+                    }
+                    repeat(4) { advance("3v3, pase") }
+                    up(pad.anchorCenter, 1)
+                }
+                79 -> tap(pad.actionCenter, 36)
+            }
+            advance("3v3, ataque")
+            beat++
+        }
+        val attackFrames = live
+        session.stopPlay(1)
+        do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE)
+        down(pad.anchorCenter, 1)
+        // Sigue hasta ver al menos un pase rival: es el cambio defensivo sin espera.
+        while (live < attackFrames + 200 || rivalPasses == 0 && live < 1500) {
+            drag(pad.stickHome, 0, if (beat / 45 % 2 == 0) 60f else -60f, if (beat / 30 % 2 == 0) 50f else -30f)
+            // Medio partido marcando y medio suelto, con algún salto.
+            when (beat % 120) {
+                50 -> up(pad.anchorCenter, 1)
+                70 -> tap(pad.actionCenter, 4)
+                100 -> down(pad.anchorCenter, 1)
+            }
+            advance("3v3, defensa")
+            // Si el usuario recupera el balón, saque rival: esta mitad es para defender.
+            if (session.attacking(0) && beat % 60 == 59) {
+                session.stopPlay(1)
+                do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE)
+            }
+            beat++
+        }
+        game.controls.releaseAll()
+
+        println(
+            "3v3 táctil: $live cuadros en juego, ${session.passes.completed} pases, $rivalPasses pases rivales, ${moves[Move.CROSSOVER.ordinal]} crossovers, " +
+                "${moves[Move.JUMP_SHOT.ordinal] + moves[Move.LAYUP.ordinal] + moves[Move.HOOK.ordinal] + moves[Move.DUNK.ordinal]} tiros, $loose cuadros de balón suelto"
+        )
+        println(
+            "Caídas: ${audit.falls}, espontáneas: ${audit.spontaneous}. Cambios automáticos: ${audit.attackSwitches} en ataque, " +
+                "${audit.defenseSwitches} en defensa, ping-pong: ${audit.pingPong}"
+        )
+        if (audit.spontaneous > 0) failures.add("${audit.spontaneous} caídas espontáneas en el 3v3")
+        if (audit.pingPong > 0) failures.add("${audit.pingPong} cambios por debajo de la pausa mínima")
+        if (audit.worstLag > 1) failures.add("El usuario tardó ${audit.worstLag} cuadros en manejar a quien tenía el balón")
+        if (audit.defenseSwitches == 0) failures.add("El cambio automático no actuó en defensa")
+        if (audit.attackSwitches == 0) failures.add("El cambio automático no actuó en ataque")
     }
 
     /** Lo que hace Android al minimizar y volver. */

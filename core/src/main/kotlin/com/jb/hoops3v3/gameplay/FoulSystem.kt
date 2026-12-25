@@ -27,9 +27,7 @@ class FoulSystem(private val session: GameSession) {
             p.wishX = dx / d
             p.wishZ = dz / d
             if (d < CONTACT) {
-                val closing = maxOf(0f, ((p.vel.x - victim.vel.x) * dx + (p.vel.z - victim.vel.z) * dz) / d)
-                session.knockdown.impact(victim, HARD_IMPACT + closing, dx / d, dz / d)
-                victim.vel.scl(0.35f)
+                session.knockdown.hardFoul(victim, dx / d, dz / d)
                 call(p, victim)
             }
             return
@@ -64,9 +62,8 @@ class FoulSystem(private val session: GameSession) {
         const val LIMIT = 5
         const val RANGE = 1.6f
         const val HOLD_TIME = 0.30f
-        private const val CONTACT = 0.74f
+        private const val CONTACT = 2f * Player.BODY_RADIUS + 0.06f
         private const val LUNGE_TIME = 0.38f
-        private const val HARD_IMPACT = 4.0f
         private const val ACCIDENT_SPEED = 2.7f
         private const val MISS_RECOVERY = 0.5f
     }

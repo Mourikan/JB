@@ -45,14 +45,19 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     /** Anillo del jugador controlado, discos de los compañeros y receptor al que iría el pase. */
     private fun markers(session: GameSession, me: Player, positions: Array<Vector3>) {
         val at = positions[me.index]
-        ring(at.x, at.z, 0.46f, 0.54f, ink(Palette.SUN_YELLOW, 0.95f))
+        // Contorno oscuro bajo el amarillo: se lee igual sobre asfalto, pintura o tierra.
+        ring(at.x, at.z, 0.45f, 0.64f, ink(Palette.INK, 0.55f))
+        ring(at.x, at.z, 0.49f, 0.60f, ink(Palette.SUN_YELLOW, 1f))
+        // Al cambiar de jugador una onda se cierra sobre él.
+        val fresh = 1f - session.autoSwitch.sinceSwitch / SWITCH_FLASH
+        if (fresh > 0f) ring(at.x, at.z, 0.64f + 0.75f * fresh, 0.72f + 0.80f * fresh, ink(Palette.SUN_YELLOW, 0.85f * fresh))
         // Punta que indica hacia dónde mira.
         val fx = me.forward.x
         val fz = me.forward.z
         ink(Palette.SUN_YELLOW, 0.95f)
-        vertex(at.x + fx * 0.72f, RING_Y, at.z + fz * 0.72f, ink)
-        vertex(at.x + fx * 0.56f - fz * 0.13f, RING_Y, at.z + fz * 0.56f + fx * 0.13f, ink)
-        vertex(at.x + fx * 0.56f + fz * 0.13f, RING_Y, at.z + fz * 0.56f - fx * 0.13f, ink)
+        vertex(at.x + fx * 0.84f, RING_Y, at.z + fz * 0.84f, ink)
+        vertex(at.x + fx * 0.64f - fz * 0.13f, RING_Y, at.z + fz * 0.64f + fx * 0.13f, ink)
+        vertex(at.x + fx * 0.64f + fz * 0.13f, RING_Y, at.z + fz * 0.64f - fx * 0.13f, ink)
         val receiver = if (session.hasBall(me)) session.passes.targetFor(me) else null
         for (p in session.players) {
             if (p === me || p.team != 0 || !p.active) continue
@@ -247,6 +252,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     private companion object {
         val GREY = Color(0.55f, 0.58f, 0.66f, 1f)
         const val SHADOW_SIDES = 9
+        private const val SWITCH_FLASH = 0.35f
         const val RING_SIDES = 20
         const val RING_Y = 0.024f
         const val HALO_SIDES = 9

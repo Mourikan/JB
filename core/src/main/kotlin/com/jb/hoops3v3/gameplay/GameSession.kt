@@ -49,6 +49,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val knockdown = KnockdownSystem(this)
     val hustle = HustleDive(this)
     val fouls = FoulSystem(this)
+    val autoSwitch = AutoSwitchController(this)
     private val detector = ScoreDetector()
     private val solver = ShotSolver()
     val ai = TeamAI3v3(this, config.rivalSkill, config.seed)
@@ -137,7 +138,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     // ---------------------------------------------------------------- control del usuario
 
-    private fun takeControl(p: Player) {
+    /** El stick sigue en el dedo: su dirección pasa al nuevo jugador sin interrupción. */
+    internal fun takeControl(p: Player) {
         val old = controlled ?: return
         if (old === p) return
         p.input.moveX = old.input.moveX
@@ -146,18 +148,14 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         old.guardPress = -1f
         if (!hasBall(old) && old.holdTime < 0f && old.move == Move.GATHER) old.begin(Move.NONE)
         controlled = p
+        ai.onControlChanged(old)
         ai.onControlChanged(p)
+        autoSwitch.onSwitched()
     }
 
-    /** CAMBIO: al compañero más cercano al balón, o al siguiente si ya lo es. */
-    fun switchPlayer() {
-        val current = controlled ?: return
-        if (handler.owner?.team == current.team) return
-        val ball = world.ball.pos
-        players.filter { it.team == current.team && it.available && it !== current }
-            .minByOrNull { (it.pos.x - ball.x) * (it.pos.x - ball.x) + (it.pos.z - ball.z) * (it.pos.z - ball.z) }
-            ?.let { takeControl(it) }
-    }
+    /** El equipo tiene el balón en las manos o viajando entre dos de los suyos. */
+    fun attacking(team: Int): Boolean =
+        handler.owner?.let { it.team == team } ?: passes.active?.let { players[it.from].team == team } ?: false
 
     /** El control del usuario sigue al balón cuando lo tiene su equipo. */
     internal fun onTeamReceived(p: Player) {
@@ -263,6 +261,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         p.aimZ = target.pos.z - p.pos.z
         // La mano que ofrece el balón es la del lado del compañero.
         if (p.move == Move.HANDOFF) p.handSide = if (p.aimX * p.right.x + p.aimZ * p.right.z >= 0f) 1f else -1f
+        // El usuario pasa a manejar al receptor desde el propio gesto.
+        if (p === controlled) takeControl(target)
         return true
     }
 
@@ -332,6 +332,14 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     private fun steer(p: Player) {
         p.wishX = p.input.moveX
         p.wishZ = p.input.moveZ
+        if (p === controlled && passes.meeting(p, push)) {
+            val x = (push.x - p.pos.x) * MEET_GAIN + p.input.moveX * MEET_STICK
+            val z = (push.z - p.pos.z) * MEET_GAIN + p.input.moveZ * MEET_STICK
+            val k = 1f / max(sqrt(x * x + z * z), 1f)
+            p.wishX = x * k
+            p.wishZ = z * k
+            return
+        }
         if (!p.input.lock || match.phase != Phase.LIVE || handler.owner?.team == p.team) return
         val boxingOut = handler.state == BallState.LOOSE && world.ball.pos.y > 1.6f && aerial.lob == null && passes.active == null
         val foe = handler.owner ?: if (boxingOut) foeOf(p) else return
@@ -364,6 +372,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         ball.prevPos.set(ball.pos)
         feedback.step(dt)
         match.step(dt, handler.owner)
+        autoSwitch.step(dt)
         ai.step(dt)
         if (!playing) for (p in players) p.input.clear()
 
@@ -645,7 +654,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         else -> 1f
     } * p.attributes.balance
 
-    /** Cápsulas verticales: separa la penetración, reparte el choque por peso y avisa a caídas y faltas. */
+    /**
+     * Cápsulas verticales. Contacto firme y sin rebote: los cuerpos se separan poco a poco, el choque se come la velocidad
+     * de avance y la fricción frena el roce lateral. De pie, quien recibe el empujón apenas cede.
+     */
     private fun resolveBodies(a: Player, b: Player) {
         if (!a.active || !b.active || a.prone || b.prone || abs(a.pos.y - b.pos.y) > 1.3f) return
         var nx = b.pos.x - a.pos.x
@@ -665,19 +677,32 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val wb = bodyWeight(b)
         val shareA = wb / (wa + wb)
         val shareB = 1f - shareA
-        // Separación progresiva: al caer sobre el rival los cuerpos no se teletransportan.
-        val overlap = min(minDist - d, MAX_SEPARATION_STEP)
+        val overlap = min((minDist - d) * SEPARATION_RATE, MAX_SEPARATION_STEP)
         a.pos.add(-nx * overlap * shareA, 0f, -nz * overlap * shareA)
         b.pos.add(nx * overlap * shareB, 0f, nz * overlap * shareB)
-        val closing = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz
+
+        val alongA = a.vel.x * nx + a.vel.z * nz
+        val alongB = b.vel.x * nx + b.vel.z * nz
+        val closing = alongA - alongB
         if (closing > 0f) {
-            a.vel.add(-nx * closing * shareA, 0f, -nz * closing * shareA)
-            b.vel.add(nx * closing * shareB, 0f, nz * closing * shareB)
-            if (a.team != b.team && match.phase == Phase.LIVE) {
-                if (hasBall(a)) fouls.onBodyContact(b, a, closing) else if (hasBall(b)) fouls.onBodyContact(a, b, closing)
-                knockdown.impact(a, closing * shareA * 2f, -nx, -nz)
-                knockdown.impact(b, closing * shareB * 2f, nx, nz)
+            val rivals = a.team != b.team && match.phase == Phase.LIVE
+            if (rivals && hasBall(a)) fouls.onBodyContact(b, a, closing)
+            else if (rivals && hasBall(b)) fouls.onBodyContact(a, b, closing)
+            if (rivals && match.phase == Phase.LIVE && knockdown.aerialCollision(a, b, nx, nz, closing)) return
+            // Choque inelástico: ambos acaban a la misma velocidad sobre la línea de contacto.
+            var common = alongA * shareB + alongB * shareA
+            if (a.grounded && b.grounded) {
+                // Los pies plantados hacen de muro: nadie sale despedido por un empujón.
+                common = if (common > 0f) min(common, max(alongB, SHOVE_SPEED)) else max(common, min(alongA, -SHOVE_SPEED))
             }
+            // El pecho cede: el choque se absorbe en unas centésimas, no de golpe.
+            val pushA = (common - alongA) * BODY_ABSORPTION
+            val pushB = (common - alongB) * BODY_ABSORPTION
+            // Roce lateral de Coulomb, proporcional a la fuerza del choque.
+            val slide = (a.vel.x - b.vel.x) * -nz + (a.vel.z - b.vel.z) * nx
+            val rub = MathUtils.clamp(slide, -BODY_FRICTION * BODY_ABSORPTION * closing, BODY_FRICTION * BODY_ABSORPTION * closing)
+            a.vel.add(nx * pushA + nz * rub * shareA, 0f, nz * pushA - nx * rub * shareA)
+            b.vel.add(nx * pushB - nz * rub * shareB, 0f, nz * pushB + nx * rub * shareB)
         }
         a.constrain()
         b.constrain()
@@ -956,10 +981,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             return
         }
         controlled?.let { current ->
-            if (!current.active) players.first { it.team == 0 && it.active }.let {
-                controlled = it
-                ai.onControlChanged(it)
-            }
+            if (!current.active) takeControl(players.first { it.team == 0 && it.active })
         }
         setupCheck(match.nextAttack)
     }
@@ -988,6 +1010,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         aerial.reset()
         handler.give(attackers[0])
         touched(attackers[0])
+        autoSwitch.reset()
         if (team == 0) onTeamReceived(attackers[0]) else if (controlled != null) takeControl(defenders[0])
         ai.reset()
     }
@@ -1015,7 +1038,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val LOCK_LEAD = 0.10f
         private const val LOCK_GAIN = 5f
         private const val LOCK_STICK = 0.35f
-        private const val BOX_OUT_GAP = 0.70f
+        private const val BOX_OUT_GAP = 0.78f
         private const val DUNK_WRIST_SPEED = 3.0f
         private const val GOALTEND_RADIUS = 1.2f
         private const val FAST_BALL = 6.5f
@@ -1027,7 +1050,15 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val STEAL_RECOVERY = 0.45f
         private const val STEAL_REACH = 0.64f
         private const val SHIELD_RADIUS = 0.42f
-        private const val MAX_SEPARATION_STEP = 0.025f
+        private const val SEPARATION_RATE = 0.20f
+        private const val MAX_SEPARATION_STEP = 0.012f
+        private const val SHOVE_SPEED = 0.8f
+        private const val BODY_ABSORPTION = 0.15f
+        private const val BODY_FRICTION = 0.35f
+
+        /** Carrera del receptor hacia el balón que ya viaja, y cuánto la matiza el stick. */
+        private const val MEET_GAIN = 0.8f
+        private const val MEET_STICK = 0.35f
         private const val NO_REACH = 1e6f
     }
 }

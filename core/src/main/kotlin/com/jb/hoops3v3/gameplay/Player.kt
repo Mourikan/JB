@@ -16,7 +16,7 @@ class PlayerInput {
     var moveX = 0f
     var moveZ = 0f
 
-    /** Botón CUERPO mantenido (o postura defensiva). */
+    /** Postura baja: defensiva, o protegiendo el balón con el cuerpo. */
     var body = false
 
     /** MARCA mantenida: el desplazamiento defensivo es automático. */
@@ -153,6 +153,13 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     /** Fuera de balance tras fallar un robo. */
     var recovery = 0f
 
+    /** Extensión horizontal del brazo que clava. */
+    var armReach = DUNK_BODY_OFFSET
+        private set
+
+    /** Tiempo a salvo de otro ankle breaker; sobrevive a los saques. */
+    var ankleCooldown = 0f
+
     /** Suela patinando: el cambio de dirección del rival le pilló a contrapié. */
     var slip = 0f
 
@@ -225,9 +232,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     fun jump(next: Move) {
         begin(next)
+        // La carrera que llevaba al despegar se conserva entera hasta el aterrizaje.
         launch(JUMP_SPEED * attributes.spring)
-        vel.x *= PLANT_FACTOR
-        vel.z *= PLANT_FACTOR
     }
 
     /** Despega en parábola para que el balón llegue sobre el aro justo en el ápice. */
@@ -262,8 +268,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     fun jumpToHook() {
         begin(Move.HOOK)
         launch(HOOK_JUMP_SPEED * attributes.spring)
-        vel.x *= 0.3f
-        vel.z *= 0.3f
     }
 
     /** Pierde el equilibrio hacia (dirX, dirZ), unitario, con un empujón extra. */
@@ -305,14 +309,18 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         vel.z = vz
     }
 
-    /** Balón atrapado en el aire: reconduce el vuelo hacia el aro y clava en el ápice. */
+    /** Balón atrapado en el aire: el cuerpo sigue su inercia y el brazo se estira para clavar al pasar junto al aro. */
     fun catchToDunk(tapTime: Float) {
         begin(Move.DUNK)
-        val slam = max(apexTime, airTime + 0.12f)
-        val d = max(hoopDistance, 1e-3f)
-        val speed = min((d - DUNK_BODY_OFFSET) / (slam - airTime), 5f)
-        vel.x = (Court.HOOP_X - pos.x) / d * speed
-        vel.z = (Court.HOOP_Z - pos.z) / d * speed
+        val dx = Court.HOOP_X - pos.x
+        val dz = Court.HOOP_Z - pos.z
+        val v = max(speed, 0.5f)
+        val nearest = (dx * vel.x + dz * vel.z) / (v * v) - DUNK_BODY_OFFSET / v
+        val slam = MathUtils.clamp(airTime + nearest, airTime + 0.10f, max(apexTime + 0.06f, airTime + 0.12f))
+        val left = slam - airTime
+        val ex = dx - vel.x * left
+        val ez = dz - vel.z * left
+        armReach = MathUtils.clamp(sqrt(ex * ex + ez * ez), 0.20f, MAX_ARM_REACH)
         pressClock = tapTime + airTime
         holdTime = tapTime + slam
         optimalAir = slam
@@ -338,6 +346,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         jumpSpeed = speed
         optimalAir = apexTime
         clutched = false
+        armReach = DUNK_BODY_OFFSET
         vel.y = speed
     }
 
@@ -350,6 +359,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         recovery = max(0f, recovery - dt)
         slip = max(0f, slip - dt)
         lockLost = max(0f, lockLost - dt)
+        ankleCooldown = max(0f, ankleCooldown - dt)
 
         when {
             !grounded -> stepAir(dt)
@@ -450,7 +460,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         return (vel.x * dx + vel.z * dz) / (d * v) > DUNK_AIM_COS
     }
 
-    val canDunk: Boolean get() = hoopDistance < DUNK_RANGE && drivingToHoop()
+    /** Llega al aro con la carrera que ya trae y la fuerza de la última zancada. */
+    val canDunk: Boolean
+        get() = hoopDistance < DUNK_RANGE && drivingToHoop() && (hoopDistance - DUNK_BODY_OFFSET) / DUNK_APEX_TIME < speed + LAST_STRIDE
 
     /** Se acerca al aro con ritmo desde cualquier ángulo: la carrera se conserva para bandeja o clavada. */
     fun attackingRim(): Boolean {
@@ -477,8 +489,11 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         accel.setZero()
         airTime += dt
         if (move == Move.DUNK && airTime > apexTime) {
-            vel.x = 0f
-            vel.z = 0f
+            // Las manos en el aro frenan el cuerpo.
+            val v = speed
+            val k = if (v > 1e-4f) max(0f, 1f - RIM_GRIP * dt / v) else 0f
+            vel.x *= k
+            vel.z *= k
         }
         pos.x += vel.x * dt
         pos.z += vel.z * dt
@@ -593,8 +608,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         const val DUNK_JUMP_SPEED = 4.6f
         const val APEX_TIME = JUMP_SPEED / Court.GRAVITY
         const val DUNK_APEX_TIME = DUNK_JUMP_SPEED / Court.GRAVITY
-        const val MAX_SPEED = 5.5f
-        const val BODY_RADIUS = 0.32f
+        const val MAX_SPEED = 5.2f
+        const val BODY_RADIUS = 0.36f
         const val HAND_RADIUS = 0.24f
         const val HAND_REACH_Y = 2.34f
 
@@ -616,6 +631,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         const val FALL_TIME = 1.1f
         const val DIVE_TIME = 1.15f
         private const val DIVE_SPEED = 6.6f
+        const val LAST_STRIDE = 1.2f
+        private const val RIM_GRIP = 22f
+        private const val MAX_ARM_REACH = 0.72f
         private const val SLIDE_FRICTION = 5.5f
         private const val LINE_MARGIN = 0.25f
 
@@ -624,15 +642,14 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         private const val CROSS_SPEED = 3.6f
         private const val STEP_BACK_SPEED = 3.6f
 
-        private const val BALL_SPEED = 5.2f
+        private const val BALL_SPEED = 4.6f
         private const val POST_SPEED = 1.9f
-        const val STANCE_SPEED = 4.6f
-        private const val DRIVE_ACCEL = 9.0f
-        private const val SHOE_FRICTION_ACCEL = 10.5f
-        private const val DRIBBLE_AGILITY = 0.75f
-        private const val STANCE_AGILITY = 1.3f
-        private const val SLIP_AGILITY = 0.35f
-        private const val PLANT_FACTOR = 0.6f
+        const val STANCE_SPEED = 3.9f
+        private const val DRIVE_ACCEL = 9.5f
+        private const val SHOE_FRICTION_ACCEL = 12f
+        private const val DRIBBLE_AGILITY = 0.9f
+        private const val STANCE_AGILITY = 1.1f
+        private const val SLIP_AGILITY = 0.55f
         private const val HAND_FORWARD = 0.34f
 
         private const val BOUNDS_BRAKING = 6f

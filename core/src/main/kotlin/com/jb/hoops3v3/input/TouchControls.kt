@@ -4,14 +4,16 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Input
 import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.math.Vector2
+import com.badlogic.gdx.utils.TimeUtils
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.min
 
 /**
- * Joystick flotante en la mitad izquierda y botones en arco alrededor del pulgar derecho. Con balón: TIRO, FINTA, PASE,
- * TABLERO y CUERPO; sin él: SALTO/FALTA, ROBO, CAMBIO y MARCA. Los tamaños siguen la densidad física de la pantalla.
+ * Joystick flotante en la mitad izquierda y botones en arco alrededor del pulgar derecho, apoyado en el ancla. En ataque:
+ * PASE (ancla), TIRO, FINTA y TABLERO; sin balón: MARCA (ancla), SALTO y ROBO. Quién se maneja lo decide el juego solo.
+ * Los tamaños siguen la densidad física de la pantalla y ninguna zona táctil pisa a otra.
  * Coordenadas virtuales con y hacia arriba.
  */
 class TouchControls(var session: GameSession, private val onPause: () -> Unit) : InputAdapter() {
@@ -23,8 +25,9 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     var size = 1f
         private set
     val stickRadius: Float get() = STICK_RADIUS * size
-    val primaryRadius: Float get() = PRIMARY_RADIUS * size
-    val secondaryRadius: Float get() = SECONDARY_RADIUS * size
+    val anchorRadius: Float get() = BASE_RADIUS * 1.25f * size
+    val actionRadius: Float get() = BASE_RADIUS * 0.95f * size
+    val satelliteRadius: Float get() = BASE_RADIUS * 0.78f * size
     val pauseRadius: Float get() = PAUSE_RADIUS * size
 
     /** Posición del joystick en reposo. */
@@ -36,28 +39,45 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     /** Vector del joystick: x derecha, y adelante, magnitud 0..1. */
     val stick = Vector2()
 
-    val primaryCenter = Vector2()
-    val secondaryCenter = Vector2()
-    val bodyCenter = Vector2()
+    /** PASE / MARCA. */
+    val anchorCenter = Vector2()
+
+    /** TIRO / SALTO. */
+    val actionCenter = Vector2()
+
+    /** FINTA / ROBO. */
+    val feintCenter = Vector2()
+
+    /** TABLERO: solo existe mientras [boardVisible]. */
     val boardCenter = Vector2()
-    val passCenter = Vector2()
     val pauseCenter = Vector2()
 
     private var stickPointer = NONE
-    private var primaryPointer = NONE
-    private var secondaryPointer = NONE
-    private var bodyPointer = NONE
-    private var passPointer = NONE
+    private var anchorPointer = NONE
+    private var actionPointer = NONE
+    private var feintPointer = NONE
     private var boardPointer = NONE
-    private var primaryDownNanos = 0L
+    private var actionDownNanos = 0L
+
+    /** El ancla se pulsó como MARCA; un PASE mantenido nunca se convierte en marca. */
+    private var guarding = false
+
+    /** TIRO pulsado con el pase aún en el aire: se arma en cuanto el balón llega a las manos. */
+    private var catchAndShoot = false
 
     val stickActive: Boolean get() = stickPointer != NONE
-    val primaryPressed: Boolean get() = primaryPointer != NONE
-    val secondaryPressed: Boolean get() = secondaryPointer != NONE
-    val bodyPressed: Boolean get() = bodyPointer != NONE
-
-    val passPressed: Boolean get() = passPointer != NONE
+    val anchorPressed: Boolean get() = anchorPointer != NONE
+    val actionPressed: Boolean get() = actionPointer != NONE
+    val feintPressed: Boolean get() = feintPointer != NONE
     val boardPressed: Boolean get() = boardPointer != NONE
+
+    /** El usuario ataca: con balón, o recibiendo un pase que ya viaja. */
+    val attacking: Boolean get() = session.controlled?.let { session.attacking(it.team) } ?: false
+
+    /** MARCA mantenida. */
+    val guardHeld: Boolean get() = anchorPressed && guarding && !attacking
+
+    val boardVisible: Boolean get() = session.controlled?.let { session.aerial.canLob(it) } ?: false
 
     fun resize(pixelWidth: Int, pixelHeight: Int) {
         pixelsToVirtual = HEIGHT / pixelHeight
@@ -69,11 +89,10 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
         stickHome.set(Gdx.graphics.safeInsetLeft * pixelsToVirtual + 178f * size, 172f * size)
         // Arco alrededor del pulgar derecho apoyado en la esquina.
         fun place(at: Vector2, fromEdge: Float, up: Float) = at.set(edge - fromEdge * size, up * size)
-        place(primaryCenter, 132f, 132f)
-        place(secondaryCenter, 324f, 96f)
-        place(passCenter, 298f, 250f)
-        place(bodyCenter, 116f, 318f)
-        place(boardCenter, 462f, 180f)
+        place(anchorCenter, 130f, 124f)
+        place(actionCenter, 108f, 318f)
+        place(feintCenter, 310f, 100f)
+        place(boardCenter, 276f, 242f)
         pauseCenter.set(edge - 60f * size, HEIGHT - 52f * size)
         releaseAll()
     }
@@ -81,11 +100,12 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     /** Suelta todo sin disparar (pausa, cambio de superficie). */
     fun releaseAll() {
         stickPointer = NONE
-        primaryPointer = NONE
-        secondaryPointer = NONE
-        bodyPointer = NONE
-        passPointer = NONE
+        anchorPointer = NONE
+        actionPointer = NONE
+        feintPointer = NONE
         boardPointer = NONE
+        guarding = false
+        catchAndShoot = false
         stick.setZero()
     }
 
@@ -107,49 +127,46 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
             }
             return true
         }
-        val lob = session.hasBall(me)
-        if (lob && boardCenter.dst(x, y) < secondaryRadius * TOUCH_SLOP) {
-            boardPointer = pointer
-            if (session.aerial.canLob(me)) session.pressLob(me)
-            return true
-        }
-        // Gana el botón más cercano en proporción a su radio.
-        val p = primaryCenter.dst(x, y) / primaryRadius
-        val s = secondaryCenter.dst(x, y) / secondaryRadius
-        val b = bodyCenter.dst(x, y) / secondaryRadius
-        val k = passCenter.dst(x, y) / secondaryRadius
-        val nearest = min(min(p, k), min(s, b))
-        if (nearest > TOUCH_SLOP) return true
-        if (nearest == p) {
-            if (primaryPointer == NONE) {
-                primaryPointer = pointer
-                primaryDownNanos = Gdx.input.currentEventTime
-                session.pressPrimary(me)
+        when {
+            hits(anchorCenter, anchorRadius, x, y) -> if (anchorPointer == NONE) {
+                anchorPointer = pointer
+                guarding = !attacking
+                if (session.hasBall(me)) session.pressPass(me)
             }
-        } else if (nearest == s) {
-            if (secondaryPointer == NONE) {
-                secondaryPointer = pointer
-                session.pressSecondary(me)
+            hits(actionCenter, actionRadius, x, y) -> if (actionPointer == NONE) {
+                actionPointer = pointer
+                actionDownNanos = Gdx.input.currentEventTime
+                catchAndShoot = attacking && !session.hasBall(me)
+                if (!catchAndShoot) session.pressPrimary(me)
             }
-        } else if (nearest == k) {
-            if (passPointer == NONE) {
-                passPointer = pointer
-                pass(me)
+            hits(feintCenter, satelliteRadius, x, y) -> if (feintPointer == NONE) {
+                feintPointer = pointer
+                if (session.hasBall(me) || !attacking) session.pressSecondary(me)
             }
-        } else if (bodyPointer == NONE) {
-            bodyPointer = pointer
+            boardVisible && hits(boardCenter, satelliteRadius, x, y) -> {
+                boardPointer = pointer
+                session.pressLob(me)
+            }
         }
         return true
     }
 
-    /** PASE con balón, PIDE si lo tiene un compañero, CAMBIO de jugador en defensa. */
-    private fun pass(me: Player) {
-        val owner = session.handler.owner
-        when {
-            owner === me -> session.pressPass(me)
-            owner != null && owner.team == me.team -> session.passTo(owner, me)
-            else -> session.switchPlayer()
-        }
+    private fun hits(center: Vector2, radius: Float, x: Float, y: Float) = center.dst(x, y) < radius * TOUCH_SLOP
+
+    /** Cada cuadro, antes de simular: traslada lo que sigue pulsado al jugador que se maneja ahora. */
+    fun apply(me: Player) {
+        val guard = guardHeld
+        // Botando casi parado con un rival encima, el cuerpo protege el balón sin necesidad de otro botón.
+        val shielding = session.hasBall(me) && me.hasDribbled && stick.len2() < SHIELD_STICK * SHIELD_STICK &&
+            session.openness(me) < SHIELD_RANGE
+        me.input.lock = guard
+        me.input.body = guard || shielding
+        if (!catchAndShoot) return
+        if (session.hasBall(me) && me.balanced) {
+            catchAndShoot = false
+            actionDownNanos = TimeUtils.nanoTime()
+            session.pressPrimary(me)
+        } else if (!attacking) catchAndShoot = false
     }
 
     override fun keyDown(keycode: Int): Boolean {
@@ -180,8 +197,8 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     }
 
     override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
-        if (pointer == primaryPointer) {
-            session.controlled?.let { session.releasePrimary(it, (Gdx.input.currentEventTime - primaryDownNanos) * 1e-9f) }
+        if (pointer == actionPointer && !catchAndShoot) {
+            session.controlled?.let { session.releasePrimary(it, (Gdx.input.currentEventTime - actionDownNanos) * 1e-9f) }
         }
         lift(pointer)
         return true
@@ -198,10 +215,15 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
                 stickPointer = NONE
                 stick.setZero()
             }
-            primaryPointer -> primaryPointer = NONE
-            secondaryPointer -> secondaryPointer = NONE
-            bodyPointer -> bodyPointer = NONE
-            passPointer -> passPointer = NONE
+            anchorPointer -> {
+                anchorPointer = NONE
+                guarding = false
+            }
+            actionPointer -> {
+                actionPointer = NONE
+                catchAndShoot = false
+            }
+            feintPointer -> feintPointer = NONE
             boardPointer -> boardPointer = NONE
         }
     }
@@ -209,10 +231,11 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     companion object {
         const val HEIGHT = 720f
         private const val STICK_RADIUS = 98f
-        private const val PRIMARY_RADIUS = 84f
-        private const val SECONDARY_RADIUS = 62f
+        private const val BASE_RADIUS = 76f
         private const val PAUSE_RADIUS = 30f
-        private const val TOUCH_SLOP = 1.25f
+        private const val TOUCH_SLOP = 1.12f
+        private const val SHIELD_STICK = 0.35f
+        private const val SHIELD_RANGE = 1.2f
         private const val DEAD_ZONE = 0.05f
         private const val FULL_SPEED = 0.68f
         private const val DESIGN_DP = 720f / 411f

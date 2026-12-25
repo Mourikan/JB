@@ -46,6 +46,7 @@ class BallHandler(private val world: PhysicsWorld) {
     private val startOffset = Vector3()
     private val ideal = Vector3()
     private val previous = Vector3()
+    private val toward = Vector3()
     private var startVelY = 0f
     private var stateTime = 0f
     private var hitsAtPush = 0
@@ -175,7 +176,7 @@ class BallHandler(private val world: PhysicsWorld) {
             Move.DUNK -> {
                 height = DUNK_HEIGHT
                 // Pasado el ápice el brazo sigue de largo: soltar tarde estrella el balón contra el aro.
-                front = Player.DUNK_BODY_OFFSET + max(0f, p.airTime - p.apexTime) * DUNK_ARM_SWING
+                front = p.armReach + max(0f, p.airTime - p.apexTime) * DUNK_ARM_SWING
                 side = 0f
                 rate = 18f
             }
@@ -184,7 +185,8 @@ class BallHandler(private val world: PhysicsWorld) {
                 val tucked = p.airTime < p.optimalAir - 0.17f
                 height = if (tucked) 1.22f else CLUTCH_RELEASE_HEIGHT
                 front = if (tucked) 0.20f else 0.30f
-                side = (if (tucked) 0.26f else 0.34f) * p.clutchSide
+                // Junto al aro el brazo se estira para soltar por el costado.
+                side = (if (tucked) 0.26f else if (p.hoopDistance < 1.1f) 0.58f else 0.34f) * p.clutchSide
                 rate = 22f
             }
             Move.LAYUP -> {
@@ -222,7 +224,10 @@ class BallHandler(private val world: PhysicsWorld) {
         }
         ideal.setZero().mulAdd(p.forward, front).mulAdd(p.right, side)
         ideal.y = height
-        offset.lerp(ideal, 1f - exp(-rate * dt))
+        toward.set(ideal).sub(offset).scl(1f - exp(-rate * dt))
+        // Las manos recogen el balón a velocidad humana: nunca salta hasta ellas.
+        toward.limit((if (p.move == Move.NONE) HAND_SPEED else GESTURE_SPEED) * dt)
+        offset.add(toward)
         ball.pos.set(p.pos).add(offset)
         if (ball.pos.y < Court.R_BALL) ball.pos.y = Court.R_BALL
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
@@ -322,6 +327,8 @@ class BallHandler(private val world: PhysicsWorld) {
         private const val LAYUP_HEIGHT = 2.42f
         private const val HOOK_HEIGHT = 2.46f
         private const val SHIELD_RATE = 7f
+        private const val HAND_SPEED = 7f
+        private const val GESTURE_SPEED = 13f
         private const val RETURN_TIME = 0.33f
         private const val HAND_REACH = 1.30f
         private const val BODY_CLEARANCE = 0.36f
