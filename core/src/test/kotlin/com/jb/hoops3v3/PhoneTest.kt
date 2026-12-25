@@ -119,8 +119,8 @@ object PhoneTest {
                 "getSafeInsetLeft" -> CUTOUT
                 "getDeltaTime" -> 1f / 60f
                 // La ventana real es menor para que el dibujo por software sea rápido; el juego trabaja a tamaño de móvil.
-                "getWidth", "getBackBufferWidth" -> WIDTH
-                "getHeight", "getBackBufferHeight" -> HEIGHT
+                "getWidth", "getBackBufferWidth" -> if (whole) real.width else WIDTH
+                "getHeight", "getBackBufferHeight" -> if (whole) real.height else HEIGHT
                 else -> try {
                     method.invoke(real, *(arguments ?: emptyArray()))
                 } catch (e: InvocationTargetException) {
@@ -145,6 +145,8 @@ object PhoneTest {
 
     private fun frames(count: Int, step: String) = repeat(count) { frame(step) }
 
+    /** Dibuja al tamaño de la ventana de escritorio en vez de al del móvil. */
+    private var whole = false
     private var clock = System.nanoTime()
 
     private fun mark(step: String) {
@@ -722,7 +724,7 @@ object PhoneTest {
                     session.pressPrimary(rival)
                     var left = 60
                     while (!rival.shooting && left-- > 0) advance(step)
-                    repeat(attempt) { advance(step) }
+                    repeat(attempt * 3) { advance(step) }
                     tap(pad.actionCenter, 4)
                     repeat(24) { advance(step) }
                     if (session.blocker === me) done[kind]++
@@ -731,7 +733,8 @@ object PhoneTest {
                     val pokes = session.steals.pokes
                     rival.beginDribble(Dribble.CROSSOVER_FRONT, if (attempt % 2 == 0) 1f else -1f, 0f)
                     session.handler.cross()
-                    advance(step)
+                    // Primero la carga y después el quiebre: el balón se expone a partir de un cuarto de la finta.
+                    repeat(3 + attempt) { advance(step) }
                     session.pressSecondary(me)
                     repeat(20) { advance(step) }
                     if (session.steals.pokes > pokes) done[kind]++
@@ -791,9 +794,15 @@ object PhoneTest {
 
     /** Cantidad de tonos distintos en pantalla: una textura o una malla perdida deja el cuadro casi liso. */
     private fun shades(name: String): Int {
-        val shot = Pixmap.createFromFrameBuffer(0, 0, WIDTH, HEIGHT)
+        // Un cuadro al tamaño real de la ventana: a tamaño de móvil solo se vería una esquina.
+        whole = true
+        guard.resize(Gdx.graphics.width, Gdx.graphics.height)
+        frame("captura")
+        val shot = Pixmap.createFromFrameBuffer(0, 0, Gdx.graphics.width, Gdx.graphics.height)
+        whole = false
+        guard.resize(WIDTH, HEIGHT)
         val seen = HashSet<Int>()
-        for (y in 0 until shot.height step 3) for (x in 0 until shot.width step 3) seen.add(shot.getPixel(x, y) ushr 11)
+        for (y in 0 until shot.height) for (x in 0 until shot.width) seen.add(shot.getPixel(x, y) ushr 11)
         PixmapIO.writePNG(Gdx.files.absolute("${System.getProperty("shots")}/$name.png"), shot, 6, true)
         shot.dispose()
         return seen.size

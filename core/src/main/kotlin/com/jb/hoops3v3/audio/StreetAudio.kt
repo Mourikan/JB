@@ -61,6 +61,7 @@ class StreetAudio : Disposable {
             CueKind.SWISH -> play(Sfx.SWISH, 0.75f * cue.power, wait = 0.3f)
             CueKind.WHISTLE -> play(Sfx.WHISTLE, 0.55f * cue.power, wait = 0.8f)
             CueKind.CUT -> play(Sfx.SQUEAK, 0.10f + 0.20f * cue.power, 0.85f + 0.35f * random.nextFloat(), 0.22f)
+            CueKind.BURST -> play(Sfx.SQUEAK, 0.32f, 1.15f, 0.22f)
             CueKind.BLOCK -> {
                 play(Sfx.BOARD, 0.9f, 1.25f)
                 play(Sfx.CHEER, 0.45f, wait = 1.5f)

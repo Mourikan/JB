@@ -5,6 +5,7 @@ import com.badlogic.gdx.math.Vector3
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Colisiones del balón contra suelo, tablero, aro y poste, más la red. */
@@ -34,6 +35,11 @@ class PhysicsWorld {
     private val arm = Vector3()
     private val tangent = Vector3()
     private val spinDelta = Vector3()
+
+    /** Un bote guiado por la mano también suena y levanta polvo. */
+    fun tapFloor() {
+        floorHits++
+    }
 
     /** Avanza un sub-paso. Con [ballFree] = false el balón es cinemático (en la mano). */
     fun step(dt: Float, ballFree: Boolean) {
@@ -71,7 +77,14 @@ class PhysicsWorld {
         if (penetration < 0f) return
         val impactSpeed = -ball.vel.y
         normal.set(0f, 1f, 0f)
-        resolve(normal, penetration, FLOOR_E, FLOOR_MU)
+        var e = FLOOR_E
+        if (impactSpeed > GRAIN_SPEED) {
+            // El asfalto tiene grano: cada punto devuelve el balón un poco a su manera.
+            val p = ball.pos
+            roughen(FLOOR_GRAIN, p.x, p.z)
+            e *= 1f + 0.018f * grain(p.x * 9.1f, p.z * 7.7f)
+        }
+        resolve(normal, penetration, e, FLOOR_MU)
         if (impactSpeed > REST_SPEED) {
             floorHits++
         } else {
@@ -89,7 +102,10 @@ class PhysicsWorld {
         val p = ball.pos
         val cx = MathUtils.clamp(p.x, -Court.BOARD_HALF_WIDTH, Court.BOARD_HALF_WIDTH)
         val cy = MathUtils.clamp(p.y, Court.BOARD_MIN_Y, Court.BOARD_MAX_Y)
-        if (collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, BOARD_E, BOARD_MU)) {
+        // El centro del cuadro está rígido; hacia los cantos y las esquinas la tabla flexa y se come el golpe.
+        val edge = max(abs(cx) / Court.BOARD_HALF_WIDTH, abs(cy - SQUARE_Y) / (Court.BOARD_MAX_Y - SQUARE_Y))
+        val e = BOARD_E * (1.03f - 0.15f * min(edge * edge, 1f)) * (1f + 0.02f * grain(cx * 6.3f, cy * 7.1f))
+        if (collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, e, BOARD_MU, BOARD_GRAIN)) {
             hoopHits++
             boardHits++
         }
@@ -148,9 +164,12 @@ class PhysicsWorld {
         val radial = sqrt(dx * dx + dz * dz)
         if (radial < 1e-5f) return
         val k = Court.R_RIM / radial
+        // 1 en el hierro de delante, que cede; -1 en el de atrás, atornillado al tablero, que escupe el balón.
+        val front = dz / radial
+        val e = RIM_E * (1f - 0.09f * front) * (1f + 0.04f * grain(dx * 11f, dz * 13f))
         val hit = collidePoint(
             Court.HOOP_X + dx * k, Court.HOOP_Y, Court.HOOP_Z + dz * k,
-            Court.R_BALL + Court.R_TUBE, RIM_E, RIM_MU
+            Court.R_BALL + Court.R_TUBE, e, RIM_MU * (1f + 0.12f * abs(dx) / radial), RIM_GRAIN
         )
         if (hit) hoopHits++
     }
@@ -175,7 +194,16 @@ class PhysicsWorld {
         collidePoint(0f, cy, Court.POLE_Z, Court.R_BALL + Court.POLE_RADIUS, POLE_E, POLE_MU)
     }
 
-    private fun collidePoint(cx: Float, cy: Float, cz: Float, minDist: Float, e: Float, mu: Float): Boolean {
+    /** Relieve del material, de -1 a 1: el mismo punto responde siempre igual y ninguno como su vecino. */
+    private fun grain(a: Float, b: Float) = 0.6f * sin(a + 1.7f * sin(b)) + 0.4f * sin(2.3f * b + a + 0.9f)
+
+    /** Inclina [normal] hasta [tilt] radianes según el relieve del punto de contacto. */
+    private fun roughen(tilt: Float, a: Float, b: Float) {
+        tangent.set(grain(a * 8.3f, b * 6.9f), grain(b * 9.7f, a * 5.3f), grain(b * 7.9f + 2f, a * 8.9f)).scl(tilt)
+        normal.add(tangent.mulAdd(normal, -tangent.dot(normal))).nor()
+    }
+
+    private fun collidePoint(cx: Float, cy: Float, cz: Float, minDist: Float, e: Float, mu: Float, tilt: Float = 0f): Boolean {
         normal.set(ball.pos).sub(cx, cy, cz)
         val d2 = normal.len2()
         if (d2 >= minDist * minDist) return false
@@ -186,6 +214,7 @@ class PhysicsWorld {
             normal.set(ball.vel).scl(-1f)
             if (normal.isZero(1e-6f)) normal.set(0f, 0f, 1f) else normal.nor()
         }
+        if (tilt > 0f && -ball.vel.dot(normal) > GRAIN_SPEED) roughen(tilt, ball.pos.x + cz, ball.pos.y + ball.pos.z)
         resolve(normal, minDist - d, e, mu)
         return true
     }
@@ -226,6 +255,13 @@ class PhysicsWorld {
         const val POLE_MU = 0.45f
         const val FENCE_E = 0.45f
         const val FENCE_MU = 0.30f
+
+        /** Relieve de cada superficie, en radianes, y desde qué golpe se nota. */
+        private const val FLOOR_GRAIN = 0.016f
+        private const val BOARD_GRAIN = 0.008f
+        private const val RIM_GRAIN = 0.022f
+        private const val GRAIN_SPEED = 0.6f
+        private const val SQUARE_Y = 3.30f
 
         /** Por debajo de esta velocidad normal el contacto es de reposo (sin rebote). */
         const val REST_SPEED = 0.15f

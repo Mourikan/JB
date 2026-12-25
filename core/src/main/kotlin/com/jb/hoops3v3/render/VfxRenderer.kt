@@ -66,6 +66,7 @@ class VfxRenderer(private val batch: GlazeBatch) {
     fun react(cue: Cue, theme: CourtTheme) {
         when (cue.kind) {
             CueKind.CUT -> dust(cue, theme, 4, 0.10f, 0.9f)
+            CueKind.BURST -> dust(cue, theme, 9, 0.13f, 1.5f)
             CueKind.LAND -> dust(cue, theme, (4 * cue.power).toInt() + 2, 0.11f, 1.1f)
             CueKind.FALL -> dust(cue, theme, 14, 0.19f, 1.9f)
             CueKind.DIVE -> dust(cue, theme, 16, 0.18f, 2.2f)

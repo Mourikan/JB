@@ -121,7 +121,7 @@ class CelebrationDirector(private val session: GameSession) {
         roles[b.index] = kind
     }
 
-    /** El que asistió, si llega a tiempo; si no, el compañero más cercano a menos de 4.5 m. */
+    /** El que asistió, si llega a tiempo; si no, el compañero más cercano a menos de 4.3 m. */
     private fun mateFor(hero: Player, assist: Player?): Player? {
         if (assist != null && assist.available && assist.distanceTo(hero) < ASSIST_RANGE) return assist
         var best: Player? = null
@@ -274,8 +274,8 @@ class CelebrationDirector(private val session: GameSession) {
         /** Separación de los cuerpos al chocar las manos. */
         const val CLAP_GAP = 1.02f
         const val BUMP_GAP = 0.40f
-        private const val MATE_RANGE = 4.5f
-        private const val ASSIST_RANGE = 6f
+        private const val MATE_RANGE = 4.3f
+        private const val ASSIST_RANGE = 5.2f
         private const val BUMP_FROM = 1.45f
 
         /** Más tarde ya no daría tiempo a caer antes del saque. */

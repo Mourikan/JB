@@ -51,8 +51,8 @@ class KnockdownSystem(private val session: GameSession) {
     }
 
     companion object {
-        const val AERIAL_LIMIT = 5.8f
-        const val ANKLE_SPEED = 3.2f
+        const val AERIAL_LIMIT = 4.6f
+        const val ANKLE_SPEED = 2.5f
         const val ANKLE_RANGE = 1.5f
         const val ANKLE_COOLDOWN = 7f
         private const val FOUL_PUSH = 1.2f

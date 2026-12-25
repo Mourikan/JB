@@ -41,6 +41,7 @@ class StreetHud(private val ui: UiCanvas) {
         val cx = ui.width / 2
         scoreboard(session, cx, rivalColor)
         session.meter.player?.let { meter.render(session, camera, feet(it.index)) }
+        session.contest.shooter?.let { if (it !== session.meter.player) meter.tag(session, camera, feet(it.index)) }
         if (session.match.phase == Phase.OVER) return
         notices(session, cx)
         controls(session, controls)

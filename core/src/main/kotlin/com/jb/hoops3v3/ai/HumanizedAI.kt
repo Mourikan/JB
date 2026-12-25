@@ -58,14 +58,14 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
     fun fill(p: Player, skill: AiSkill, touch: Float): Float {
         val type = Archetype.of(p)
         val d = p.hoopDistance
-        val pressure = max(session.contestOn(p), CROWD * MathUtils.clamp((1.1f - session.foeOf(p).distanceTo(p)) / 0.4f, 0f, 1f)) +
+        val pressure = max(session.contest.level(p), CROWD * MathUtils.clamp((1.1f - session.foeOf(p).distanceTo(p)) / 0.4f, 0f, 1f)) +
             // Cayendo hacia atrás se gana aire, pero se pierde pulso.
             if (p.fading) FADE_STRAIN else 0f
         val craft = skill.pulse * (1f - 0.02f * (p.attributes.shot - 4))
         return when {
-            d < INSIDE -> (CLOSE_AIM + touch * (0.205f + 0.05f * pressure) * type.inside * craft).coerceIn(0.36f, 1.09f)
-            d < Court.THREE_POINT_RADIUS -> (FAR_AIM + touch * (0.098f + 0.055f * pressure) * type.mid * craft).coerceIn(0.72f, 1.09f)
-            else -> (FAR_AIM + touch * (0.111f + 0.05f * pressure) * type.three * craft).coerceIn(0.74f, 1.09f)
+            d < INSIDE -> (CLOSE_AIM + touch * (SPREAD_IN - 0.03f * pressure) * type.inside * craft).coerceIn(0.36f, 1.09f)
+            d < Court.THREE_POINT_RADIUS -> (FAR_AIM + touch * (SPREAD_MID + 0.01f * pressure) * type.mid * craft).coerceIn(0.72f, 1.09f)
+            else -> (FAR_AIM + touch * (SPREAD_THREE - 0.05f * pressure) * type.three * craft).coerceIn(0.74f, 1.09f)
         }
     }
 
@@ -82,6 +82,11 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
         /** Por debajo de esta distancia todo son dejadas, ganchos y mates. */
         const val INSIDE = 2.3f
         private const val FAR_AIM = ShotSolver.SWEET - 0.005f
+
+        /** Dispersión del pulso sin nadie delante; tapado ya castiga la franja, que se estrecha. */
+        private const val SPREAD_IN = 0.205f
+        private const val SPREAD_MID = 0.137f
+        private const val SPREAD_THREE = 0.172f
         private const val CLOSE_AIM = 0.92f
 
         /** Lo que incomoda un defensor pegado aunque no salte. */

@@ -233,7 +233,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             now.raising = p.shooting || p.move == Move.GATHER || p.move == Move.PUMP_FAKE
             now.airborne = !p.grounded
             now.exposed = session.steals.careless(p)
-            now.shielding = p.input.body
+            now.shielding = p.input.body || p.shield
             val faking = p.move == Move.PUMP_FAKE
             fakes[p.index] = max(0f, fakes[p.index] - 0.05f * dt)
             if (faking && !wasFaking[p.index]) fakes[p.index] = min(fakes[p.index] + 1f, 3f)
@@ -406,13 +406,13 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         }
         if (me.move != Move.NONE) return
         val late = session.match.shotClock
-        if (late < 2.2f) {
+        if (late < 2.6f) {
             if (d > 7.6f && late > 0.9f) {
                 go(me, hoopX, hoopZ)
                 return
             }
             stop(me)
-            if (me.speed < 1.2f || late < 1.1f || me.attackingRim()) shoot(b)
+            if (me.speed < 0.9f || late < 1.1f || me.attackingRim()) shoot(b)
             return
         }
         if (offerHandOff(b)) return
@@ -424,7 +424,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         if ((seen.airborne || foe.prone) && gap < 2.6f && d < 7.6f) {
             if (d < 5f && d > 1.2f && b.plan != Plan.PULL_UP) {
                 if (b.plan != Plan.DRIVE) choose(b, Plan.DRIVE)
-            } else if (me.speed < 1.2f) {
+            } else if (me.speed < 0.9f) {
                 shoot(b)
                 return
             }
@@ -556,7 +556,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             else if (range && gap < 1.7f && b.planClock > b.planLimit && chance(b.type.pumpFake * 0.02f)) pumpFake(b)
             return
         }
-        if (range && gap > 1.6f && me.speed < 1f && chance(if (gap > 2.3f) 0.85f else 0.45f)) {
+        if (range && gap > 1.6f && me.speed < 0.8f && chance(if (gap > 2.3f) 0.85f else 0.45f)) {
             shoot(b)
             return
         }
@@ -591,7 +591,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             }
         }
         if (d < 2.7f && me.attackingRim() && (d < 2.1f || !guarded)) {
-            if (guarded && gap < 1.1f && me.speed < 1.5f && chance(b.type.pumpFake)) pumpFake(b) else shoot(b)
+            if (guarded && gap < 1.1f && me.speed < 1.15f && chance(b.type.pumpFake)) pumpFake(b) else shoot(b)
             return
         }
         if (d < 1.7f) {
@@ -621,7 +621,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
                 }
             }
         }
-        if (b.planClock > 2.4f) {
+        if (b.planClock > 3.1f) {
             choose(b, Plan.PULL_UP)
             return
         }
@@ -771,7 +771,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
                 // Pequeño vaivén para mantener ocupada a su marca.
                 b.wander += dt
                 val sway = MathUtils.sin(b.wander * 0.9f + me.index) * 0.35f
-                steer(b, SLOT_X[b.slot] * (1f - 0.02f * abs(sway)), SLOT_Z[b.slot] + sway, 0f, 0f, owner)
+                steer(b, SLOT_X[b.slot] * (1f - 0.02f * abs(sway)), SLOT_Z[b.slot] + sway, 0f, 0f, owner, stroll(b))
                 stance(b, owner, dt)
             }
         }
@@ -784,8 +784,8 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val open = session.passes.laneClearance(owner, me) > CALL_LANE && session.openness(me) > CALL_SPACE
         b.guardedClock = if (open || away > 1.6f) 0f else b.guardedClock + dt
         when {
-            open && (me.speed < 2.2f || away < 1.1f) -> call(me, owner)
-            away > 0.9f || me.speed > 1.2f -> me.offBall = OffBall.REPOSITION
+            open && (me.speed < 1.7f || away < 1.1f) -> call(me, owner)
+            away > 0.9f || me.speed > 0.9f -> me.offBall = OffBall.REPOSITION
             b.guardedClock > V_CUT_WAIT -> {
                 // Paso seco hacia el aro y vuelta: gana el metro que le faltaba.
                 val t = b.guardedClock - V_CUT_WAIT
@@ -827,7 +827,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val dx = b.me.pos.x - owner.pos.x
         val dz = b.me.pos.z - owner.pos.z
         val toward = (owner.vel.x * dx + owner.vel.z * dz) / gap
-        if (owner === session.controlled) return toward > 1.4f && gap < 3.4f && toward > owner.speed * 0.85f
+        if (owner === session.controlled) return toward > 1.05f && gap < 3.4f && toward > owner.speed * 0.85f
         return b.cutCooldown <= 0f && owner.hoopDistance > 5f && chance(0.30f * dt)
     }
 
@@ -879,7 +879,9 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val tx = seen.x + seen.vx * LEAD + hx / max(foeHoop, 0.01f) * along
         val tz = seen.z + seen.vz * LEAD + hz / max(foeHoop, 0.01f) * along
         me.input.body = seen.shielding && gap < 1.4f
-        steer(b, tx, tz, seen.vx, seen.vz, null)
+        // Delante del balón se desliza en guardia; superado o lejos, corre a recuperar.
+        val ahead = -(seen.x - me.pos.x) * hx - (seen.z - me.pos.z) * hz > 0.25f * gap * foeHoop
+        steer(b, tx, tz, seen.vx, seen.vz, null, if (ahead && gap < 2.2f && me.beaten <= 0f) Player.STANCE_SPEED else Player.MAX_SPEED)
     }
 
     /** Lado débil: entre su par y el aro, flotando hacia el balón cuanto más lejos está. */
@@ -922,7 +924,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             b.cueHandled = true
             val closeness = MathUtils.clamp((1.9f - gap) / 0.9f, 0f, 1f)
             b.bitten = chance(human.biteChance(b.me, b.skill, closeness, fakes[owner.index]))
-            b.jumpDelay = if (b.bitten) 0.02f + 0.05f * next() else HESITATION
+            b.jumpDelay = if (b.bitten) 0.09f + 0.07f * next() else HESITATION
         }
         if (b.jumpDelay >= 0f) {
             b.jumpDelay -= dt
@@ -950,7 +952,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     private fun maybeFoul(b: Brain, owner: Player, foeHoop: Float, gap: Float, dt: Float) {
         val me = b.me
         if (b.foulCooldown > 0f || b.foulHold || me.fouls >= FoulSystem.LIMIT - 1 || !owner.grounded) return
-        val beaten = me.hoopDistance > owner.hoopDistance - 0.1f && owner.speed > 2.2f
+        val beaten = me.hoopDistance > owner.hoopDistance - 0.1f && owner.speed > 1.65f
         if (!beaten || foeHoop > 5f || gap > 1.4f || !chance(1.3f * b.skill.aggression * b.type.foul * dt)) return
         b.foulCooldown = 12f + 14f * next()
         session.pressPrimary(me)
@@ -1068,9 +1070,15 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         steer(b, seen.x + hx / d * step, max(seen.z + hz / d * step, 2.3f), 0f, 0f, null)
     }
 
+    /** Recolocarse es trotar; solo se corre si el puesto queda lejos. */
+    private fun stroll(b: Brain): Float {
+        val left = flat(b.me, SLOT_X[b.slot], SLOT_Z[b.slot])
+        return MathUtils.clamp(Player.JOG_SPEED + (left - 4f) * 0.5f, Player.JOG_SPEED, Player.MAX_SPEED)
+    }
+
     private fun toSlot(b: Brain) {
         b.role = Role.SPACE
-        steer(b, SLOT_X[b.slot], SLOT_Z[b.slot], 0f, 0f, null)
+        steer(b, SLOT_X[b.slot], SLOT_Z[b.slot], 0f, 0f, null, stroll(b))
         separate(b.me)
         if (b.me.speed > 0.6f) b.me.offBall = OffBall.REPOSITION
     }
@@ -1114,11 +1122,11 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     }
 
     /** Persigue un punto móvil; la inercia la pone el motor. Con [spacedFrom] mantiene distancia con los compañeros. */
-    private fun steer(b: Brain, x: Float, z: Float, vx: Float, vz: Float, spacedFrom: Player?) {
+    private fun steer(b: Brain, x: Float, z: Float, vx: Float, vz: Float, spacedFrom: Player?, pace: Float = Player.MAX_SPEED) {
         val me = b.me
         var wx = vx + (x - me.pos.x) * GAIN
         var wz = vz + (z - me.pos.z) * GAIN
-        val limit = Player.MAX_SPEED * b.skill.hustle
+        val limit = pace * b.skill.hustle
         val length = sqrt(wx * wx + wz * wz)
         if (length > limit) {
             wx *= limit / length
@@ -1170,16 +1178,16 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val GAIN = 3.4f
         private const val SPACING = 3.3f
         private const val REPULSION = 1.5f
-        private const val JAB_ILLUSION = 3.0f
-        private const val HESITATION = 0.20f
+        private const val JAB_ILLUSION = 2.2f
+        private const val HESITATION = 0.27f
         private const val CATCH_HEIGHT = 2.75f
         private const val FAKE_HOLD = 0.10f
         private const val PASS_PERIOD = 0.22f
-        private const val CUT_TIME = 1.5f
+        private const val CUT_TIME = 1.9f
         private const val DIVE_RATE = 4f
 
         /** Desde que empieza la finta hasta que decide con el balón protegido. */
-        private const val PIVOT_HOLD = 0.95f
+        private const val PIVOT_HOLD = 1.0f
 
         /** Amago antes de cortar. */
         private const val FAKE_TIME = 0.26f
@@ -1188,6 +1196,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val V_CUT_WAIT = 0.9f
         private const val V_CUT_IN = 0.32f
         private const val V_CUT_OUT = 0.50f
-        private const val DENY_SPEED = 3.4f
+        private const val DENY_SPEED = 2.5f
     }
 }

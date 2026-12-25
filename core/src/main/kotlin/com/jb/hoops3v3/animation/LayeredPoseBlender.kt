@@ -39,7 +39,6 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
     private val look = SpringVector(12f, 0.95f)
     private val lookTarget = Vector3()
     private var hips = 0f
-    private var sway = 0f
 
     /** Muelle de las piernas: lo excita la velocidad de caída y rebota hasta pararse. */
     private var squash = 0f
@@ -151,7 +150,6 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         stretch.setZero()
         slack.setZero()
         hips = 0f
-        sway = 0f
         squash = 0f
         squashSpeed = 0f
         airborne = !player.grounded
@@ -161,19 +159,18 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         look.snap(Vector3.Zero)
     }
 
-    /** Un cuadro: [lower] en las piernas y [upper] en tronco y brazos. [stride]: dirección de marcha; [gaze]: a dónde mira. */
-    fun play(dt: Float, lower: Clip, upper: Clip, position: Vector3, stride: Vector3, gaze: Vector3) {
+    /** Un cuadro: [lower] en las piernas y [upper] en tronco y brazos. [gaze]: a dónde mira. */
+    fun play(dt: Float, lower: Clip, upper: Clip, position: Vector3, gaze: Vector3) {
         val p = rig.p
         origin.set(position)
         f.set(p.forward)
         r.set(p.right)
         skeleton.setRoot(origin, f)
-        stepSprings(dt, p, stride)
+        stepSprings(dt, p)
 
         raw.v.fill(0f)
         rig.o = raw
         rig.hips = 0f
-        rig.sway = 0f
         rig.load.setZero()
         rig.grip.fill(false)
         rig.contact.fill(false)
@@ -217,10 +214,9 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
 
     // ---------------------------------------------------------------- muelles
 
-    private fun stepSprings(dt: Float, p: Player, stride: Vector3) {
+    private fun stepSprings(dt: Float, p: Player) {
         // Hacia delante al arrancar, atrás al frenar y hacia dentro en los giros: sale de la aceleración real.
         leanTarget.set(p.accel).scl(1.05f)
-        if (p.grounded) leanTarget.mulAdd(stride, 6f * min(p.speed / Player.MAX_SPEED, 1f))
         if (p.prone) leanTarget.setZero()
         lean.step(dt, leanTarget)
 
@@ -288,15 +284,14 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
 
     private fun additive(dt: Float, p: Player, gaze: Vector3) {
         hips += (rig.hips - hips) * damp(30f, dt)
-        sway += (rig.sway - sway) * damp(30f, dt)
         if (!p.prone) {
             val front = lean.value.dot(f)
             val right = lean.value.dot(r)
             val crouch = -squash * 120f
             out.bend(Pose.PELVIS, front * 0.45f + crouch * 0.5f, 0f, right * 0.55f)
-            out.bend(Pose.SPINE, front * 0.40f + crouch * 0.5f, twist.value.x * 0.35f - hips * 0.95f, right * 0.35f - sway * 0.7f)
-            out.bend(Pose.CHEST, front * 0.15f, twist.value.x * 0.55f - hips * 1.25f, right * 0.10f - sway * 0.4f)
-            out.bend(Pose.NECK, -front * 0.45f - crouch * 0.6f, hips * 0.7f, -right * 0.4f + sway * 0.2f)
+            out.bend(Pose.SPINE, front * 0.40f + crouch * 0.5f, twist.value.x * 0.35f - hips * 0.95f, right * 0.35f)
+            out.bend(Pose.CHEST, front * 0.15f, twist.value.x * 0.55f - hips * 1.25f, right * 0.10f)
+            out.bend(Pose.NECK, -front * 0.45f - crouch * 0.6f, hips * 0.7f, -right * 0.4f)
             out.bend(Pose.HEAD, 0f, hips * 0.5f)
             // El pecho respira; corriendo o en el aire no se aprecia.
             val calm = if (p.grounded) 1f - rig.run else 0f
@@ -391,7 +386,12 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         if (dt < 1e-5f) return
         val speed = if (cut || locked[side]) 0f else sqrt(dx * dx + dz * dz) / dt
         lifts[side] += (min(max(speed - 0.6f, 0f) * 0.05f, STEP_LIFT) - lifts[side]) * damp(30f, dt)
-        a.y += lifts[side]
+        clear(lifts[side])
+    }
+
+    /** El pie pasa al menos a [height] del suelo; si el paso ya lo lleva más alto no se toca. */
+    private fun clear(height: Float) {
+        a.y = max(a.y, origin.y + BodyShape.ANKLE + height)
     }
 
     /**
@@ -406,7 +406,7 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         locked[side] = contact && if (locked[side]) slip.len2() < MAX_SLIP * MAX_SLIP else settled
         if (locked[side]) lock.set(a.x + slip.x, 0f, a.z + slip.z) else {
             // Vuelve a su sitio con un arco.
-            a.y += min(slip.len() * 0.45f, STEP_LIFT)
+            clear(min(slip.len() * 0.45f, STEP_LIFT))
             slip.limit(MAX_SLIP).scl(exp(-14f * dt))
         }
         a.add(slip)
@@ -481,7 +481,7 @@ class LayeredPoseBlender(private val skeleton: Skeleton18, private val rig: Clip
         private const val ANKLE_RATE = 1100f
         private const val LONGEST = 0.92f
         private const val LEG_RATE = 1450f
-        private const val GRIP_FADE = 0.09f
+        private const val GRIP_FADE = 0.07f
         private const val MAX_SLIP = 0.17f
         private const val SETTLED = 0.05f
         private const val STEP_LIFT = 0.08f

@@ -35,6 +35,17 @@ class CameraRig {
     private var reach = 0f
     private var outlet = -1
     private val view = Vector3()
+    private var watched: GameSession? = null
+    private var impacts = 0
+    private var bursts = 0
+
+    /** Campo de visión sin el golpe de zoom. */
+    private var fov = WIDE
+
+    /** Golpe de zoom de clavadas y tapones e inclinación del primer paso, de 1 a 0. */
+    private var punch = 0f
+    private var lean = 0f
+    private var leanSide = 1f
 
     fun resize(width: Int, height: Int) {
         camera.viewportWidth = width.toFloat()
@@ -61,8 +72,33 @@ class CameraRig {
         // Mira a la izquierda de la acción para dejarla fuera del panel.
         wantedTarget.add(away.z * ORBIT_SHIFT, 0f, -away.x * ORBIT_SHIFT)
         drive(dt)
-        camera.fieldOfView += (WIDE - camera.fieldOfView) * (1f - exp(-4f * dt))
+        fov += (WIDE - fov) * (1f - exp(-4f * dt))
+        camera.fieldOfView = fov
+        punch = 0f
+        lean = 0f
         aim()
+    }
+
+    private fun accents(dt: Float, session: GameSession, me: Player) {
+        if (session !== watched) {
+            watched = session
+            impacts = session.impacts
+            bursts = me.firstSteps
+            punch = 0f
+            lean = 0f
+        }
+        punch *= exp(-7f * dt)
+        lean *= exp(-4.5f * dt)
+        if (session.impacts != impacts) punch = 1f
+        impacts = session.impacts
+        var total = 0
+        for (p in session.players) if (p.team == me.team) total += p.firstSteps
+        if (total > bursts && session.hasBall(me)) {
+            lean = 1f
+            // Hacia el lado por el que arranca, visto desde la cámara.
+            leanSide = if (me.forward.x * -camera.direction.z + me.forward.z * camera.direction.x >= 0f) 1f else -1f
+        }
+        bursts = total
     }
 
     fun update(dt: Float, session: GameSession, positions: Array<Vector3>, ballPos: Vector3) {
@@ -92,16 +128,18 @@ class CameraRig {
         reach += (outletReach(session, me, positions) - reach) * (1f - exp(-2.2f * dt))
         frame(pullBack + reach)
         if (session.handler.state == BallState.LOOSE && ballPos.y > 1f) wantedTarget.lerp(ballPos, 0.14f)
+        accents(dt, session, me)
         drive(dt)
 
         // Zoom al atacar el aro; se cierra más en clavadas y alley-oops.
         val finishing = session.players.any { it.move == Move.DUNK || it.move == Move.OOP }
-        val fov = when {
+        val wanted = when {
             finishing -> TIGHT
             attached && me.drivingToHoop() -> ATTACK
             else -> WIDE
         }
-        camera.fieldOfView += (fov - camera.fieldOfView) * (1f - exp(-4f * dt))
+        fov += (wanted - fov) * (1f - exp(-4f * dt))
+        camera.fieldOfView = fov - PUNCH_ZOOM * punch
         aim()
         keepHoopInFrame()
     }
@@ -164,6 +202,7 @@ class CameraRig {
         shake.apply(camera.position)
         camera.up.set(0f, 1f, 0f)
         camera.direction.set(target.value).sub(position.value).nor()
+        if (lean > 0.004f) camera.up.rotate(camera.direction, LEAN_ANGLE * lean * leanSide)
         camera.update()
     }
 
@@ -201,6 +240,8 @@ class CameraRig {
         const val WIDE = 50f
         const val ATTACK = 46f
         const val TIGHT = 42f
+        const val PUNCH_ZOOM = 2.6f
+        const val LEAN_ANGLE = 1.8f
 
         /** Zona de la pantalla reservada al aro: por encima de los botones y por debajo del marcador. */
         const val SAFE_X = 0.72f

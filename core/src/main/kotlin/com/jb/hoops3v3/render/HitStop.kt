@@ -26,6 +26,6 @@ class HitStop {
     }
 
     companion object {
-        const val DURATION = 0.045f
+        const val DURATION = 0.055f
     }
 }

@@ -14,12 +14,14 @@ import com.jb.hoops3v3.animation.LayeredPoseBlender
 import com.jb.hoops3v3.animation.Skeleton18
 import com.jb.hoops3v3.gameplay.Attributes
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.BodyContactSystem
 import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.MatchConfig
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.physics.Court
 import java.util.EnumMap
 import kotlin.math.abs
@@ -124,7 +126,6 @@ class AnimationTest(private val failures: MutableList<String>) {
         private val rig = ClipRig(skeleton)
         private val blender = LayeredPoseBlender(skeleton, rig)
         val probe = Probe(skeleton)
-        private val stride = Vector3(0f, 0f, -1f)
         private val gaze = Vector3(Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
 
         fun restart() {
@@ -146,7 +147,7 @@ class AnimationTest(private val failures: MutableList<String>) {
             p.recovery = 0f
             p.begin(Move.NONE)
             val ball = when (clip.number) {
-                in 2..2, in 8..29, in 40..44, in 53..53 -> true
+                in 2..2, in 8..29, in 40..44, in 53..53, in 59..60 -> true
                 else -> false
             }
             if (ball && !session.hasBall(p)) session.handler.give(p) else if (!ball && session.hasBall(p)) {
@@ -154,8 +155,10 @@ class AnimationTest(private val failures: MutableList<String>) {
                 session.world.ball.vel.set(1.2f, 3f, -1f)
             }
             val speed = when (clip) {
-                Clip.JOG_OFFBALL, Clip.DRIBBLE_CRUISE, Clip.CATCH_ABSORB, Clip.CLOSEOUT_CONTEST, Clip.DEFENSE_STANCE_SLIDE -> 2.6f
-                Clip.SPRINT_LEAN, Clip.HARD_BRAKE_PLANT, Clip.CUT_EXPLOSIVE, Clip.DRIBBLE_LOW_ATTACK, Clip.BEHIND_THE_BACK, Clip.SHAMMGOD -> 4.6f
+                Clip.JOG_OFFBALL, Clip.CATCH_ABSORB, Clip.CLOSEOUT_CONTEST -> Player.JOG_SPEED
+                Clip.DEFENSE_STANCE_SLIDE, Clip.PROTECT_BODY_DRIBBLE -> Player.STANCE_SPEED
+                Clip.DRIBBLE_CRUISE, Clip.DRIBBLE_LOW_ATTACK, Clip.BUMP_ABSORB, Clip.BEHIND_THE_BACK, Clip.SHAMMGOD -> Player.BALL_SPEED
+                Clip.SPRINT_LEAN, Clip.HARD_BRAKE_PLANT, Clip.CUT_EXPLOSIVE -> Player.MAX_SPEED
                 else -> 0f
             }
             p.vel.set(if (clip == Clip.DEFENSE_STANCE_SLIDE) speed else 0f, 0f, if (clip == Clip.DEFENSE_STANCE_SLIDE) 0f else -speed)
@@ -164,8 +167,15 @@ class AnimationTest(private val failures: MutableList<String>) {
                 session.handler.cross()
             }
             p.pressClock = 0.1f
+            p.bumped = 0f
             when (clip) {
-                Clip.DRIBBLE_CRUISE, Clip.DRIBBLE_LOW_ATTACK, Clip.SIZE_UP_BOUNCE -> session.handler.enterHand()
+                Clip.DRIBBLE_CRUISE, Clip.DRIBBLE_LOW_ATTACK, Clip.SIZE_UP_BOUNCE, Clip.PROTECT_BODY_DRIBBLE -> session.handler.enterHand()
+                Clip.BUMP_ABSORB, Clip.BODY_CHECK_WALL -> {
+                    p.bumped = BodyContactSystem.BUMP_TIME
+                    p.bumpX = 0.4f
+                    p.bumpZ = 0.9f
+                    if (ball) session.handler.enterHand()
+                }
                 Clip.CROSSOVER_KILLER -> dribble(Dribble.CROSSOVER_FRONT)
                 Clip.BETWEEN_THE_LEGS -> dribble(Dribble.BETWEEN_THE_LEGS)
                 Clip.BEHIND_THE_BACK -> dribble(Dribble.BEHIND_THE_BACK)
@@ -219,13 +229,17 @@ class AnimationTest(private val failures: MutableList<String>) {
             local(ball.pos.x - p.pos.x, ball.pos.y - p.pos.y, ball.pos.z - p.pos.z, rig.ball)
             local(ball.vel.x, ball.vel.y, ball.vel.z, rig.ballVelocity)
             rig.run = min(p.speed / Player.MAX_SPEED, 1f)
-            rig.amplitude = 0.4f * rig.run
-            rig.cycle = (rig.cycle + FRAME * 2.2f * rig.run) % 1f
+            rig.duty = 0.58f - 0.22f * rig.run
+            rig.amplitude = 0.5f * rig.duty * AnimationController.strideLength(p.speed) * min(p.speed / 0.5f, 1f)
+            rig.cycle = (rig.cycle + FRAME * p.speed / AnimationController.strideLength(p.speed)) % 1f
+            rig.shock = BodyContactSystem.BUMP_TIME - p.bumped
+            rig.shockRight = p.bumpX * p.right.x + p.bumpZ * p.right.z
+            rig.shockFront = p.bumpX * p.forward.x + p.bumpZ * p.forward.z
             rig.strideRight = if (clip == Clip.DEFENSE_STANCE_SLIDE) 1f else 0f
             rig.strideFront = if (clip == Clip.DEFENSE_STANCE_SLIDE) 0f else 1f
             rig.cutRight = 0.8f
             rig.cutFront = 0.6f
-            blender.play(FRAME, clip, clip, p.pos, stride, gaze)
+            blender.play(FRAME, clip, clip, p.pos, gaze)
             probe.check(name)
         }
 
@@ -251,11 +265,11 @@ class AnimationTest(private val failures: MutableList<String>) {
         }
     }
 
-    /** Los 58 clips enteros y todas las transiciones entre cada par. */
+    /** Los 61 clips enteros y todas las transiciones entre cada par. */
     fun catalogue() {
         GdxNativesLoader.load()
         val numbers = Clip.entries.map { it.number }.toSortedSet()
-        if (numbers.toList() != (1..58).toList()) failures.add("El catálogo no tiene los 58 clips: $numbers")
+        if (numbers.toList() != (1..61).toList()) failures.add("El catálogo no tiene los 61 clips: $numbers")
         val stage = Stage()
         for (clip in Clip.entries) {
             stage.restart()
@@ -346,7 +360,7 @@ class AnimationTest(private val failures: MutableList<String>) {
                     held++
                     if (d > 0.09f) {
                         off++
-                        misses.merge("${session.handler.state} ${p.move}", 1, Int::plus)
+                        misses.merge("${session.handler.state} ${p.move} ${if (p.move == Move.NONE) session.handler.style.name else ""}", 1, Int::plus)
                     }
                     hold.see(d, name)
                 }
@@ -504,7 +518,7 @@ class AnimationTest(private val failures: MutableList<String>) {
             if (n == at) s.pressPrimary(me)
             if (n > at && me.holdTime < 0f && s.hasBall(me)) {
                 if (held >= 0f && (n - at) * FRAME >= held) s.releasePrimary(me, held)
-                else if (held < 0f && me.shooting) s.releasePrimary(me, me.clockAt(0.95f))
+                else if (held < 0f && me.shooting) s.releasePrimary(me, me.clockAt(ShotSolver.SWEET))
             }
         }
     }
@@ -512,12 +526,18 @@ class AnimationTest(private val failures: MutableList<String>) {
     /** Cada entrada: lo que haría el pulgar para que salga ese clip. */
     private val plays: Map<Clip, Scene.() -> Unit> = linkedMapOf(
         Clip.TRIPLE_THREAT_STANCE to { start(0f, 7f, true) },
-        Clip.SPRINT_LEAN to { start(0f, 9.5f, false); act = { stick(0f, -1f) } },
+        Clip.SPRINT_LEAN to { start(0f, 9.5f, false, 0f, -2.5f); act = { stick(0f, -1f) } },
         Clip.HARD_BRAKE_PLANT to { start(0f, 9.5f, false); act = { n -> stick(0f, if (n < 40) -1f else 0.6f) } },
         Clip.CUT_EXPLOSIVE to { start(0f, 9.5f, false); act = { n -> if (n < 40) stick(0f, -1f) else stick(1f, 0f) } },
         Clip.SIZE_UP_BOUNCE to { start(0f, 8f, true, dribbling = true) },
         Clip.DRIBBLE_CRUISE to { start(0f, 9.5f, true, dribbling = true); act = { stick(0.6f, -0.3f) } },
         Clip.DRIBBLE_LOW_ATTACK to { start(0.8f, 6.5f, true, dribbling = true); act = { drive() } },
+        Clip.PROTECT_BODY_DRIBBLE to { start(0f, 7.5f, true, dribbling = true); act = { n -> stick(0.5f, 0f); if (n in 10..60) guard(me.pos.x, me.pos.z - 1.0f) } },
+        Clip.BUMP_ABSORB to { start(0f, 8f, true, dribbling = true); act = { n -> stick(0f, -1f); if (n == 8) guard(0f, me.pos.z - 1.5f) } },
+        Clip.BODY_CHECK_WALL to {
+            start(0f, 5f, false)
+            act = { n -> me.input.body = true; if (n == 10) { foe.place(0f, 6.5f); s.handler.give(foe); s.handler.enterHand() }; if (n in 11..60) { foe.input.moveX = 0f; foe.input.moveZ = -1f; foe.vel.set(0f, 0f, max(-3f, foe.vel.z - 1f)); me.place(0f, me.pos.z); me.yaw = 0f } }
+        },
         Clip.CROSSOVER_KILLER to { start(0f, 7.5f, true, dribbling = true); act = { n -> if (n == 30) s.pressSecondary(me) } },
         Clip.BETWEEN_THE_LEGS to {
             start(0f, 7.5f, true, dribbling = true)
@@ -581,6 +601,14 @@ class AnimationTest(private val failures: MutableList<String>) {
         Clip.PASS_CHEST_SNAP to { start(0f, 8f, true); act = { n -> if (n == 9) s.players[1].place(3f, 6f); if (n == 10) s.passTo(me, s.players[1]) } },
         Clip.HANDOFF_PITCH to { start(0f, 8f, true); act = { n -> if (n == 9) s.players[1].place(1.2f, 8f); if (n == 10) s.passTo(me, s.players[1]) } },
         Clip.PASS_OVERHEAD_LOB to { start(0f, 9f, true, dribbling = true); act = { n -> drive(); if (me.hoopDistance < 4.8f) s.pressLob(me) } },
+        Clip.ALLEY_OOP_CATCH_SLAM to {
+            start(0f, 9f, true, dribbling = true)
+            act = { n ->
+                away()
+                drive()
+                if (s.aerial.lob == null) { if (me.hoopDistance < 4.9f - 0.3f * attempt) s.pressLob(me) } else if (s.aerial.selfOopWindow) s.pressPrimary(me)
+            }
+        },
         Clip.KNOCKDOWN_NATURAL to {
             start(0f, 7f, true, dribbling = true)
             act = { n -> if (n == 10) { guard(0f, 6f); s.players[3].begin(Move.FOUL) } }

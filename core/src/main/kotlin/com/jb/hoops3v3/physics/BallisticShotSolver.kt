@@ -75,8 +75,8 @@ class BallisticShotSolver {
      * Como [solvePerfectShot], pero comprueba el vuelo contra aro y tablero reales. Desde muy cerca o desde detrás del
      * tablero 50° rozaría el hierro: sube el arco lo justo para entrar limpio.
      */
-    fun solveCleanShot(releasePos: Vector3, rimCenter: Vector3, backspinRadS: Float): Vector3 {
-        var angle = 50f
+    fun solveCleanShot(releasePos: Vector3, rimCenter: Vector3, backspinRadS: Float, entryAngleDeg: Float = 50f): Vector3 {
+        var angle = entryAngleDeg
         while (angle <= STEEPEST) {
             val shot = solvePerfectShot(releasePos, rimCenter, backspinRadS, angle)
             if (error < TOLERANCE && scores(releasePos, shot, spin, clean = true)) return shot

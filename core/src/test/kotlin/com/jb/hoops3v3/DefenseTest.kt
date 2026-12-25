@@ -61,6 +61,8 @@ class DefenseTest(private val failures: MutableList<String>) {
             repeat(90 + i * 7) {
                 hold(session, victim, 0f, 6f, toThief + turn)
                 victim.input.body = i % 2 == 0
+                // Siempre con la mano lejana: el defensor llega por -z.
+                victim.handSide = if (victim.right.z >= 0f) 1f else -1f
                 session.step(Court.DT)
             }
             thief.place(0f, 6f - gap)
@@ -107,8 +109,8 @@ class DefenseTest(private val failures: MutableList<String>) {
             // Cruza el balón y el defensor mete la mano al verlo salir.
             victim.beginDribble(Dribble.CROSSOVER_FRONT, if (i % 2 == 0) 1f else -1f, 0f)
             session.handler.cross()
-            for (step in 0 until 70) {
-                if (step == 2) session.pressSecondary(thief)
+            for (step in 0 until 110) {
+                if (step == 18) session.pressSecondary(thief)
                 val x = session.world.ball.pos.x
                 val y = session.world.ball.pos.y
                 val z = session.world.ball.pos.z
@@ -176,9 +178,9 @@ class DefenseTest(private val failures: MutableList<String>) {
     }
 
     private fun human() {
-        val open = HumanShots.shoot(50, 6.95f, false, 5000)
-        val hard = HumanShots.shoot(50, 6.95f, true, 5000)
-        println("IA humana, triples: ${open.made}/50 solo, ${hard.made}/50 punteado (${open.rim + hard.rim} fallos tocan el aro)")
+        val open = HumanShots.shoot(150, 6.95f, false, 5000)
+        val hard = HumanShots.shoot(150, 6.95f, true, 5000)
+        println("IA humana, triples: ${open.made}/150 solo, ${hard.made}/150 punteado (${open.rim + hard.rim} fallos tocan el aro)")
         verify(open.rate in 30f..45f) { "La IA mete el ${open.rate}% de los triples solo" }
         verify(hard.rate in 10f..25f) { "La IA mete el ${hard.rate}% de los triples punteados" }
         val list = listOf(Triple("bajo aro", 1.2f, 68f..84f to 33f..48f), Triple("media", 4.5f, 48f..64f to 18f..32f))

@@ -16,7 +16,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
-// Bote y fintas: 8 a 18.
+// Bote y fintas: 8 a 18, el bote protegido, 59, y el choque del atacante, 60.
 
 /** Parado con el balón vivo: el cuerpo baila sobre el bote y mide al defensor. */
 object SizeUpBounce : Motion() {
@@ -56,149 +56,205 @@ object SizeUpBounce : Motion() {
     }
 }
 
+/** Bote en carrera: el balón va un paso por delante y los hombros apenas giran. */
 object DribbleCruise : Motion() {
     override fun ClipRig.lower() {
-        locomotion(46f - 10f * run, 0.25f * (1f - run))
-        o.bend(Pose.PELVIS, 6f + 3f * run, sign(free) * 5f)
+        locomotion(44f - 10f * run, 0.25f * (1f - run), knees = 0.35f * run)
+        o.bend(Pose.PELVIS, 4f + 2f * run, sign(free) * 4f)
     }
 
     override fun ClipRig.torso() {
         val f = sign(free)
-        o.turn(Pose.SPINE, 6f + 3f * run + 2f * pound, f * 4f, -f * 2.5f)
-        o.turn(Pose.CHEST, 3f, f * 4f, -f * 2.5f)
-        o.turn(Pose.NECK, -9f - 5f * run, -f * 7f)
+        o.turn(Pose.SPINE, 5f + 2f * run + 1.5f * pound, f * 3f)
+        o.turn(Pose.CHEST, 3f, f * 3f)
+        o.turn(Pose.NECK, -8f - 2f * run, -f * 6f)
         // El hombro que bota sube y baja con el balón.
-        o.shrug(hand, 4f - 11f * pound, 8f)
-        o.shrug(free, 2f, 8f)
+        o.shrug(hand, 3f - 9f * pound, 8f)
+        o.shrug(free, 2f, 6f)
     }
 
     override fun ClipRig.arms() {
-        val f = sign(free)
-        val swing = cos((cycle + if (free == 1) 0.5f else 0f) * MathUtils.PI2) * run
-        reach(free, 0.18f - 0.06f * run, -0.27f + 0.06f * abs(swing), 0.24f + 0.20f * swing)
-        o.fingers(free, 0.2f * f, 0.45f, 0.8f)
-        relaxedElbow(free, 0.8f)
+        swingArm(free, run, drive = 0.75f)
         followDribble()
     }
 }
 
-/** Pegado al suelo atacando la pintura, con el antebrazo libre por delante del defensor. */
+/** Pegado al suelo atacando la pintura o a un defensor, con el antebrazo libre por delante. */
 object DribbleLowAttack : Motion() {
     override fun ClipRig.lower() {
-        locomotion(80f - 12f * run, 0.75f - 0.35f * run)
-        o.bend(Pose.PELVIS, 16f, sign(free) * 13f)
+        locomotion(76f - 14f * run, 0.7f - 0.4f * run)
+        o.bend(Pose.PELVIS, 14f, sign(free) * 11f)
     }
 
     override fun ClipRig.torso() {
         val f = sign(free)
-        o.turn(Pose.SPINE, 15f + 3f * pound, f * 10f, -f * 3f)
-        o.turn(Pose.CHEST, 4f, f * 9f, -f * 3f)
-        o.turn(Pose.NECK, -20f, -f * 17f)
-        o.turn(Pose.HEAD, -8f, -f * 6f)
-        o.shrug(hand, 2f - 9f * pound, 6f)
+        o.turn(Pose.SPINE, 14f + 3f * pound, f * 9f, -f * 3f)
+        o.turn(Pose.CHEST, 4f, f * 8f, -f * 3f)
+        o.turn(Pose.NECK, -19f, -f * 15f)
+        o.turn(Pose.HEAD, -7f, -f * 6f)
+        o.shrug(hand, 1f - 9f * pound, 6f)
         o.shrug(free, 7f, 12f)
     }
 
     override fun ClipRig.arms() {
         val f = sign(free)
-        reach(free, 0.30f, -0.04f, 0.26f)
+        reach(free, 0.28f, -0.08f, 0.26f)
         o.fingers(free, -0.2f * f, 0.9f, 0.45f)
         o.elbow(free, 1f * f, -0.25f, 0.35f)
-        followDribble(low = true)
+        followDribble()
     }
 }
 
-/** Hombros que venden el lado viejo, cadera que ya va al nuevo y balón a ras de rodilla. */
+/** Hombro y espalda entre el defensor y el balón, que bota corto al otro lado; el brazo libre marca la distancia. */
+object ProtectBodyDribble : Motion() {
+    override fun ClipRig.lower() {
+        locomotion(68f - 12f * run, 0.7f - 0.35f * run)
+        o.bend(Pose.PELVIS, 13f, sign(free) * 17f, sign(free) * 2f)
+    }
+
+    override fun ClipRig.torso() {
+        val f = sign(free)
+        o.turn(Pose.SPINE, 12f + 2f * pound, f * 13f, f * 3f)
+        o.turn(Pose.CHEST, 4f, f * 9f, f * 2f)
+        // La cabeza mira al aro por encima del hombro.
+        o.turn(Pose.NECK, -16f, -f * 24f)
+        o.turn(Pose.HEAD, -5f, -f * 13f)
+        o.shrug(hand, -2f - 5f * pound, 2f)
+        o.shrug(free, 11f, 12f)
+    }
+
+    override fun ClipRig.arms() {
+        val f = sign(free)
+        val push = 0.03f * wave(5.5f)
+        reach(free, 0.36f + push, -0.05f, 0.18f)
+        o.fingers(free, -0.1f * f, 0.95f, 0.4f)
+        o.elbow(free, 1f * f, 0.05f, 0.1f)
+        followDribble()
+    }
+}
+
+/** Pecho contra pecho sin perder el bote: el tronco rebota hacia atrás, la rodilla traga y vuelve a cargar. */
+object BumpAbsorb : Motion() {
+    private val HIT = KeyframeCurve(0f, 0.1f, 0.09f, 1f, 0.20f, 0.75f, 0.44f, 0f)
+
+    override fun ClipRig.lower() {
+        val k = HIT.at(shock)
+        locomotion(58f + 16f * k, 0.55f)
+        o.v[Pose.PELVIS_POS] += 0.05f * k * shockRight
+        o.v[Pose.PELVIS_POS + 2] += 0.05f * k * shockFront
+        o.bend(Pose.PELVIS, 11f + 7f * k * shockFront, sign(free) * 8f, 6f * k * shockRight)
+    }
+
+    override fun ClipRig.torso() {
+        val k = HIT.at(shock)
+        val f = sign(free)
+        o.turn(Pose.SPINE, 11f + 13f * k * shockFront, f * (6f + 7f * k), 7f * k * shockRight)
+        o.turn(Pose.CHEST, 4f + 8f * k * shockFront, f * (5f + 8f * k), 4f * k * shockRight)
+        o.turn(Pose.NECK, -13f - 9f * k * shockFront, -f * (8f + 9f * k))
+        o.shrug(hand, 0f, 4f)
+        o.shrug(free, 5f + 9f * k, 10f + 6f * k)
+    }
+
+    override fun ClipRig.arms() {
+        val f = sign(free)
+        val k = HIT.at(shock)
+        reach(free, 0.26f - 0.08f * k, -0.10f + 0.04f * k, 0.28f - 0.05f * k)
+        o.fingers(free, -0.4f * f, 0.85f, 0.4f)
+        o.elbow(free, 1f * f, -0.2f, 0.3f)
+        followDribble()
+    }
+}
+
+/** Hombros que venden el lado viejo, cadera que ya va al nuevo y balón estrellado de mano a mano. */
 object CrossoverKiller : Motion() {
-    private val DIP = KeyframeCurve(0f, 0.35f, 0.08f, 1f, 0.17f, 0.9f, 0.32f, 0.25f)
-    private val SELL = KeyframeCurve(0f, -1f, 0.08f, -0.7f, 0.18f, 1f, 0.32f, 0.6f)
+    private val DIP = KeyframeCurve(0f, 0.30f, 0.24f, 0.85f, 0.46f, 1f, 0.72f, 0.65f, 1f, 0.1f)
+    private val SELL = KeyframeCurve(0f, 0f, 0.24f, -1f, 0.34f, -0.8f, 0.60f, 1f, 0.78f, 0.9f, 1f, 0.15f)
 
     private fun ClipRig.side() = MathUtils.clamp(p.burst.dot(p.right), -1f, 1f)
 
     override fun ClipRig.lower() {
-        val k = DIP.at(moveClock)
-        val side = side()
-        locomotion(50f + 38f * k, 0.8f * k)
-        o.v[Pose.PELVIS_POS] = 0.12f * side * k
-        o.bend(Pose.PELVIS, 13f * k, -10f * side * SELL.at(moveClock), 11f * side * k)
+        val k = DIP.at(feint)
+        val s = side() * SELL.at(feint)
+        locomotion(50f + 32f * k, 0.8f * k)
+        o.v[Pose.PELVIS_POS] = 0.13f * s
+        o.bend(Pose.PELVIS, 13f * k, -12f * s, 10f * s)
+        // La pierna de fuera se clava abierta en la carga y desde ella sale el quiebre.
+        val plant = smooth(0.06f, 0.22f, feint) * (1f - smooth(0.46f, 0.66f, feint))
+        val out = if (side() > 0f) 0 else 1
+        val a = Pose.LEGS + out * Pose.LEG
+        o.foot(
+            out, MathUtils.lerp(o.v[a], 0.34f * sign(out), plant), MathUtils.lerp(o.v[a + 1], BodyShape.ANKLE, plant),
+            MathUtils.lerp(o.v[a + 2], 0.10f, plant), MathUtils.lerp(o.v[a + 3], 0f, plant), 0.4f
+        )
     }
 
     override fun ClipRig.torso() {
-        val k = DIP.at(moveClock)
-        val s = side() * SELL.at(moveClock)
-        o.turn(Pose.SPINE, 15f * k, -10f * s, 11f * s)
-        o.turn(Pose.CHEST, 4f, -9f * s, 8f * s)
-        o.turn(Pose.NECK, -17f * k, 13f * s, -11f * s)
+        val k = DIP.at(feint)
+        val s = side() * SELL.at(feint)
+        o.turn(Pose.SPINE, 8f + 9f * k, -11f * s, 11f * s)
+        o.turn(Pose.CHEST, 4f, -10f * s, 8f * s)
+        o.turn(Pose.NECK, -8f - 10f * k, 13f * s, -11f * s)
         o.turn(Pose.HEAD, -4f, 5f * s)
     }
 
-    override fun ClipRig.arms() = swapHands(smooth(0.02f, 0.15f, moveClock), -0.55f)
+    override fun ClipRig.arms() = swapHands(-0.55f)
 }
 
-/** Zancada abierta en el sitio y balón por debajo de la cadera. */
+/** Zancada abierta en el sitio y balón contra el suelo bajo el muslo. */
 object BetweenTheLegs : Motion() {
-    private val OPEN = KeyframeCurve(0f, 0.30f, 0.09f, 1f, 0.20f, 1f, 0.31f, 0.2f)
+    private val OPEN = KeyframeCurve(0f, 0f, 0.26f, 1f, 0.70f, 1f, 1f, 0f)
+    private val ROCK = KeyframeCurve(0f, 0f, 0.24f, -0.8f, 0.62f, 1f, 1f, 0f)
 
     override fun ClipRig.lower() {
-        val k = OPEN.at(moveClock)
+        val k = OPEN.at(feint)
         val s = sign(hand)
         locomotion(50f + 18f * k, 0.5f)
-        o.bend(Pose.PELVIS, 13f * k, -9f * s * k, 5f * s * k)
+        o.bend(Pose.PELVIS, 13f * k, -9f * s * ROCK.at(feint), 6f * s * ROCK.at(feint))
         for (side in 0..1) {
             // Delante, la pierna del lado al que llega el balón.
             val a = Pose.LEGS + side * Pose.LEG
             val lead = if (side == hand) 1f else -1f
             o.foot(
-                side, MathUtils.lerp(o.v[a], 0.20f * sign(side), k), MathUtils.lerp(o.v[a + 1], BodyShape.ANKLE, k),
+                side, MathUtils.lerp(o.v[a], 0.21f * sign(side), k), MathUtils.lerp(o.v[a + 1], BodyShape.ANKLE, k),
                 MathUtils.lerp(o.v[a + 2], 0.38f * lead, k), MathUtils.lerp(o.v[a + 3], if (lead < 0f) 30f else 0f, k), 0.45f
             )
         }
     }
 
     override fun ClipRig.torso() {
-        val k = OPEN.at(moveClock)
-        val s = sign(hand)
-        o.turn(Pose.SPINE, 15f * k, -6f * s * k, 6f * s * k)
-        o.turn(Pose.CHEST, 5f)
-        o.turn(Pose.NECK, -21f * k, 11f * s * k, -6f * s * k)
+        val k = OPEN.at(feint)
+        val s = sign(hand) * ROCK.at(feint)
+        o.turn(Pose.SPINE, 8f + 9f * k, -8f * s, 7f * s)
+        o.turn(Pose.CHEST, 5f, -7f * s)
+        o.turn(Pose.NECK, -9f - 13f * k, 13f * s, -6f * s)
     }
 
-    override fun ClipRig.arms() = swapHands(smooth(0.07f, 0.20f, moveClock), -0.7f)
+    override fun ClipRig.arms() = swapHands(-0.7f)
 }
 
-/** En carrera: la mano rodea la cadera y el hombro contrario se adelanta. */
+/** En carrera: la mano rodea la cadera, el balón pica por detrás y el hombro contrario se adelanta. */
 object BehindTheBack : Motion() {
-    private val SINK = KeyframeCurve(0f, 0.2f, 0.12f, 1f, 0.22f, 0.9f, 0.34f, 0.1f)
-    private val WRAP = KeyframeCurve(0f, 0f, 0.13f, 1f, 0.34f, -0.3f)
+    private val SINK = KeyframeCurve(0f, 0.2f, 0.30f, 1f, 0.66f, 0.9f, 1f, 0.1f)
+    private val WRAP = KeyframeCurve(0f, 0f, 0.27f, 1f, 0.72f, -0.75f, 1f, 0f)
 
     override fun ClipRig.lower() {
-        val k = SINK.at(moveClock)
+        val k = SINK.at(feint)
         val s = sign(hand)
         locomotion(46f + 13f * k, 0.3f)
-        o.bend(Pose.PELVIS, 8f * k, 7f * s * WRAP.at(moveClock), 6f * s * k)
+        o.v[Pose.PELVIS_POS + 2] += 0.07f * k
+        o.bend(Pose.PELVIS, 8f * k, 9f * s * WRAP.at(feint), 5f * s * k)
     }
 
     override fun ClipRig.torso() {
-        val k = SINK.at(moveClock)
-        val w = WRAP.at(moveClock)
+        val k = SINK.at(feint)
+        val w = WRAP.at(feint)
         val s = sign(hand)
-        o.turn(Pose.SPINE, 7f * k, 11f * s * w, 4f * s * k)
-        o.turn(Pose.CHEST, 2f, 15f * s * w)
-        o.turn(Pose.NECK, -12f * k, -24f * s * w, -4f * s * k)
+        o.turn(Pose.SPINE, 7f + 3f * k, 12f * s * w, 4f * s * k)
+        o.turn(Pose.CHEST, 2f, 16f * s * w)
+        o.turn(Pose.NECK, -8f - 5f * k, -25f * s * w, -4f * s * k)
     }
 
-    override fun ClipRig.arms() {
-        val u = smooth(0.12f, 0.21f, moveClock)
-        for (side in 0..1) {
-            val s = sign(side)
-            val w = if (side == hand) u else 1f - u
-            reach(side, 0.24f, -0.34f, 0.16f)
-            pull(side, ball.x + 0.10f * s, ball.y + 0.05f, ball.z - 0.08f, w)
-            o.fingers(side, -0.8f * s, -0.5f, 0.2f)
-            o.elbow(side, 0.9f * s, 0.1f, -0.8f)
-            grip[side] = w > 0.5f
-        }
-    }
+    override fun ClipRig.arms() = swapHands(-0.5f, across = 0.8f, front = 0.25f)
 }
 
 /**
@@ -206,8 +262,8 @@ object BehindTheBack : Motion() {
  * contrario. La mano de [Player.handSide] ya es la que lo recupera.
  */
 object Shammgod : Motion() {
-    private val BAIT = KeyframeCurve(0f, 0f, 0.13f, 1f, 0.20f, 0.9f, 0.32f, -0.7f, 0.46f, 0f)
-    private val SINK = KeyframeCurve(0f, 0.3f, 0.14f, 1f, 0.30f, 0.85f, 0.46f, 0.15f)
+    private val BAIT = KeyframeCurve(0f, 0f, 0.17f, 1f, 0.27f, 0.95f, 0.43f, -0.8f, 0.62f, 0f)
+    private val SINK = KeyframeCurve(0f, 0.3f, 0.17f, 1f, 0.40f, 0.85f, 0.62f, 0.15f)
 
     override fun ClipRig.lower() {
         val k = SINK.at(moveClock)
@@ -218,7 +274,7 @@ object Shammgod : Motion() {
         o.bend(Pose.PELVIS, 17f * k, -9f * out, 10f * out)
         // Zancada larga hacia el lado del engaño.
         val a = Pose.LEGS + free * Pose.LEG
-        val w = smooth(0.02f, 0.10f, moveClock) * (1f - smooth(0.20f, 0.32f, moveClock))
+        val w = smooth(0.03f, 0.14f, moveClock) * (1f - smooth(0.30f, 0.44f, moveClock))
         o.foot(
             free, MathUtils.lerp(o.v[a], 0.30f * sign(free), w), MathUtils.lerp(o.v[a + 1], BodyShape.ANKLE, w),
             MathUtils.lerp(o.v[a + 2], 0.40f, w), MathUtils.lerp(o.v[a + 3], -6f, w), 0.3f
@@ -236,6 +292,10 @@ object Shammgod : Motion() {
     }
 
     override fun ClipRig.arms() {
+        if (feint >= ClipRig.RESUME) {
+            followDribble()
+            return
+        }
         val yank = smooth(Player.SHAMMGOD_YANK - 0.06f, Player.SHAMMGOD_YANK + 0.01f, moveClock)
         val old = free
         reach(old, 0.22f, -0.12f, 0.30f)
@@ -246,7 +306,7 @@ object Shammgod : Motion() {
         // La otra espera pegada al pecho y sale como un látigo.
         reach(hand, -0.02f, -0.24f, 0.32f)
         o.elbow(hand, 0.8f * sign(hand), -0.1f, -0.6f)
-        pull(hand, ball.x + 0.12f * -sign(hand) * (1f - smooth(0.24f, 0.36f, moveClock)), ball.y + 0.08f, ball.z - 0.05f, yank)
+        pull(hand, ball.x + 0.12f * -sign(hand) * (1f - smooth(0.31f, 0.43f, moveClock)), ball.y + 0.08f, ball.z - 0.05f, yank)
         o.fingers(hand, -0.8f * sign(hand), -0.35f, 0.7f)
         grip[hand] = yank >= 0.5f
     }
@@ -254,7 +314,7 @@ object Shammgod : Motion() {
 
 /** Frena, se yergue y mira al aro como si fuera a tirar; luego cae otra vez sobre el bote. */
 object HesiStutter : Motion() {
-    private val RISE = KeyframeCurve(0f, 0f, 0.10f, 1f, 0.22f, 1f, 0.36f, 0f)
+    private val RISE = KeyframeCurve(0f, 0f, 0.15f, 1f, 0.36f, 1f, 0.56f, 0f)
 
     override fun ClipRig.lower() {
         val up = RISE.at(moveClock)
@@ -286,7 +346,7 @@ object HesiStutter : Motion() {
 
 /** Vuelta completa sobre el pie de pivote: balón pegado a la cadera y codo libre protegiendo. */
 object SpinMove360 : Motion() {
-    private val SINK = KeyframeCurve(0f, 0.2f, 0.10f, 1f, 0.34f, 1f, 0.46f, 0.2f)
+    private val SINK = KeyframeCurve(0f, 0.2f, 0.16f, 1f, 0.46f, 1f, 0.64f, 0.2f)
 
     override fun ClipRig.lower() {
         val k = SINK.at(moveClock)
@@ -325,21 +385,21 @@ object SpinMove360 : Motion() {
 
 /** La pierna adelantada empuja el suelo, el cuerpo sale despedido atrás y el balón vuelve pegado a la mano. */
 object StepBackSnatch : Motion() {
-    private val PUSH = KeyframeCurve(0f, 0.4f, 0.08f, 1f, 0.2f, 0.65f, 0.36f, 0.15f)
+    private val PUSH = KeyframeCurve(0f, 0.3f, 0.15f, 1f, 0.40f, 0.65f, 0.58f, 0.1f)
 
     override fun ClipRig.lower() {
         val k = PUSH.at(moveClock)
         locomotion(46f + 34f * k, 0.4f)
         o.bend(Pose.PELVIS, 6f - 19f * k)
         val a = Pose.LEGS + free * Pose.LEG
-        o.foot(free, 0.16f * sign(free), BodyShape.ANKLE + 0.10f * smooth(0.10f, 0.20f, moveClock) * k, MathUtils.lerp(o.v[a + 2], 0.46f, k), -17f * k, 0.2f)
+        o.foot(free, 0.16f * sign(free), BodyShape.ANKLE + 0.10f * smooth(0.15f, 0.28f, moveClock) * k, MathUtils.lerp(o.v[a + 2], 0.46f, k), -17f * k, 0.2f)
         contact[free] = false
     }
 
     override fun ClipRig.torso() {
         val k = PUSH.at(moveClock)
         o.turn(Pose.SPINE, 9f - 6f * k)
-        o.turn(Pose.CHEST, 2f, sign(free) * 9f * k)
+        o.turn(Pose.CHEST, 4f, sign(hand) * 8f * k)
         o.turn(Pose.NECK, -8f + 9f * k)
         o.turn(Pose.HEAD, -4f * k)
         shrugBoth(6f * k, 4f)
@@ -355,7 +415,7 @@ object StepBackSnatch : Motion() {
 
 /** Zarpazo de pie y hombro que obliga al defensor a responder. */
 object JabStepFake : Motion() {
-    private val STAB = KeyframeCurve(0f, 0f, 0.11f, 1f, 0.16f, 0.95f, 0.30f, 0f)
+    private val STAB = KeyframeCurve(0f, 0f, 0.16f, 1f, 0.26f, 0.95f, 0.48f, 0f)
 
     private fun ClipRig.foot() = if (p.jabSide > 0f) 1 else 0
 

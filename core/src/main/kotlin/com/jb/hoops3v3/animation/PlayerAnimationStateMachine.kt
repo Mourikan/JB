@@ -2,9 +2,11 @@ package com.jb.hoops3v3.animation
 
 import com.jb.hoops3v3.gameplay.Celebration
 import com.jb.hoops3v3.gameplay.Dribble
+import com.jb.hoops3v3.gameplay.DribbleStyle
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.OffBall
+import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.max
@@ -176,6 +178,8 @@ class PlayerAnimationStateMachine {
             Move.NONE -> when {
                 p.slip > 0f -> Clip.ANKLE_BREAKER_STUMBLE
                 p.recovery > 0f -> Clip.STEAL_WHIFF_RECOIL
+                p.bumped > 0f && p.grounded && s.match.phase == Phase.LIVE_PLAY && (rig.hasBall || actionLockTimer <= 0f) ->
+                    if (!rig.hasBall) Clip.BODY_CHECK_WALL else if (s.handler.dribbling) Clip.BUMP_ABSORB else null
                 else -> null
             }
         }
@@ -208,7 +212,7 @@ class PlayerAnimationStateMachine {
         sinceCut += dt
         if (p.grounded && !grounded) sinceLanding = 0f
         grounded = p.grounded
-        if (!p.grounded || p.prone || p.speed < 1.8f) return
+        if (!p.grounded || p.prone || p.speed < 1.4f) return
         val v = p.speed
         val a = p.accel
         val along = (a.x * p.vel.x + a.z * p.vel.z) / v
@@ -238,14 +242,13 @@ class PlayerAnimationStateMachine {
             sinceCut < 0.26f -> Clip.CUT_EXPLOSIVE
             sinceBrake < 0.28f -> Clip.HARD_BRAKE_PLANT
             rig.hasBall && !dribbling -> held(rig)
-            dribbling && attackingLow(p) -> Clip.DRIBBLE_LOW_ATTACK
-            p.offBall == OffBall.V_CUT && p.speed < 4.2f -> Clip.OFFBALL_V_CUT
-            p.speed > (if (lower == Clip.SPRINT_LEAN) 3.6f else 4.2f) -> Clip.SPRINT_LEAN
-            dribbling -> if (p.speed > (if (lower == Clip.SIZE_UP_BOUNCE) 0.7f else 0.4f)) Clip.DRIBBLE_CRUISE else Clip.SIZE_UP_BOUNCE
+            p.offBall == OffBall.V_CUT && p.speed < 3.2f -> Clip.OFFBALL_V_CUT
+            p.speed > (if (lower == Clip.SPRINT_LEAN) 2.95f else 3.40f) -> Clip.SPRINT_LEAN
+            dribbling -> bounce(rig)
             boxingOut(s, p) -> Clip.BOX_OUT_SEAL
             contesting(s, p) -> Clip.CLOSEOUT_CONTEST
             p.offBall == OffBall.DENY -> Clip.OFFBALL_DENY_STANCE
-            p.offBall == OffBall.CALL && p.speed < 2.6f -> Clip.CALL_FOR_PASS
+            p.offBall == OffBall.CALL && p.speed < 2.0f -> Clip.CALL_FOR_PASS
             p.offBall == OffBall.REPOSITION && p.speed > 0.35f -> Clip.OFFBALL_REPOSITION_JOG
             guarding(rig) -> Clip.DEFENSE_STANCE_SLIDE
             p.speed > (if (lower == Clip.JOG_OFFBALL) 0.3f else 0.5f) -> Clip.JOG_OFFBALL
@@ -259,9 +262,7 @@ class PlayerAnimationStateMachine {
         val p = rig.p
         if (rig.hasBall) return when {
             !s.handler.dribbling -> held(rig)
-            attackingLow(p) -> Clip.DRIBBLE_LOW_ATTACK
-            p.speed > (if (upper == Clip.SIZE_UP_BOUNCE) 0.7f else 0.4f) -> Clip.DRIBBLE_CRUISE
-            else -> Clip.SIZE_UP_BOUNCE
+            else -> bounce(rig)
         }
         val coming = s.passes.active?.to == p.index
         if (coming && incoming(rig) < CATCH_RANGE) return Clip.CATCH_PREPARE
@@ -296,9 +297,13 @@ class PlayerAnimationStateMachine {
 
     private fun catching(rig: ClipRig) = rig.session.handler.heldClock < CATCH_TIME && rig.p.grounded && rig.p.move == Move.NONE
 
-    /** Balón protegido o entrando en la pintura. */
-    private fun attackingLow(p: Player): Boolean =
-        p.input.body || p.hoopDistance < (if (upper == Clip.DRIBBLE_LOW_ATTACK) 4.4f else 3.9f) && p.speed > 1.6f && p.attackingRim()
+    /** El cuerpo bota como bota el balón. */
+    private fun bounce(rig: ClipRig): Clip = when (rig.session.handler.style) {
+        DribbleStyle.SIZE_UP -> Clip.SIZE_UP_BOUNCE
+        DribbleStyle.CRUISE -> Clip.DRIBBLE_CRUISE
+        DribbleStyle.LOW -> Clip.DRIBBLE_LOW_ATTACK
+        DribbleStyle.PROTECT -> Clip.PROTECT_BODY_DRIBBLE
+    }
 
     private fun boxingOut(s: GameSession, p: Player): Boolean =
         p.input.body && s.handler.owner == null && s.world.ball.pos.y > 1f && p.distanceTo(s.foeOf(p)) < 2.5f
@@ -306,7 +311,7 @@ class PlayerAnimationStateMachine {
     private fun contesting(s: GameSession, p: Player): Boolean {
         val shooter = s.handler.owner ?: return false
         if (shooter.team == p.team || shooter.distanceTo(p) > 2.7f) return false
-        return shooter.move == Move.GATHER || shooter.move == Move.PUMP_FAKE || shooter.move == Move.JUMP_SHOT
+        return s.contest.closingOut(p) || shooter.move == Move.GATHER || shooter.move == Move.PUMP_FAKE || shooter.move == Move.JUMP_SHOT
     }
 
     private companion object {
@@ -316,7 +321,7 @@ class PlayerAnimationStateMachine {
         const val MEET_TIME = 0.95f
         const val WINDMILL_FROM = 1.92f
         const val PIN_RANGE = 1.9f
-        const val CUT_ACCEL = 8.5f
-        const val BRAKE_ACCEL = 8f
+        const val CUT_ACCEL = 6.6f
+        const val BRAKE_ACCEL = 7.2f
     }
 }

@@ -230,7 +230,7 @@ class UiCanvas : Disposable {
         for (i in 0 until n) strip(x, y, r, t, MathUtils.PI2 * (from + 0.25f * i / n), MathUtils.PI2 * (from + 0.25f * (i + 1) / n))
     }
 
-    private fun segments(r: Float) = MathUtils.clamp((r * scale * 0.18f).toInt() + 8, 8, 28) / 4 * 4
+    private fun segments(r: Float) = MathUtils.clamp((r * scale * 0.18f).toInt() + 8, 8, 24) / 4 * 4
 
     /** Texto centrado verticalmente en [y]. [size] es la altura nominal de la letra. Devuelve su anchura. */
     fun text(value: String, x: Float, y: Float, size: Float, color: Color, alpha: Float = 1f, align: Align = Align.LEFT, maxWidth: Float = 0f): Float {

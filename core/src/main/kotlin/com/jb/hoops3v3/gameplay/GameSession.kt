@@ -52,6 +52,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val steals = StealPhysicsSystem(this)
     val autoSwitch = AutoSwitchController(this)
     val celebration = CelebrationDirector(this)
+    val bodies = BodyContactSystem(this)
+    val contest = ShotContestSystem(this)
     val meter = ShotMeter()
     private val detector = ScoreDetector()
     private val solver = ShotSolver()
@@ -363,12 +365,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         if (style == Dribble.STEP_BACK) {
             handler.enterHand()
             p.beginBurst(Move.STEP_BACK, awayX, awayZ)
-            wrongFoot(p, awayX / d, awayZ / d)
             return
         }
         if (style == Dribble.HESI_PULL) {
             p.beginDribble(style, p.forward.x, p.forward.z)
-            freeze(p)
             return
         }
         // Lateral respecto a la línea al aro.
@@ -382,12 +382,17 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             Dribble.SPIN_MOVE -> sign(stick)
             Dribble.BEHIND_THE_BACK -> if ((foe.pos.x - p.pos.x) * lx + (foe.pos.z - p.pos.z) * lz > 0f) -1f else 1f
             // El resto, contra la inercia propia o, si no la hay, hacia la mano nueva.
-            else -> if (abs(drift) > 0.6f) -sign(drift) else if ((p.right.x * lx + p.right.z * lz) * p.handSide > 0f) -1f else 1f
+            else -> if (abs(drift) > 0.45f) -sign(drift) else if ((p.right.x * lx + p.right.z * lz) * p.handSide > 0f) -1f else 1f
         }
         val ahead = if (style == Dribble.SPIN_MOVE) 0.8f else 0.35f
         p.beginDribble(style, lx * side - awayX / d * ahead, lz * side - awayZ / d * ahead)
         handler.cross()
-        if (style == Dribble.SPIN_MOVE) freeze(p) else wrongFoot(p, lx * side, lz * side)
+    }
+
+    /** Llega el quiebre: es ahora, y no al pulsar, cuando el defensor pica o aguanta. */
+    private fun sell(p: Player) {
+        p.sold = true
+        p.opened = if (p.move == Move.SPIN || p.move == Move.HESI) freeze(p) else wrongFoot(p, p.burst.x, p.burst.z)
     }
 
     /** Elige la finta por el stick, la carrera y el defensor. (toX, toZ): hacia el aro. */
@@ -408,36 +413,41 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         return when {
             advance < -0.55f && lateral < 0.8f -> Dribble.STEP_BACK
             gap < SPIN_RANGE && ahead && advance > 0.3f && lateral > 0.3f && p.hoopDistance < 7f -> Dribble.SPIN_MOVE
-            advance > 0.45f && ahead && gap in 0.9f..2.6f && p.speed > 2.0f && last != Dribble.SHAMMGOD -> Dribble.SHAMMGOD
-            p.speed > 2.4f && gap < 2.4f && (fleeing > 0.3f || lateral > 0.72f) -> Dribble.BEHIND_THE_BACK
-            advance > 0.75f && gap in 1.1f..4f && p.speed > 1.5f && !(chained && last == Dribble.HESI_PULL) -> Dribble.HESI_PULL
-            chained && last == Dribble.BETWEEN_THE_LEGS -> if (p.speed > 1.2f) Dribble.BEHIND_THE_BACK else Dribble.CROSSOVER_FRONT
+            advance > 0.45f && ahead && gap in 0.9f..2.6f && p.speed > 1.5f && last != Dribble.SHAMMGOD -> Dribble.SHAMMGOD
+            p.speed > 1.8f && gap < 2.4f && (fleeing > 0.3f || lateral > 0.72f) -> Dribble.BEHIND_THE_BACK
+            advance > 0.75f && gap in 1.1f..4f && p.speed > 1.15f && !(chained && last == Dribble.HESI_PULL) -> Dribble.HESI_PULL
+            chained && last == Dribble.BETWEEN_THE_LEGS -> if (p.speed > 0.9f) Dribble.BEHIND_THE_BACK else Dribble.CROSSOVER_FRONT
             gap < 1.9f && lateral < 0.5f || chained && last == Dribble.CROSSOVER_FRONT -> Dribble.BETWEEN_THE_LEGS
             else -> Dribble.CROSSOVER_FRONT
         }
     }
 
     /** El defensor se queda clavado un instante, sin llegar a caerse. */
-    private fun freeze(attacker: Player) {
+    private fun freeze(attacker: Player): Boolean {
         val d = foeOf(attacker)
-        if (!d.balanced || d.distanceTo(attacker) > 2.6f) return
-        d.slip = max(d.slip, 0.22f)
-        d.lockLost = max(d.lockLost, 0.32f)
+        if (!d.balanced || d.distanceTo(attacker) > 2.6f) return false
+        d.slip = max(d.slip, 0.26f)
+        d.lockLost = max(d.lockLost, 0.38f)
+        d.beaten = max(d.beaten, 0.7f)
+        return true
     }
 
     /** Si la inercia del defensor va en contra del cambio, la suela patina; si es extrema, cae. */
-    private fun wrongFoot(attacker: Player, dirX: Float, dirZ: Float) {
+    private fun wrongFoot(attacker: Player, dirX: Float, dirZ: Float): Boolean {
         val d = foeOf(attacker)
-        if (!d.balanced || d.distanceTo(attacker) > 2.4f) return
+        if (!d.balanced || d.distanceTo(attacker) > 2.4f) return false
         val against = -(d.vel.x * dirX + d.vel.z * dirZ)
-        if (against < 0.7f || knockdown.ankleBreaker(attacker, d, against)) return
+        if (against < WRONG_FOOT) return false
+        if (knockdown.ankleBreaker(attacker, d, against)) return true
         slide(d)
         if (attacker.team == 0) feedback.show("FINTA", Tone.GOOD)
+        return true
     }
 
     private fun slide(d: Player) {
         d.slip = if (d.input.body) 0.30f else 0.40f
-        d.lockLost = 0.40f
+        d.lockLost = 0.45f
+        d.beaten = 0.9f
     }
 
     /**
@@ -484,28 +494,30 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     // ---------------------------------------------------------------- simulación
 
-    fun step(dt: Float) {
+    /** [brains]: falso deja las entradas de todos en manos de quien llama. */
+    fun step(dt: Float, brains: Boolean = true) {
         val ball = world.ball
         ball.prevPos.set(ball.pos)
         feedback.step(dt)
         blockAge += dt
         match.step(dt, handler.owner)
         autoSwitch.step(dt)
-        ai.step(dt)
+        if (brains) ai.step(dt)
         if (match.phase == Phase.INBOUND_CHECK) stepInbound()
         if (!playing) for (p in players) p.input.clear()
         celebration.step(dt)
         fedAge += dt
 
         val loose = handler.state == BallState.LOOSE
+        for (p in players) if (p.active) steer(p)
+        bodies.sense(dt)
         for (p in players) {
             if (!p.active) continue
             val mine = hasBall(p)
-            steer(p)
             if (p.move == Move.FOUL) fouls.step(p)
             p.step(dt, mine, mine && handler.dribbling, foeOf(p), ball.pos, loose)
         }
-        for (i in players.indices) for (j in i + 1 until players.size) resolveBodies(players[i], players[j])
+        for (i in players.indices) for (j in i + 1 until players.size) bodies.resolve(players[i], players[j])
         handler.step(dt, handler.owner?.let { foeOf(it) })
         for (p in players) if (p.active) stepMove(p, dt)
         for (p in players) if (p.active) tryBlock(p)
@@ -517,6 +529,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         passes.step(dt)
         if (inbounding && passes.active == null) inbounding = false
         steals.tick(dt)
+        contest.step(dt)
         meter.step(dt, this)
         detector.tick(dt)
         world.step(dt, handler.ballFree)
@@ -550,16 +563,18 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
                 val foe = foeOf(p)
                 if (!biteAnnounced && foe.move == Move.BLOCK && foe.distanceTo(p) < 2.4f) {
                     biteAnnounced = true
+                    foe.beaten = 1f
                     if (p.team == 0) feedback.show("FINTA", Tone.GOOD)
                 }
                 if (p.moveTime >= BallHandler.PUMP_TIME) finishWithBall(p)
             }
             Move.JUMP_SHOT, Move.DUNK, Move.CLUTCH, Move.LAYUP, Move.HOOK -> stepAirShot(p, dt)
             Move.LOB -> if (p.moveTime >= AerialMoves.LOB_GESTURE) stepLob(p)
-            Move.CROSSOVER -> if (p.moveTime > p.dribble.time + 0.04f) p.begin(Move.NONE)
-            Move.HESI, Move.SPIN -> if (p.moveTime > p.dribble.time) p.begin(Move.NONE)
-            Move.STEP_BACK -> if (p.moveTime > 0.32f) p.begin(Move.NONE)
-            Move.JAB -> if (p.moveTime > 0.28f) p.begin(Move.NONE)
+            Move.CROSSOVER, Move.HESI, Move.SPIN, Move.STEP_BACK -> {
+                if (!p.sold && p.feint >= Dribble.LOAD) sell(p)
+                if (p.feint >= 1f) p.finishDribble()
+            }
+            Move.JAB -> if (p.moveTime > JAB_TIME) p.begin(Move.NONE)
             Move.STEAL -> steals.step(p, dt)
             Move.PASS -> if (!hasBall(p)) p.begin(Move.NONE)
             else -> Unit
@@ -575,7 +590,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val dx = p.pos.x - d.pos.x
         val dz = p.pos.z - d.pos.z
         val gap = max(sqrt(dx * dx + dz * dz), 0.01f)
-        if (d.balanced && gap < 2.2f && (d.vel.x * dx + d.vel.z * dz) / gap > 0.8f) slide(d)
+        if (d.balanced && gap < 2.2f && (d.vel.x * dx + d.vel.z * dz) / gap > 0.6f) slide(d)
     }
 
     private fun stepLob(p: Player) {
@@ -688,17 +703,6 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         return radial * radial + dy * dy < reach * reach
     }
 
-    /** Presión 0..1 del rival que más molesta con las manos arriba. */
-    fun contestOn(p: Player): Float {
-        var worst = 0f
-        for (q in players) {
-            if (q.team == p.team || !q.active || q.move != Move.BLOCK || q.grounded) continue
-            worst = max(worst, MathUtils.clamp((CONTEST_RANGE - q.distanceTo(p)) / 0.6f, 0f, 1f))
-        }
-        // El gancho protege el balón con el cuerpo.
-        return if (p.move == Move.HOOK) worst * 0.55f else worst
-    }
-
     private fun contestSide(p: Player): Float {
         val foe = foeOf(p)
         val dx = Court.HOOP_X - p.pos.x
@@ -714,7 +718,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val sway = (p.vel.z * dx - p.vel.x * dz) / max(sqrt(dx * dx + dz * dz), 0.1f)
         val move = p.move
         val touch = move == Move.LAYUP || move == Move.CLUTCH && p.hoopDistance < Player.LAYUP_RANGE
-        solver.launch(world.ball, fill, contestOn(p), contestSide(p), sway, touch)
+        solver.launch(world.ball, fill, contest.level(p), contestSide(p), sway, touch)
         startShot(p, move)
         finishRelease(p, fill)
     }
@@ -728,7 +732,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val d = sqrt(dx * dx + dz * dz)
         val above = ball.pos.y - Court.HOOP_Y
         if (above <= 0.10f || d >= 0.8f) {
-            solver.launch(ball, fill, contestOn(p), contestSide(p), touch = true)
+            solver.launch(ball, fill, contest.level(p), contestSide(p), touch = true)
             startShot(p, Move.LAYUP)
             finishRelease(p, fill)
             return
@@ -750,18 +754,20 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     }
 
     private fun finishRelease(p: Player, fill: Float) {
-        perfectShot = ShotSolver.green(fill)
+        val grade = contest.gradeOf(p)
+        perfectShot = grade.green(fill)
         trail = trail || perfectShot
         if (p !== controlled) return
-        meter.release(fill)
+        meter.release(fill, grade)
         when {
             perfectShot -> feedback.show("¡PERFECTO!", Tone.GOOD)
-            fill < ShotSolver.GREEN_FROM -> feedback.show("PRONTO", Tone.NEUTRAL)
+            fill < grade.greenFrom -> feedback.show("PRONTO", Tone.NEUTRAL)
             else -> feedback.show("TARDE", Tone.NEUTRAL)
         }
     }
 
     private fun startShot(p: Player, kind: Move) {
+        contest.released(p)
         releaseBall(p)
         shooter = p
         assister = feederOf(p)
@@ -772,74 +778,6 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         shotPending = true
         p.holdTime = -1f
         p.pickupLock = 0.5f
-    }
-
-    // ---------------------------------------------------------------- cuerpos
-
-    private fun bodyRadius(p: Player) =
-        if (p.move == Move.BUMP) 0.5f * CelebrationDirector.BUMP_GAP
-        else if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else Player.BODY_RADIUS
-
-    private fun bodyWeight(p: Player) = when {
-        p.move == Move.DUNK && !p.grounded -> 3f
-        p.input.body && hasBall(p) -> 3f
-        p.input.body && handler.state == BallState.LOOSE -> 3f
-        p.input.body -> 1.8f
-        else -> 1f
-    } * p.attributes.balance
-
-    /**
-     * Cápsulas verticales. Contacto firme y sin rebote: los cuerpos se separan poco a poco, el choque se come la velocidad
-     * de avance y la fricción frena el roce lateral. De pie, quien recibe el empujón apenas cede.
-     */
-    private fun resolveBodies(a: Player, b: Player) {
-        if (!a.active || !b.active || a.prone || b.prone || abs(a.pos.y - b.pos.y) > 1.3f) return
-        var nx = b.pos.x - a.pos.x
-        var nz = b.pos.z - a.pos.z
-        val minDist = bodyRadius(a) + bodyRadius(b)
-        if (abs(nx) > minDist || abs(nz) > minDist) return
-        val d = sqrt(nx * nx + nz * nz)
-        if (d >= minDist) return
-        if (d > 1e-4f) {
-            nx /= d
-            nz /= d
-        } else {
-            nx = 0f
-            nz = 1f
-        }
-        val wa = bodyWeight(a)
-        val wb = bodyWeight(b)
-        val shareA = wb / (wa + wb)
-        val shareB = 1f - shareA
-        val overlap = min((minDist - d) * SEPARATION_RATE, MAX_SEPARATION_STEP)
-        a.pos.add(-nx * overlap * shareA, 0f, -nz * overlap * shareA)
-        b.pos.add(nx * overlap * shareB, 0f, nz * overlap * shareB)
-
-        val alongA = a.vel.x * nx + a.vel.z * nz
-        val alongB = b.vel.x * nx + b.vel.z * nz
-        val closing = alongA - alongB
-        if (closing > 0f) {
-            val rivals = a.team != b.team && match.phase == Phase.LIVE_PLAY
-            if (rivals && hasBall(a)) fouls.onBodyContact(b, a, closing)
-            else if (rivals && hasBall(b)) fouls.onBodyContact(a, b, closing)
-            if (rivals && match.phase == Phase.LIVE_PLAY && knockdown.aerialCollision(a, b, nx, nz, closing)) return
-            // Choque inelástico: ambos acaban a la misma velocidad sobre la línea de contacto.
-            var common = alongA * shareB + alongB * shareA
-            if (a.grounded && b.grounded) {
-                // Los pies plantados hacen de muro: nadie sale despedido por un empujón.
-                common = if (common > 0f) min(common, max(alongB, SHOVE_SPEED)) else max(common, min(alongA, -SHOVE_SPEED))
-            }
-            // El pecho cede: el choque se absorbe en unas centésimas, no de golpe.
-            val pushA = (common - alongA) * BODY_ABSORPTION
-            val pushB = (common - alongB) * BODY_ABSORPTION
-            // Roce lateral de Coulomb, proporcional a la fuerza del choque.
-            val slide = (a.vel.x - b.vel.x) * -nz + (a.vel.z - b.vel.z) * nx
-            val rub = MathUtils.clamp(slide, -BODY_FRICTION * BODY_ABSORPTION * closing, BODY_FRICTION * BODY_ABSORPTION * closing)
-            a.vel.add(nx * pushA + nz * rub * shareA, 0f, nz * pushA - nx * rub * shareA)
-            b.vel.add(nx * pushB - nz * rub * shareB, 0f, nz * pushB + nx * rub * shareB)
-        }
-        a.constrain()
-        b.constrain()
     }
 
     // ---------------------------------------------------------------- defensa
@@ -1170,6 +1108,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         passes.reset()
         aerial.reset()
         steals.reset()
+        bodies.reset()
+        contest.reset()
         inbounding = false
         scorer = null
         assister = null
@@ -1189,7 +1129,14 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val FADE_PRESSURE = 1.9f
         private const val PIN_HEIGHT = 2.75f
         private const val PIN_DEPTH = 0.62f
-        const val TAP_TIME = 0.18f
+        /** Carga del tiro con los pies en el suelo; con la subida hasta el ápice la barra se llena en 0.68 s. */
+        const val TAP_TIME = 0.252f
+
+        /** Un jab entero. */
+        const val JAB_TIME = 0.48f
+
+        /** Inercia contraria al cambio desde la que la suela del defensor patina, en m/s. */
+        private const val WRONG_FOOT = 0.5f
         /** El sacador, a 7.4 m del aro: detrás del arco. Los otros dos, abiertos en las alas. */
         private val CHECK_X = floatArrayOf(0f, -5.4f, 5.4f)
         private val CHECK_Z = floatArrayOf(Court.HOOP_Z + 7.4f, 6.6f, 6.6f)
@@ -1200,11 +1147,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val BUST_NOTICE = 2.6f
         private const val INBOUND_AI_DELAY = 0.40f
         private const val INBOUND_WALK_DELAY = 2.5f
-        private const val PUMP_COOLDOWN = 0.35f
-        private const val FEINT_COOLDOWN = 0.5f
-        private const val COMBO_TIME = 1.6f
+        private const val PUMP_COOLDOWN = 0.50f
+        private const val FEINT_COOLDOWN = 0.60f
+        private const val COMBO_TIME = 2.1f
         private const val BLOCK_PALM = 0.16f
-        private const val CONTEST_RANGE = 1.6f
         private const val DUNK_FRONT_COS = 0.6f
         private const val WALL_WIDTH = 0.42f
         private const val SPIN_RANGE = 1.8f
@@ -1223,12 +1169,6 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val GOALTEND_RADIUS = 1.2f
         private const val FAST_BALL = 6.5f
         private const val CLEAN_STEAL = 0.26f
-
-        private const val SEPARATION_RATE = 0.20f
-        private const val MAX_SEPARATION_STEP = 0.012f
-        private const val SHOVE_SPEED = 0.8f
-        private const val BODY_ABSORPTION = 0.15f
-        private const val BODY_FRICTION = 0.35f
 
         /** Carrera del receptor hacia el balón que ya viaja, y cuánto la matiza el stick. */
         private const val MEET_GAIN = 0.8f

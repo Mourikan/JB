@@ -3,7 +3,7 @@ package com.jb.hoops3v3.animation
 import com.jb.hoops3v3.animation.clips.*
 
 /**
- * Catálogo de callejero: 58 clips numerados. El 34 y el 45 llevan además su reacción (robo al aire y derribo).
+ * Catálogo de callejero: 61 clips numerados. El 34 y el 45 llevan además su reacción (robo al aire y derribo).
  * [fade] es la duración del fundido de entrada en segundos.
  */
 enum class Clip(val number: Int, val motion: Motion, val fade: Float) {
@@ -73,5 +73,9 @@ enum class Clip(val number: Int, val motion: Motion, val fade: Float) {
     CALL_FOR_PASS(55, CallForPass, 0.20f),
     OFFBALL_V_CUT(56, OffballVCut, 0.14f),
     OFFBALL_REPOSITION_JOG(57, OffballRepositionJog, 0.20f),
-    OFFBALL_DENY_STANCE(58, OffballDenyStance, 0.20f)
+    OFFBALL_DENY_STANCE(58, OffballDenyStance, 0.20f),
+
+    PROTECT_BODY_DRIBBLE(59, ProtectBodyDribble, 0.18f),
+    BUMP_ABSORB(60, BumpAbsorb, 0.09f),
+    BODY_CHECK_WALL(61, BodyCheckWall, 0.10f)
 }

@@ -64,7 +64,7 @@ class FoulSystem(private val session: GameSession) {
         const val HOLD_TIME = 0.30f
         private const val CONTACT = 2f * Player.BODY_RADIUS + 0.06f
         private const val LUNGE_TIME = 0.38f
-        private const val ACCIDENT_SPEED = 2.7f
+        private const val ACCIDENT_SPEED = 2.1f
         private const val MISS_RECOVERY = 0.5f
     }
 }

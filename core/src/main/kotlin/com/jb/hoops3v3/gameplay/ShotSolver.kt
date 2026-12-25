@@ -7,6 +7,8 @@ import com.jb.hoops3v3.physics.BallBody
 import com.jb.hoops3v3.physics.BallisticShotSolver
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.atan2
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Convierte el llenado de la barra en el lanzamiento. En la franja verde sale el tiro exacto de [BallisticShotSolver];
@@ -20,25 +22,27 @@ class ShotSolver {
     private val spin = Vector3()
 
     /**
-     * Escribe en [ball] el lanzamiento. [contest] 0..1: manos rivales encima, que empujan hacia [contestSide].
-     * [sway]: velocidad lateral del tirador, que solo desvía los tiros mal soltados. [touch]: dejada, busca el cuadro.
+     * Escribe en [ball] el lanzamiento. [contest] 0..1: lo tapado que está, que estrecha la franja verde, fuerza el arco y
+     * empuja hacia [contestSide] lo mal soltado. [sway]: velocidad lateral del tirador. [touch]: dejada, busca el cuadro.
+     * En la franja verde el tiro es exacto siempre; solo y cerca de ella, la muñeca aún lo deja sobre el aro.
      */
     fun launch(ball: BallBody, fill: Float, contest: Float, contestSide: Float, sway: Float = 0f, touch: Boolean = false) {
-        aim(ball.pos, touch)
+        val grade = Contest.of(contest)
+        aim(ball.pos, touch, 50f + FORCED_ARC * MathUtils.clamp((contest - 0.65f) / 0.35f, 0f, 1f))
         scaled.set(shot)
-        val late = MathUtils.clamp((fill - GREEN_TO) / (OVERLOAD - GREEN_TO), 0f, 1f)
-        var sideways = PERFECT_CONTEST * contest * contestSide
-        when {
-            fill < GREEN_FROM -> {
-                scaled.scl(0.84f + 0.16f * MathUtils.clamp(fill, 0f, 1f) / GREEN_FROM)
-                val miss = 1f - fill / GREEN_FROM
-                sideways = contestSide * CONTEST_ANGLE * contest + MathUtils.clamp(sway, -4f, 4f) * SWAY_ANGLE * miss
-            }
-            fill > GREEN_TO -> {
+        val early = MathUtils.clamp((grade.greenFrom - fill) / grade.greenFrom, 0f, 1f)
+        val late = MathUtils.clamp((fill - grade.greenTo) / (OVERLOAD - grade.greenTo), 0f, 1f)
+        val off = max(grade.greenFrom - fill, fill - grade.greenTo)
+        var sideways = 0f
+        if (off > 0f) {
+            // Suavidad en la muñeca: sin nadie encima, lo que se escapa por poco se escapa a la mitad.
+            val soft = if (grade == Contest.OPEN) MathUtils.lerp(OPEN_TOUCH, 1f, min(off / TOUCH_WINDOW, 1f)) else 1f + ROUGH * contest
+            if (early > 0f) scaled.scl(1f - 0.16f * early * soft) else {
                 spin.scl(1f - LATE_SPIN_LOSS * late)
-                overload(ball.pos, late)
-                sideways = contestSide * CONTEST_ANGLE * contest + MathUtils.clamp(sway, -4f, 4f) * SWAY_ANGLE * late
+                overload(ball.pos, late * min(soft, 1f))
             }
+            sideways = contestSide * CONTEST_ANGLE * contest * (0.15f + 0.85f * min(off / ROUGH_WINDOW, 1f)) +
+                MathUtils.clamp(sway, -4f, 4f) * SWAY_ANGLE * max(early, late) * soft
         }
         ball.vel.set(scaled)
         ball.omega.set(spin)
@@ -49,12 +53,12 @@ class ShotSolver {
     }
 
     /** Tiro perfecto en [shot] y su efecto en [spin]. */
-    private fun aim(from: Vector3, touch: Boolean) {
+    private fun aim(from: Vector3, touch: Boolean, arc: Float) {
         ballistic.backspin(from, RIM, BACKSPIN, spin)
         if (touch && bankable(from) && backboard.solve(from, spin, maxOf(BANK_Y, from.y + 0.12f), RIM, shot) &&
             ballistic.scores(from, shot, spin, clean = false)
         ) return
-        shot.set(ballistic.solveCleanShot(from, RIM, BACKSPIN))
+        shot.set(ballistic.solveCleanShot(from, RIM, BACKSPIN, arc))
     }
 
     /** Pasado de fuerza, pero nunca tanto como para volar por encima de aro y tablero sin tocarlos. */
@@ -75,10 +79,8 @@ class ShotSolver {
     }
 
     companion object {
-        /** Franja verde de la barra. */
-        const val GREEN_FROM = 0.92f
-        const val GREEN_TO = 0.98f
-        const val SWEET = 0.95f
+        /** Punto dulce de la barra: cae en la franja verde de cualquier [Contest]. */
+        const val SWEET = 0.97f
 
         /** Llenado en el que el tiro sale solo. */
         const val OVERLOAD = 1.10f
@@ -86,13 +88,17 @@ class ShotSolver {
         val RIM = Vector3(Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
         const val BACKSPIN = 15f
         private const val LATE_SPIN_LOSS = 0.6f
-        private const val PERFECT_CONTEST = 0.5f
-        private const val CONTEST_ANGLE = 2.6f
+        private const val CONTEST_ANGLE = 2.4f
+
+        /** Grados que sube el arco con una mano en la cara. */
+        private const val FORCED_ARC = 8f
+        private const val OPEN_TOUCH = 0.45f
+        private const val TOUCH_WINDOW = 0.08f
+        private const val ROUGH = 0.25f
+        private const val ROUGH_WINDOW = 0.14f
         private const val SWAY_ANGLE = 1.2f
         private const val BANK_MAX = 3f
         private const val BANK_Y = 3.42f
         private const val OVERLOAD_CHECKS = 16
-
-        fun green(fill: Float) = fill in GREEN_FROM..GREEN_TO
     }
 }

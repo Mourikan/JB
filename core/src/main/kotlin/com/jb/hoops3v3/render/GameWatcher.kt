@@ -18,6 +18,9 @@ enum class CueKind {
 
     /** Arrancada, frenada o cambio de dirección brusco. */
     CUT,
+
+    /** Primer paso explosivo tras una finta que ha colado. */
+    BURST,
     LAND, DUNK_LAND, FALL, DIVE,
 
     /** Cuerpo resbalando por el asfalto. */
@@ -51,6 +54,7 @@ class GameWatcher {
         var move = Move.NONE
         var dunked = false
         var cooldown = 0f
+        var bursts = 0
     }
 
     private val seen = Array(GameSession.TEAM * 2) { Seen() }
@@ -123,12 +127,13 @@ class GameWatcher {
             s.cooldown = 0.05f
             add(CueKind.SLIDE, MathUtils.clamp(p.speed / 4f, 0.2f, 1f), p.pos.x, 0.01f, p.pos.z, p.vel.x / p.speed, p.vel.z / p.speed)
         }
+        if (p.firstSteps > s.bursts) add(CueKind.BURST, 1f, p.pos.x, 0.01f, p.pos.z, p.forward.x, p.forward.z)
         val dx = p.vel.x - s.vel.x
         val dz = p.vel.z - s.vel.z
         // Cambio de velocidad de un cuadro llevado a aceleración: solo cuentan los apoyos fuertes.
         if (p.grounded && s.grounded && !p.prone && dt > 1e-4f) {
             val a = kotlin.math.sqrt(dx * dx + dz * dz) / dt
-            if (a > HARD_CUT && p.speed + s.vel.len() > 3f) cut(p, s, MathUtils.clamp(a / 60f, 0.3f, 1f), dx, dz)
+            if (a > HARD_CUT && p.speed + s.vel.len() > 2.3f) cut(p, s, MathUtils.clamp(a / 60f, 0.3f, 1f), dx, dz)
         }
     }
 
@@ -168,10 +173,11 @@ class GameWatcher {
             s.grounded = p.grounded
             s.vel.set(p.vel.x, 0f, p.vel.z)
             s.move = p.move
+            s.bursts = p.firstSteps
         }
     }
 
     private companion object {
-        const val HARD_CUT = 26f
+        const val HARD_CUT = 20f
     }
 }

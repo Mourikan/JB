@@ -4,6 +4,7 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.abs
@@ -11,6 +12,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -54,6 +56,12 @@ class ClipRig(private val skeleton: Skeleton18) {
 
     /** Ritmo de carrera 0..1 y zancada en el marco del jugador. */
     var run = 0f
+
+    /** Soltura de la zancada: plena desde el trote. */
+    val stir: Float get() = min(run / JOG_RUN, 1f)
+
+    /** Parte cumplida de la finta: hasta 0.25 carga, hasta 0.70 quiebra y después sale. */
+    val feint: Float get() = moveClock / p.dribble.time
     var strideRight = 0f
     var strideFront = 1f
     var cycle = 0f
@@ -63,6 +71,11 @@ class ClipRig(private val skeleton: Skeleton18) {
     /** Hacia dónde empuja el último corte. */
     var cutRight = 0f
     var cutFront = 1f
+
+    /** Segundos desde el último choque de pecho y hacia dónde empuja. */
+    var shock = 9f
+    var shockRight = 0f
+    var shockFront = 0f
 
     /** Balón y velocidad relativos a los pies. */
     val ball = Vector3()
@@ -79,7 +92,6 @@ class ClipRig(private val skeleton: Skeleton18) {
 
     /** Contragiro de la zancada que la capa aditiva lleva a los hombros. */
     var hips = 0f
-    var sway = 0f
 
     private val shoulders = arrayOf(Vector3(), Vector3())
     val t = Vector3()
@@ -105,13 +117,12 @@ class ClipRig(private val skeleton: Skeleton18) {
         o.v[Pose.PELVIS_POS + 1] = up
     }
 
-    /** Zancada en la dirección real de marcha. [knees] sube las rodillas del sprint. */
+    /** Zancada en la dirección real de marcha: la cadera sube en vuelo y baja en el apoyo, sin balancearse de lado. */
     fun locomotion(flex: Float, spread: Float = 0f, knees: Float = 0f) {
-        val bob = sin((cycle * 2f + 0.1f) * MathUtils.PI2) * 0.026f * run
-        o.pelvis(0f, height(flex) - 0.045f * run + bob, 0f)
-        hips = cos(cycle * MathUtils.PI2) * 12f * run * strideFront
-        sway = sin(cycle * MathUtils.PI2) * 4f * run
-        o.turn(Pose.PELVIS, 2f * run, hips, sway)
+        val bob = -cos((cycle * 2f - duty) * MathUtils.PI2) * 0.030f * stir
+        o.pelvis(0f, height(flex) - 0.035f * run + bob, 0f)
+        hips = cos(cycle * MathUtils.PI2) * 8f * stir * strideFront
+        o.turn(Pose.PELVIS, 0f, hips)
         for (side in 0..1) step(side, spread, knees)
     }
 
@@ -136,9 +147,10 @@ class ClipRig(private val skeleton: Skeleton18) {
             val ease = s * s * (3f - 2f * s)
             along = amplitude * (2f * ease - 1f)
             val arc = sin(MathUtils.PI * s)
-            // El talón sube hacia el glúteo y la rodilla pasa alta.
-            lift = arc * (0.05f * moving + (0.27f + 0.13f * knees) * run) + 0.12f * run * (1f - s) * (1f - s)
-            pitch = run * (58f * arc * (1f - s) + 40f * (1f - s) * (1f - s) - 14f * s * s)
+            // El talón se recoge detrás, pasa bajo la cadera y la rodilla sale al frente sin llegar a la horizontal.
+            val heel = sin(MathUtils.PI * s.pow(0.42f)).pow(1.35f)
+            lift = arc * 0.05f * moving + heel * (0.098f + 0.192f * knees) * stir + 0.10f * run * (1f - s) * (1f - s)
+            pitch = run * (62f * arc * (1f - s) + 40f * (1f - s) * (1f - s) - 14f * s * s)
             contact[side] = moving < 0.25f
         }
         // Paso lateral: la pierna que va detrás cruza por delante sin tocar a la otra; en postura abierta no se cruza.
@@ -217,13 +229,20 @@ class ClipRig(private val skeleton: Skeleton18) {
 
     fun relaxedElbow(side: Int, outward: Float = 0.45f) = o.elbow(side, outward * sign(side), -0.35f, -1f)
 
-    /** Brazo contrario a la pierna que avanza, con el codo a noventa grados en carrera. */
+    /**
+     * Brazo contrario a la pierna que avanza: codo a unos 85 grados pegado a las costillas y péndulo desde el hombro, en el
+     * plano de la marcha. Andando cae casi estirado.
+     */
     fun swingArm(side: Int, run: Float, drive: Float = 1f) {
-        val swing = cos((cycle + if (side == 1) 0.5f else 0f) * MathUtils.PI2) * run
-        reach(side, 0.09f - 0.10f * max(swing, 0f), -0.52f + 0.20f * run + abs(swing) * 0.12f * drive, 0.08f + 0.10f * run + swing * 0.32f * drive)
-        o.fingers(side, -0.15f * sign(side), -1f + (1.1f + 0.5f * max(swing, 0f)) * run, 0.25f + 0.8f * run)
-        o.palm(side, 70f)
-        relaxedElbow(side)
+        val swing = cos((cycle + if (side == 1) 0.5f else 0f) * MathUtils.PI2) * stir
+        val upper = -11f * stir + swing * 24f * drive
+        val fore = upper + 24f + 71f * stir
+        val front = BodyShape.UPPER_ARM * MathUtils.sinDeg(upper) + BodyShape.FOREARM * MathUtils.sinDeg(fore)
+        val up = -BodyShape.UPPER_ARM * MathUtils.cosDeg(upper) - BodyShape.FOREARM * MathUtils.cosDeg(fore)
+        reach(side, 0.075f - 0.045f * stir - 0.02f * max(swing, 0f), up, front)
+        o.fingers(side, -0.10f * sign(side), -MathUtils.cosDeg(fore), 0.25f + MathUtils.sinDeg(fore))
+        o.palm(side, 80f)
+        o.elbow(side, 0.22f * sign(side), -0.5f, -1f)
     }
 
     /** Las dos manos a los lados del balón. */
@@ -272,10 +291,10 @@ class ClipRig(private val skeleton: Skeleton18) {
      * IK del bote: la palma recibe el balón en lo alto, lo acompaña y lo empuja. Mientras está lejos espera sobre su
      * vertical. La muñeca se flexiona al empujar y se aplana al recibir.
      */
-    fun followDribble(low: Boolean = false) {
+    fun followDribble() {
         val side = hand
         val top = ball.y + PALM_GAP
-        val hover = if (low) 0.80f else 0.93f
+        val hover = MathUtils.clamp(session.handler.crest + 0.08f, 0.74f, 1.05f)
         val near = smooth(0.30f, 0.80f, ball.y)
         session.handler.dribbleOffset(p, t)
         val x = MathUtils.lerp(t.dot(p.right), ball.x, near)
@@ -286,7 +305,7 @@ class ClipRig(private val skeleton: Skeleton18) {
         o.fingers(side, 0f, 0.10f - 1.0f * falling + 0.45f * rising, 1f)
         o.elbow(side, 0.55f * sign(side), -0.25f, -0.9f)
         // Un balón a ras de suelo sube solo del bote: la mano lo espera arriba.
-        grip[side] = session.handler.state != BallState.BOUNCE && ball.y > 0.50f
+        grip[side] = session.handler.state != BallState.BOUNCE && ball.y > 0.42f
         // Con el balón aún al otro lado, la mano que lo tenía lo acompaña hasta el relevo.
         val s = sign(free)
         val late = smooth(0f, 0.12f, ball.x * s)
@@ -299,16 +318,26 @@ class ClipRig(private val skeleton: Skeleton18) {
         }
     }
 
-    /** La mano que manda el balón lo sigue hasta media distancia; la otra lo espera al otro lado. */
-    fun swapHands(u: Float, down: Float) {
+    /**
+     * Cambio de mano: la vieja carga el balón y lo estrella contra el suelo, la nueva baja a recogerlo a la subida y sigue
+     * botando. [across]: cuánto rodean el cuerpo los dedos; [down]: hacia dónde apuntan.
+     */
+    fun swapHands(down: Float, across: Float = 0.7f, front: Float = 0.6f) {
+        val u = feint
+        if (u >= RESUME) {
+            followDribble()
+            return
+        }
+        val settle = smooth(Dribble.EXIT - 0.04f, RESUME, u)
         for (k in 0..1) {
             val s = sign(k)
-            val w = if (k == hand) u else 1f - u
-            reach(k, 0.10f, -0.50f, 0.26f)
-            pull(k, ball.x + 0.12f * s, ball.y + 0.06f, ball.z - 0.07f, w)
-            o.fingers(k, -0.7f * s, down, 0.6f)
-            o.elbow(k, 0.7f * s, -0.2f, -0.9f)
-            grip[k] = w > 0.5f
+            val mine = k == hand
+            val w = if (mine) smooth(0.44f, 0.66f, u) else 1f - smooth(Dribble.LOAD + 0.02f, 0.46f, u)
+            reach(k, 0.18f, -0.38f, 0.28f)
+            pull(k, ball.x + 0.12f * s * (1f - settle), ball.y + MathUtils.lerp(0.07f, PALM_GAP, settle), ball.z - 0.075f, w)
+            o.fingers(k, -across * s * (1f - settle), MathUtils.lerp(down, 0f, settle), front)
+            o.elbow(k, 0.8f * s, -0.2f, -0.9f)
+            grip[k] = if (mine) u > 0.66f else u < Dribble.LOAD
         }
     }
 
@@ -321,6 +350,12 @@ class ClipRig(private val skeleton: Skeleton18) {
     companion object {
         const val FOLLOW_TIME = 0.62f
         const val PALM_GAP = 0.145f
+
+        /** Ritmo de carrera del trote. */
+        const val JOG_RUN = Player.JOG_SPEED / Player.MAX_SPEED
+
+        /** Parte de la finta en la que la mano nueva ya bota con normalidad. */
+        const val RESUME = 0.84f
         private const val ARM_REACH = 0.595f
 
         /** Longitud cadera-tobillo con la rodilla flexionada [flex] grados. */

@@ -62,10 +62,10 @@ class StealPhysicsSystem(private val session: GameSession) {
 
     /** El portador lo lleva descuidado: cambio de mano por delante o bote alto y tranquilo sin cuerpo de por medio. */
     fun careless(v: Player): Boolean {
-        if (!session.hasBall(v) || !v.grounded || v.input.body) return false
+        if (!session.hasBall(v) || !v.grounded || v.input.body || v.shield) return false
         return when (session.handler.state) {
-            BallState.CROSS -> v.move == Move.CROSSOVER && v.dribble == Dribble.CROSSOVER_FRONT
-            BallState.HAND, BallState.BOUNCE -> v.move == Move.NONE && v.speed < CARELESS_SPEED
+            BallState.CROSS -> v.move == Move.CROSSOVER && v.dribble == Dribble.CROSSOVER_FRONT && session.handler.switching
+            BallState.HAND, BallState.BOUNCE -> v.move == Move.NONE && v.speed < CARELESS_SPEED && session.handler.style != DribbleStyle.LOW
             else -> false
         }
     }
@@ -199,6 +199,7 @@ class StealPhysicsSystem(private val session: GameSession) {
             victim.pickupLock = LOSS_OF_CONTROL
             victim.recovery = LOSS_OF_CONTROL
             if (victim.move != Move.NONE) victim.begin(Move.NONE)
+            victim.shield = false
         } else session.passes.reset()
         ball.vel.set(push).scl(speed)
         ball.omega.scl(0.3f)
@@ -226,7 +227,7 @@ class StealPhysicsSystem(private val session: GameSession) {
         private const val REACH = 0.70f
         private const val SWEEP = 0.16f
         private const val TRACKING = 0.9f
-        private const val CARELESS_SPEED = 3.2f
+        private const val CARELESS_SPEED = 2.4f
         private const val SPAM_TIME = 1.8f
         private const val POKE_MIN = 3.2f
         private const val POKE_MAX = 5.0f

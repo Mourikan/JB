@@ -4,6 +4,7 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.animation.LayeredPoseBlender.Companion.damp
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.BodyContactSystem
 import com.jb.hoops3v3.gameplay.Celebration
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
@@ -11,6 +12,7 @@ import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 
@@ -58,7 +60,7 @@ class AnimationController(shape: BodyShape) {
         }
         states.update(dt, rig)
         look(session, player, ballPos)
-        blender.play(dt, states.lower, states.upper, playerPos, stride, gaze)
+        blender.play(dt, states.lower, states.upper, playerPos, gaze)
         stepBallOffset(dt, session, player)
         val dunking = player.move == Move.DUNK && player.airTime > player.apexTime * 0.35f
         streaking = !player.grounded && (dunking || session.blocker === player && session.blockAge < 0.30f)
@@ -84,6 +86,9 @@ class AnimationController(shape: BodyShape) {
         local(ballPos.x - at.x, ballPos.y - at.y, ballPos.z - at.z, p, rig.ball)
         val v = session.world.ball.vel
         local(v.x, v.y, v.z, p, rig.ballVelocity)
+        rig.shock = BodyContactSystem.BUMP_TIME - p.bumped
+        rig.shockRight = p.bumpX * p.right.x + p.bumpZ * p.right.z
+        rig.shockFront = p.bumpX * p.forward.x + p.bumpZ * p.forward.z
         stepStride(dt, p)
     }
 
@@ -95,17 +100,19 @@ class AnimationController(shape: BodyShape) {
     private fun stepStride(dt: Float, p: Player) {
         val speed = p.speed
         if (speed > 0.15f) {
-            a.set(p.vel.x, 0f, p.vel.z).scl(1f / speed)
-            stride.lerp(a, damp(14f, dt))
-            if (stride.len2() < 0.05f) stride.set(a) else stride.nor()
+            // Gira hacia la marcha real: con una mezcla recta, invertir el sentido dejaba las piernas corriendo hacia atrás.
+            val x = p.vel.x / speed
+            val z = p.vel.z / speed
+            val off = atan2(stride.z * x - stride.x * z, stride.x * x + stride.z * z)
+            stride.rotateRad(Vector3.Y, off * damp(14f, dt)).nor()
         }
         rig.strideRight = stride.dot(p.right)
         rig.strideFront = stride.dot(p.forward)
         val pace = min(speed / Player.MAX_SPEED, 1f)
-        // De lado los pasos son más cortos y vivos.
-        val reach = min(speed / 0.8f, 1f) * (0.21f + 0.038f * speed) * (1f - 0.38f * abs(rig.strideRight))
-        rig.amplitude += (reach - rig.amplitude) * damp(18f, dt)
         rig.duty = 0.58f - 0.22f * pace
+        // De lado los pasos son más cortos.
+        val length = strideLength(speed) * (1f - 0.38f * abs(rig.strideRight))
+        rig.amplitude += (0.5f * rig.duty * length * min(speed / 0.5f, 1f) - rig.amplitude) * damp(18f, dt)
         val run = if (p.grounded && !p.prone) pace else 0f
         rig.run += (run - rig.run) * damp(10f, dt)
         if (p.grounded && speed > 0.05f) {
@@ -153,13 +160,17 @@ class AnimationController(shape: BodyShape) {
         } else ballOffset.lerp(Vector3.Zero, damp(14f, dt))
     }
 
-    private companion object {
-        const val MAX_CADENCE = 3.4f
+    companion object {
+        /** Metros de una zancada completa: 1.45 al trote y 1.85 a la carrera. */
+        fun strideLength(speed: Float) = max(1.45f + (speed - Player.JOG_SPEED) * 0.4f / (Player.MAX_SPEED - Player.JOG_SPEED), 0.7f)
+
+        private const val MAX_CADENCE = 2.6f
+
         /** Por encima de esta velocidad (m/s, rad/s) no es un movimiento sino una recolocación. */
-        const val MAX_TRAVEL = 10f
-        const val MAX_TURN = 21f
-        const val RUSH_TIME = 0.10f
-        const val HELD_SLACK = 0.32f
-        const val DRIBBLE_SLACK = 0.12f
+        private const val MAX_TRAVEL = 10f
+        private const val MAX_TURN = 21f
+        private const val RUSH_TIME = 0.10f
+        private const val HELD_SLACK = 0.32f
+        private const val DRIBBLE_SLACK = 0.12f
     }
 }

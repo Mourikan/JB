@@ -47,6 +47,40 @@ object DefenseStanceSlide : Motion() {
     }
 }
 
+/** Muro: base ancha, pecho al frente y brazos en vertical; encaja el golpe sin dar un paso. */
+object BodyCheckWall : Motion() {
+    private val HIT = KeyframeCurve(0f, 0.1f, 0.08f, 1f, 0.20f, 0.6f, 0.44f, 0f)
+
+    override fun ClipRig.lower() {
+        val k = HIT.at(shock)
+        locomotion(64f + 9f * k, 0.95f)
+        o.v[Pose.PELVIS_POS] += 0.04f * k * shockRight
+        o.v[Pose.PELVIS_POS + 2] += 0.04f * k * shockFront
+        o.bend(Pose.PELVIS, 7f + 4f * k * shockFront)
+    }
+
+    override fun ClipRig.torso() {
+        val k = HIT.at(shock)
+        o.turn(Pose.SPINE, 3f + 9f * k * shockFront, 0f, 6f * k * shockRight)
+        o.turn(Pose.CHEST, -5f + 4f * k * shockFront)
+        o.turn(Pose.NECK, -3f - 8f * k * shockFront)
+        shrugBoth(9f, 2f)
+    }
+
+    override fun ClipRig.arms() {
+        val up = smooth(0f, 0.13f, upperClock)
+        val k = HIT.at(shock)
+        for (side in 0..1) {
+            val s = sign(side)
+            reach(side, 0.20f, -0.10f + 0.42f * up, 0.22f - 0.05f * k)
+            o.fingers(side, 0.15f * s, 1f, 0.15f)
+            o.elbow(side, 0.9f * s, -0.5f, 0.3f)
+        }
+    }
+
+    override fun ClipRig.upperBranch() = 0
+}
+
 /** Llega corriendo, frena a pasitos y levanta el brazo entero a la cara del tirador. */
 object CloseoutContest : Motion() {
     override fun ClipRig.lower() {

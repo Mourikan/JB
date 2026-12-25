@@ -4,8 +4,10 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.PhysicsWorld
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -24,6 +26,21 @@ enum class BallState {
 
     /** Tiro en vuelo o balón suelto. */
     LOOSE
+}
+
+/** Manera de botar. La elige la situación en cada bote; la animación solo la muestra. */
+enum class DribbleStyle {
+    /** Parado midiendo al defensor: alto, cadencioso y con el balón dormido un instante en la palma. */
+    SIZE_UP,
+
+    /** En carrera: a la cintura y un paso por delante. */
+    CRUISE,
+
+    /** Atacando la pintura o a un defensor encima: a la rodilla y con violencia. */
+    LOW,
+
+    /** Corto y al otro lado del cuerpo. */
+    PROTECT
 }
 
 /** Quién y cómo controla el balón. Fuera de las manos manda siempre el motor de 240 Hz. */
@@ -55,26 +72,125 @@ class BallHandler(private val world: PhysicsWorld) {
     private var startVelY = 0f
     private var stateTime = 0f
     private var hitsAtPush = 0
-    private var handSpan = 0.24f
 
-    /** Paso gradual entre bote normal (0) y protegido (1): el balón nunca salta de sitio. */
-    private var shield = 0f
+    var style = DribbleStyle.CRUISE
+        private set
+
+    /** Sitio del bote respecto a los pies: se desliza de un estilo a otro, el balón nunca salta. */
+    private var side = SIDE_OFFSET
+    private var front = FRONT_OFFSET
+
+    /** Plan del bote en curso: ningún bote repite la altura ni el compás del anterior. */
+    var crest = 0.85f
+        private set
+    private var push = 4f
+    private var catchHeight = 0.7f
+    private var riseTime = 0.1f
+    private var hangTime = 0f
+    private var pushTime = 0.08f
+    private var returnTime = 0.33f
+    private var jitter = 0x2F6E2B1
+
+    /** Botes empujados desde el inicio (telemetría de las pruebas). */
+    var pounds = 0
+        private set
+
+    /** Altura y velocidad libres del balón que la finta recoge en pleno bote. */
+    private var looseY = 0f
+    private var looseV = 0f
+    private var tapped = false
+
+    /** El balón va por el aire de una mano a otra en mitad de una finta. */
+    val switching: Boolean
+        get() = state == BallState.CROSS && owner?.let { it.dribble != Dribble.SPIN_MOVE && it.feint > loadOf(it.dribble) } == true
 
     /** Punto ideal del balón al costado de la mano que bota, relativo a los pies. */
-    fun dribbleOffset(p: Player, out: Vector3): Vector3 {
-        return out.setZero()
-            .mulAdd(p.right, MathUtils.lerp(SIDE_OFFSET, 0.34f, shield) * p.handSide)
-            .mulAdd(p.forward, MathUtils.lerp(FRONT_OFFSET + 0.30f * pace(p), 0.40f, shield))
+    fun dribbleOffset(p: Player, out: Vector3): Vector3 =
+        out.setZero().mulAdd(p.right, side * p.handSide).mulAdd(p.forward, front)
+
+    /** 0 parado, 1 en carrera a tope. */
+    private fun pace(p: Player) = MathUtils.clamp(p.speed / Player.BALL_SPEED, 0f, 1f)
+
+    /** Azar propio del bote, de -1 a 1: la simulación sigue siendo determinista. */
+    private fun vary(): Float {
+        jitter = jitter xor (jitter shl 13)
+        jitter = jitter xor (jitter ushr 17)
+        jitter = jitter xor (jitter shl 5)
+        return (jitter ushr 8) / 8388608f - 1f
     }
 
-    /** 0 parado, 1 en sprint: marca la altura, la fuerza y el ritmo del bote. */
-    private fun pace(p: Player) = MathUtils.clamp(p.speed / Player.MAX_SPEED, 0f, 1f)
+    private fun read(p: Player, foe: Player?) {
+        val gap = if (foe != null && foe.available) foe.distanceTo(p) else 9f
+        style = when {
+            p.move == Move.HESI -> DribbleStyle.SIZE_UP
+            p.input.body || p.shield -> DribbleStyle.PROTECT
+            attacking(p, foe, gap) -> DribbleStyle.LOW
+            p.speed > (if (style == DribbleStyle.SIZE_UP) 0.75f else 0.45f) -> DribbleStyle.CRUISE
+            else -> DribbleStyle.SIZE_UP
+        }
+    }
 
-    private fun pushHeight(p: Player) = MathUtils.lerp(0.72f + 0.20f * pace(p), 0.62f, shield)
+    /** Entra en la pintura o encara a un defensor a menos de 1.8 m. */
+    private fun attacking(p: Player, foe: Player?, gap: Float): Boolean {
+        val more = if (style == DribbleStyle.LOW) 1f else 0f
+        val v = p.speed
+        if (v < 1.1f - 0.4f * more) return false
+        if (p.hoopDistance < PAINT + 0.5f * more && p.attackingRim()) return true
+        if (foe == null || gap > PRESSURE + 0.25f * more) return false
+        return (foe.pos.x - p.pos.x) * p.vel.x + (foe.pos.z - p.pos.z) * p.vel.z > 0.25f * gap * v
+    }
 
-    private fun pushSpeed(p: Player) = MathUtils.lerp(4.4f + 1.0f * pace(p), 4.2f, shield)
-
-    private fun handTime(p: Player) = MathUtils.lerp(0.27f - 0.05f * pace(p), 0.20f, shield)
+    /** Altura, fuerza y compás del próximo bote según [style], con la variación humana de cada uno. */
+    private fun plan(p: Player) {
+        val run = pace(p)
+        val spare: Float
+        val mid: Float
+        when (style) {
+            DribbleStyle.SIZE_UP -> {
+                mid = 1.05f
+                crest = mid + 0.10f * vary()
+                hangTime = 0.13f
+                spare = 1.6f
+            }
+            DribbleStyle.CRUISE -> {
+                mid = 0.85f
+                crest = mid + 0.035f * vary()
+                hangTime = 0.06f - 0.02f * run
+                spare = 1.8f + 0.6f * run
+            }
+            DribbleStyle.LOW -> {
+                mid = 0.63f
+                crest = mid + 0.05f * vary()
+                hangTime = 0.035f
+                spare = 0f
+            }
+            DribbleStyle.PROTECT -> {
+                mid = 0.62f
+                crest = mid + 0.04f * vary()
+                hangTime = 0.05f
+                spare = 2.4f
+            }
+        }
+        catchHeight = crest - 0.15f
+        val from = crest - PUSH_DROP
+        val climb = 2f * Court.GRAVITY * (catchHeight - Court.R_BALL)
+        push = if (style == DribbleStyle.LOW) LOW_PUSH
+        else sqrt(max((climb + spare * spare) / (PhysicsWorld.FLOOR_E * PhysicsWorld.FLOOR_E) - 2f * Court.GRAVITY * (from - Court.R_BALL), 1f))
+        pushTime = 2f * PUSH_DROP / push
+        val fall = (sqrt(push * push + 2f * Court.GRAVITY * (from - Court.R_BALL)) - push) / Court.GRAVITY
+        val up = PhysicsWorld.FLOOR_E * (push + Court.GRAVITY * fall)
+        returnTime = fall + (up - sqrt(max(up * up - climb, 0f))) / Court.GRAVITY
+        // La palma frena la subida sin tirón; si el balón viene de lejos, con el tiempo que pide el brazo.
+        dribbleOffset(p, ideal)
+        val dx = ideal.x - startOffset.x
+        val dz = ideal.z - startOffset.z
+        val gap = crest - startOffset.y
+        riseTime = max(if (gap > 0f && startVelY > 0.8f) 1.7f * gap / startVelY else 0.06f + abs(gap) / 2.6f, sqrt(dx * dx + dz * dz) / CARRY_SPEED)
+        riseTime = MathUtils.clamp(riseTime, 0.05f, 0.30f)
+        val beat = riseTime + hangTime + pushTime + returnTime
+        // El compás se mide sobre el bote medio del estilo: la altura sola no lo mueve.
+        hangTime = max(hangTime + beat * (sqrt(mid / crest) * (1f + CADENCE_SWING * vary()) - 1f), 0f)
+    }
 
     /** Coloca el balón directamente en las manos (saques). */
     fun give(p: Player) {
@@ -125,6 +241,9 @@ class BallHandler(private val world: PhysicsWorld) {
         startOffset.set(ball.pos).sub(p.pos)
         startLocal.set(startOffset.dot(p.right), startOffset.y, startOffset.dot(p.forward))
         if (p.dribble != Dribble.SPIN_MOVE) p.handSide = -p.handSide
+        looseY = startLocal.y
+        looseV = if (ballFree) ball.vel.y else 0f
+        tapped = false
         state = BallState.CROSS
         stateTime = 0f
     }
@@ -134,9 +253,9 @@ class BallHandler(private val world: PhysicsWorld) {
         p.hasDribbled = true
         state = BallState.HAND
         startOffset.set(ball.pos).sub(p.pos)
-        handSpan = handTime(p)
-        startVelY = MathUtils.clamp(ball.vel.y - p.vel.y, -2f, 3.5f)
+        startVelY = MathUtils.clamp(ball.vel.y - p.vel.y, -2f, 5f)
         stateTime = 0f
+        plan(p)
     }
 
     fun release() {
@@ -154,8 +273,8 @@ class BallHandler(private val world: PhysicsWorld) {
             looseTime += dt
             return
         }
-        val goal = if (p.input.body) 1f else 0f
-        shield += MathUtils.clamp(goal - shield, -SHIELD_RATE * dt, SHIELD_RATE * dt)
+        read(p, foe)
+        place(dt, p)
         when (state) {
             BallState.HELD -> stepHeld(dt, p)
             BallState.HAND -> stepHand(dt, p, foe)
@@ -163,6 +282,22 @@ class BallHandler(private val world: PhysicsWorld) {
             BallState.CROSS -> stepCross(dt, p)
             BallState.LOOSE -> Unit
         }
+    }
+
+    private fun place(dt: Float, p: Player) {
+        val run = pace(p)
+        val x: Float
+        val z: Float
+        when (style) {
+            DribbleStyle.SIZE_UP -> { x = SIDE_OFFSET; z = FRONT_OFFSET }
+            // Un paso por delante: el balón espera a la zancada.
+            DribbleStyle.CRUISE -> { x = 0.38f; z = 0.27f + 0.17f * run * max(p.vel.dot(p.forward) / max(p.speed, 0.1f), 0f) }
+            DribbleStyle.LOW -> { x = 0.31f; z = 0.32f }
+            // De espaldas al defensor el balón va delante; con él al costado, detrás de la cadera.
+            DribbleStyle.PROTECT -> if (p.input.body) { x = 0.36f; z = 0.24f } else { x = 0.41f; z = -0.06f }
+        }
+        side += MathUtils.clamp(x - side, -OFFSET_RATE * dt, OFFSET_RATE * dt)
+        front += MathUtils.clamp(z - front, -OFFSET_RATE * dt, OFFSET_RATE * dt)
     }
 
     private fun stepHeld(dt: Float, p: Player) {
@@ -270,24 +405,31 @@ class BallHandler(private val world: PhysicsWorld) {
         previous.set(ball.pos)
         if (stateTime <= dt * 1.5f) chooseHand(p, foe)
         dribbleOffset(p, ideal)
-        val low = pushHeight(p)
-        val span = handSpan
-        val u = MathUtils.clamp(stateTime / span, 0f, 1f)
-        val s = u * u * (3f - 2f * u)
-        val u2 = u * u
-        val u3 = u2 * u
-        val y = (2f * u3 - 3f * u2 + 1f) * startOffset.y +
-            (u3 - 2f * u2 + u) * startVelY * span +
-            (-2f * u3 + 3f * u2) * low +
-            (u3 - u2) * -pushSpeed(p) * span
-        placeAround(p, s, y)
+        val t = stateTime
+        val span = riseTime + hangTime + pushTime
+        val u = MathUtils.clamp(t / span, 0f, 1f)
+        val y = when {
+            t < riseTime -> {
+                // Acompaña la subida hasta la cresta y ahí el balón se duerme en la palma.
+                val k = t / riseTime
+                val k2 = k * k
+                val k3 = k2 * k
+                (2f * k3 - 3f * k2 + 1f) * startOffset.y + (k3 - 2f * k2 + k) * startVelY * riseTime + (3f * k2 - 2f * k3) * crest
+            }
+            t < riseTime + hangTime -> crest
+            else -> {
+                val k = min((t - riseTime - hangTime) / pushTime, 1f)
+                crest - PUSH_DROP * k * k
+            }
+        }
+        placeAround(p, u * u * (3f - 2f * u), y)
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
         if (u >= 1f) pushDown(p)
     }
 
     /** Protegiendo, la mano lejana al defensor; en marcha, la del lado hacia el que se ataca. */
     private fun chooseHand(p: Player, foe: Player?) {
-        if (p.input.body && foe != null) {
+        if (style == DribbleStyle.PROTECT && foe != null) {
             val lateral = (foe.pos.x - p.pos.x) * p.right.x + (foe.pos.z - p.pos.z) * p.right.z
             if (lateral * p.handSide > 0.15f) p.handSide = -p.handSide
             return
@@ -316,9 +458,10 @@ class BallHandler(private val world: PhysicsWorld) {
 
     /** Suelta el balón hacia abajo con spin de rodadura para no frenarse al botar. */
     private fun pushDown(p: Player) {
-        val vx = p.vel.x + 0.5f * p.accel.x * RETURN_TIME
-        val vz = p.vel.z + 0.5f * p.accel.z * RETURN_TIME
-        ball.vel.set(vx, -pushSpeed(p), vz)
+        val vx = p.vel.x + 0.5f * p.accel.x * returnTime
+        val vz = p.vel.z + 0.5f * p.accel.z * returnTime
+        ball.vel.set(vx, -push, vz)
+        pounds++
         ball.omega.set(vz, 0f, -vx).scl(1f / Court.R_BALL)
         hitsAtPush = world.floorHits
         stateTime = 0f
@@ -327,13 +470,13 @@ class BallHandler(private val world: PhysicsWorld) {
 
     /** Efecto del bote: si el botador frena o gira, el balón se curva hacia donde estará su mano en vez de irse lejos. */
     private fun steer(dt: Float, p: Player) {
-        val left = max(RETURN_TIME - stateTime, 0.06f)
+        val left = max(returnTime - stateTime, 0.06f)
         dribbleOffset(p, ideal)
         val ax = (p.pos.x + ideal.x - ball.pos.x) / left + p.vel.x - ball.vel.x
         val az = (p.pos.z + ideal.z - ball.pos.z) / left + p.vel.z - ball.vel.z
         val a = sqrt(ax * ax + az * az)
         if (a < 1e-4f) return
-        val k = minOf(1f, STEER * dt / a)
+        val k = min(1f, STEER * dt / a)
         ball.vel.x += ax * k
         ball.vel.z += az * k
     }
@@ -345,80 +488,115 @@ class BallHandler(private val world: PhysicsWorld) {
             return
         }
         if (p.grounded) steer(dt, p)
-        val catchHeight = pushHeight(p) - 0.03f
-        if (hits == 1 && p.grounded && ball.pos.y >= catchHeight) {
+        // Un bote flojo se recoge donde muere: la mano baja a por él.
+        if (hits == 1 && p.grounded && (ball.pos.y >= catchHeight || ball.vel.y < 0f)) {
             val dx = ball.pos.x - p.pos.x
             val dz = ball.pos.z - p.pos.z
             if (dx * dx + dz * dz < HAND_REACH * HAND_REACH) enterHand() else release()
         }
     }
 
+    private fun loadOf(d: Dribble) = if (d == Dribble.SHAMMGOD) SHAMMGOD_LOAD else Dribble.LOAD
+
+    /**
+     * Finta: la mano vieja carga el balón, lo estrella contra el suelo y sube solo hasta la mano nueva. Cada tramo de la V
+     * es una parábola real; se calcula en el marco del jugador, que puede ir girando.
+     */
     private fun stepCross(dt: Float, p: Player) {
         previous.set(ball.pos)
-        val u = MathUtils.clamp(stateTime / p.dribble.time, 0f, 1f)
-        if (p.dribble != Dribble.CROSSOVER_FRONT) {
-            carry(p, u)
-            ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
-            if (u >= 1f) enterHand()
-            return
+        val u = p.feint
+        if (p.dribble == Dribble.SPIN_MOVE) spin(p, u) else {
+            val armed = loadOf(p.dribble)
+            if (u < armed) load(dt, p, u / armed) else swing(p, u)
         }
-        dribbleOffset(p, ideal)
-        val y = MathUtils.lerp(startOffset.y, 0.62f, u) - 0.28f * sin(MathUtils.PI * u)
-        placeAround(p, u * u * (3f - 2f * u), y)
+        // Si venía de muy arriba baja a la velocidad de un brazo, no de golpe.
+        val floor = max(Court.R_BALL, previous.y - CARRY_DROP * dt)
+        ball.pos.set(p.pos).add(offset)
+        ball.pos.y = max(ball.pos.y, floor)
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
-        if (u >= 1f) enterHand()
+        if (u >= (if (p.dribble == Dribble.SPIN_MOVE) SPIN_HOLD else Dribble.EXIT)) enterHand()
     }
 
-    /** Entre las piernas, por la espalda o pegado al cuerpo en el giro: camino en el marco del jugador, que puede rotar. */
-    private fun carry(p: Player, u: Float) {
-        dribbleOffset(p, ideal)
-        val endRight = ideal.dot(p.right)
-        val endFront = ideal.dot(p.forward)
-        val s = u * u * (3f - 2f * u)
-        val arch = 4f * s * (1f - s)
-        val right: Float
-        val front: Float
-        val y: Float
-        when (p.dribble) {
-            Dribble.BETWEEN_THE_LEGS -> {
-                right = MathUtils.lerp(startLocal.x, endRight, s)
-                front = MathUtils.lerp(startLocal.z, endFront, s) * (1f - arch) - 0.02f * arch
-                // Bota justo debajo de la cadera.
-                y = MathUtils.lerp(MathUtils.lerp(startLocal.y, 0.62f, s), Court.R_BALL + 0.02f, sqrt(arch).let { it * it * it })
-            }
-            Dribble.BEHIND_THE_BACK -> {
-                right = MathUtils.lerp(startLocal.x, endRight, s)
-                front = MathUtils.lerp(startLocal.z, endFront, s) * (1f - arch) - 0.36f * arch
-                y = MathUtils.lerp(startLocal.y, 0.68f, minOf(s * 3f, 1f)) - 0.08f * arch
-            }
-            Dribble.SHAMMGOD -> {
-                // Un bote largo hacia fuera y otro bote violento de vuelta por delante del cuerpo.
-                val out = if (startLocal.x >= 0f) 1f else -1f
-                val split = Player.SHAMMGOD_YANK / p.dribble.time
-                if (u < split) {
-                    val k = u / split
-                    val e = k * (2f - k)
-                    right = MathUtils.lerp(startLocal.x, SHAMMGOD_OUT * out, e)
-                    front = MathUtils.lerp(startLocal.z, SHAMMGOD_FRONT, e)
-                    y = MathUtils.lerp(startLocal.y, SHAMMGOD_UP, e) - 0.16f * sin(MathUtils.PI * k)
-                } else {
-                    val k = (u - split) / (1f - split)
-                    val e = k * k * (3f - 2f * k)
-                    right = MathUtils.lerp(SHAMMGOD_OUT * out, endRight, e)
-                    front = MathUtils.lerp(SHAMMGOD_FRONT, endFront, e)
-                    y = MathUtils.lerp(SHAMMGOD_UP, 0.62f, e) - 0.14f * sin(MathUtils.PI * k)
-                }
-            }
-            else -> {
-                right = MathUtils.lerp(startLocal.x, 0.30f * p.handSide, minOf(s * 3f, 1f))
-                front = MathUtils.lerp(startLocal.z, 0.24f, minOf(s * 3f, 1f))
-                y = MathUtils.lerp(startLocal.y, 0.84f, minOf(s * 3f, 1f))
-            }
-        }
+    private fun carry(p: Player, right: Float, y: Float, front: Float) {
         offset.setZero().mulAdd(p.right, right).mulAdd(p.forward, front)
-        // Si venía de muy arriba baja a la velocidad de un brazo, no de golpe.
-        val floor = max(Court.R_BALL, previous.y - CARRY_DROP * Court.DT)
-        ball.pos.set(p.pos.x + offset.x, (p.pos.y + y).coerceAtLeast(floor), p.pos.z + offset.z)
+        offset.y = y
+    }
+
+    /** Anticipación: el balón que venía botando llega a la mano vieja y esta lo arma. [k]: 0..1. */
+    private fun load(dt: Float, p: Player, k: Float) {
+        looseV -= Court.GRAVITY * dt
+        looseY += looseV * dt
+        if (looseY < Court.R_BALL) {
+            looseY = Court.R_BALL
+            looseV = abs(looseV) * PhysicsWorld.FLOOR_E
+        }
+        val s = k * k * (3f - 2f * k)
+        val out = -p.handSide
+        carry(p, MathUtils.lerp(startLocal.x, armX(p.dribble) * out, s), MathUtils.lerp(looseY, armY(p.dribble), s * s), MathUtils.lerp(startLocal.z, armZ(p.dribble), s))
+    }
+
+    private fun armX(d: Dribble) = when (d) {
+        Dribble.BETWEEN_THE_LEGS -> 0.38f
+        Dribble.BEHIND_THE_BACK -> 0.37f
+        Dribble.SHAMMGOD -> 0.38f
+        else -> 0.50f
+    }
+
+    private fun armY(d: Dribble) = if (d == Dribble.BEHIND_THE_BACK) 0.70f else 0.63f
+
+    private fun armZ(d: Dribble) = when (d) {
+        Dribble.BETWEEN_THE_LEGS -> 0.16f
+        Dribble.BEHIND_THE_BACK -> -0.22f
+        else -> 0.34f
+    }
+
+    /** Quiebre: la V contra el suelo por delante, bajo el muslo o por detrás de la espalda. */
+    private fun swing(p: Player, u: Float) {
+        val d = p.dribble
+        val out = -p.handSide
+        if (d == Dribble.SHAMMGOD) {
+            val yank = Player.SHAMMGOD_YANK / d.time
+            if (u < yank) {
+                // Se escapa hacia fuera...
+                val k = (u - SHAMMGOD_LOAD) / (yank - SHAMMGOD_LOAD)
+                carry(p, MathUtils.lerp(armX(d), SHAMMGOD_OUT, k) * out, vee(k, (yank - SHAMMGOD_LOAD) * d.time, armY(d), SHAMMGOD_UP), MathUtils.lerp(armZ(d), SHAMMGOD_FRONT, k))
+            } else {
+                // ...y la otra mano lo arranca a ras de suelo hasta su lado.
+                val k = min((u - yank) / (Dribble.EXIT - yank), 1f)
+                val e = k * k * (3f - 2f * k)
+                carry(p, MathUtils.lerp(SHAMMGOD_OUT * out, 0.42f * p.handSide, e), MathUtils.lerp(SHAMMGOD_UP, 0.58f, e) - 0.16f * sin(MathUtils.PI * k), MathUtils.lerp(SHAMMGOD_FRONT, 0.32f, e))
+            }
+            return
+        }
+        val k = min((u - Dribble.LOAD) / (Dribble.EXIT - Dribble.LOAD), 1f)
+        // Entre las piernas el balón pasa justo bajo la cadera.
+        val dip = if (d == Dribble.BETWEEN_THE_LEGS) 0.16f * 4f * k * (1f - k) else 0f
+        carry(p, armX(d) * MathUtils.lerp(out, p.handSide, k), vee(k, (Dribble.EXIT - Dribble.LOAD) * d.time, armY(d), armY(d) - 0.03f), armZ(d) - dip)
+    }
+
+    /** Altura de una V de [time] segundos: cae lanzada desde [from], pega en el suelo y sube sola hasta [to]. */
+    private fun vee(k: Float, time: Float, from: Float, to: Float): Float {
+        val down = VEE_SPLIT * time
+        val up = time - down
+        val t = k * time
+        if (t < down) {
+            val v = (from - Court.R_BALL) / down - 0.5f * Court.GRAVITY * down
+            return from - v * t - 0.5f * Court.GRAVITY * t * t
+        }
+        if (!tapped) {
+            tapped = true
+            world.tapFloor()
+        }
+        val h = t - down
+        val v = (to - Court.R_BALL) / up + 0.5f * Court.GRAVITY * up
+        return Court.R_BALL + v * h - 0.5f * Court.GRAVITY * h * h
+    }
+
+    /** Giro: el balón viaja pegado a la cadera, arrastrado por la mano. */
+    private fun spin(p: Player, u: Float) {
+        val s = min(u / Dribble.LOAD, 1f).let { it * it * (3f - 2f * it) }
+        val sweep = 0.10f * sin(MathUtils.PI * MathUtils.clamp((u - Dribble.LOAD) / 0.6f, 0f, 1f))
+        carry(p, MathUtils.lerp(startLocal.x, 0.31f * p.handSide, s), MathUtils.lerp(startLocal.y, 0.82f, s) - sweep, MathUtils.lerp(startLocal.z, 0.24f, s))
     }
 
     /** Bajo el aro el brazo rodea el hierro: nunca suelta el balón desde dentro del cilindro. */
@@ -435,27 +613,43 @@ class BallHandler(private val world: PhysicsWorld) {
 
     companion object {
         private const val STEER = 26f
-        private const val SHAMMGOD_OUT = 0.50f
+        private const val SHAMMGOD_LOAD = 0.16f
+        private const val SHAMMGOD_OUT = 0.56f
         private const val SHAMMGOD_FRONT = 0.58f
-        private const val SHAMMGOD_UP = 0.46f
-        const val PUMP_TIME = 0.30f
+        private const val SHAMMGOD_UP = 0.44f
+        const val PUMP_TIME = 0.46f
+
+        /** Desde aquí hasta el aro se bota a la rodilla, y a esta distancia del defensor también. */
+        private const val PAINT = 3.9f
+        private const val PRESSURE = 1.8f
+        private const val LOW_PUSH = 6.2f
+
+        /** Metros que la palma acompaña al balón al empujarlo. */
+        private const val PUSH_DROP = 0.16f
+
+        /** Variación del compás entre un bote y el siguiente. */
+        const val CADENCE_SWING = 0.14f
+        private const val CARRY_SPEED = 3.2f
+        private const val OFFSET_RATE = 1.6f
+        private const val VEE_SPLIT = 0.47f
+
+        /** Fracción del giro en que el balón vuelve al bote. */
+        private const val SPIN_HOLD = 0.90f
         const val ABSORB_TIME = 0.28f
-        private const val PIVOT_SPEED = 0.9f
+        private const val PIVOT_SPEED = 0.7f
         const val RELEASE_HEIGHT = 2.28f
         private const val DUNK_HEIGHT = 2.44f
         private const val DUNK_ARM_SWING = 3.4f
         private const val CLUTCH_RELEASE_HEIGHT = 2.24f
-        private const val HAND_SWITCH_SPEED = 1.6f
+        private const val HAND_SWITCH_SPEED = 1.2f
         private const val SIDE_OFFSET = 0.40f
         private const val FRONT_OFFSET = 0.24f
         private const val LAYUP_HEIGHT = 2.42f
         private const val HOOK_HEIGHT = 2.46f
-        private const val SHIELD_RATE = 7f
         private const val CARRY_DROP = 9f
         private const val RIM_CLEARANCE = 0.52f
         private const val HAND_SPEED = 7f
         private const val GESTURE_SPEED = 13f
-        private const val RETURN_TIME = 0.33f
         private const val HAND_REACH = 1.30f
         private const val BODY_CLEARANCE = 0.36f
     }

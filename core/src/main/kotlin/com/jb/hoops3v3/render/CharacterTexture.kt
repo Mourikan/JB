@@ -42,7 +42,7 @@ object CharacterAtlas {
     const val ARM_START = -0.06f
     const val ARM_SPAN = 0.70f
     const val LEG_START = -0.08f
-    const val LEG_SPAN = 1.01f
+    const val LEG_SPAN = 1.02f
 
     const val IVORY = 0
     const val INK = 1
@@ -98,13 +98,10 @@ private class CharacterPainter(private val look: StreetLook, private val number:
     private val female = look.gender == Gender.FEMALE
     private val form = BodyForm(female)
     private val skinDark = Color(look.skin).mul(0.80f, 0.70f, 0.72f, 1f)
-    private val skinWarm = Color(look.skin).lerp(Color.valueOf("FF7A5C"), 0.28f)
-    private val lips = Color(look.skin).lerp(Color.valueOf(if (female) "D0425A" else "9A4A44"), if (female) 0.58f else 0.38f)
+    private val mouth = Color(look.skin).mul(0.46f, 0.34f, 0.36f, 1f)
     private val hairLight = Color(look.hairColor).lerp(Color.WHITE, 0.20f)
     private val hairDark = Color(look.hairColor).mul(0.72f, 0.70f, 0.78f, 1f)
     private val brow = if (look.hairColor.r > 0.6f) Color(look.hairColor).mul(0.62f, 0.60f, 0.62f, 1f) else look.hairColor
-    private val line = Color(look.hairColor).lerp(Palette.INK, 0.55f).also { if (look.hairColor.r > 0.6f) it.set(0.25f, 0.18f, 0.22f, 1f) }
-    private val iris = Color.valueOf(arrayOf("7A4A2C", "9A6A30", "4F8A66", "6A3E28", "4678A0")[number % 5])
     private val mainShade = Color(look.main).mul(0.84f, 0.84f, 0.90f, 1f)
     private val accentShade = Color(look.accent).mul(0.84f, 0.84f, 0.90f, 1f)
     private val tint = Color()
@@ -152,73 +149,49 @@ private class CharacterPainter(private val look: StreetLook, private val number:
 
     // ---------------------------------------------------------------- piel
 
+    /** Rostro limpio: piel de un solo tono, ojos ovalados, cejas y una línea de boca. Nada de sombras ni arrugas. */
     private fun head(a: Float, b: Float) {
         val turn = CharacterAtlas.faceTurn(a)
         val x = BodyForm.faceX(turn)
         val y = HEAD_TOP - b * HEAD_SPAN
-        val m = abs(x)
-        fill(look.skin, 0.14f)
-        coat(skinWarm, 0.45f * (1f - smooth(0.006f, 0.030f, sqrt((m - 0.050f).let { it * it } + (y - 0.080f).let { it * it }))), 0.14f)
-        // Barba perfilada en algunos.
-        if (!female) {
-            val mouth = cover(max(m - 0.021f, abs(y - 0.050f) - 0.009f), 0.005f)
-            if (look.hair == HairStyle.AFRO || look.hair == HairStyle.BANDANA) {
-                // Corrida de patilla a patilla.
-                val edge = 0.034f + 0.055f * smooth(0.045f, 0.105f, m)
-                coat(look.hairColor, 0.82f * cover(y - edge, 0.004f) * cover(m - 0.125f, 0.006f) * (1f - mouth), 0.06f)
-                coat(look.hairColor, 0.82f * cover(max(m - 0.026f, abs(y - 0.0635f + 6f * x * x) - 0.0028f), 0.003f), 0.06f)
-            } else if (look.hair == HairStyle.CAP) {
-                coat(look.hairColor, 0.82f * cover(max(m - 0.017f + 0.2f * (0.03f - y).coerceAtLeast(0f), y - 0.034f), 0.004f), 0.06f)
-            }
-        }
+        fill(look.skin, 0.12f)
         eye(x, y)
-        // Nariz: solo la sombra bajo la punta.
-        coat(skinDark, 0.75f * cover(max(m - 0.0125f, abs(y - 0.0705f + m * 0.18f) - 0.0020f), 0.003f), 0.10f)
-        // Boca con media sonrisa.
-        val smile = 0.0490f + 9f * x * x + x * 0.05f
-        val width = if (female) 0.0205f else 0.0235f
-        coat(lips, cover(max(m - width, abs(y - smile) - (if (female) 0.0064f else 0.0050f) * (1f - m / width * 0.75f))), 0.26f)
-        coat(line, 0.80f * cover(max(m - width * 1.06f, abs(y - smile) - 0.0010f), 0.0022f), 0.1f)
+        // Media sonrisa, sonrisa abierta hacia un lado o gesto concentrado, según el jugador.
+        val mood = number % 3
+        val curl = floatArrayOf(11f, 15f, 4f)[mood]
+        val lift = floatArrayOf(0f, 0.10f, 0f)[mood]
+        val width = floatArrayOf(0.0175f, 0.0185f, 0.0140f)[mood]
+        val lip = 0.0415f + curl * x * x + lift * x
+        coat(mouth, cover(max(abs(x) - width, abs(y - lip) - 0.0017f)), 0.10f)
         // Pelo pintado bajo la malla: si el casco deja ver algo, es pelo y no piel.
         val root = form.hairline(turn)
         if (look.hair == HairStyle.FADE) {
-            val side = smooth(root - 0.004f, root + 0.075f, y) * smooth(0.066f, 0.078f, m)
+            val side = cover(root + 0.030f - y, 0.004f) * cover(0.074f - abs(x), 0.004f)
             coat(look.hairColor, max(side, cover(0.186f - y, 0.003f)), 0.12f)
         } else coat(look.hairColor, cover(root + 0.002f - y, 0.003f), 0.12f)
     }
 
-    /** Ojo de dibujo: almendra grande, iris de color, pupila y dos brillos. */
+    /** Ojo de dibujo: óvalo blanco, pupila oscura y un punto de brillo. */
     private fun eye(x: Float, y: Float) {
-        val ex = abs(x) - 0.0340f
-        val ey = y - 0.1175f
-        val rx = if (female) 0.0215f else 0.0200f
-        val ry = if (female) 0.0160f else 0.0130f
-        // El borde externo sube un poco.
-        val tilt = ey - ex * 0.14f
-        val e = (sqrt((ex / rx).let { it * it } + (tilt / ry).let { it * it }) - 1f) * ry
-        val seen = cover(e)
+        val ex = abs(x) - 0.0350f
+        val ey = y - 0.1080f
+        fun oval(px: Float, py: Float, rx: Float, ry: Float) = (sqrt((px / rx).let { it * it } + (py / ry).let { it * it }) - 1f) * min(rx, ry)
+        val seen = cover(oval(ex, ey, 0.0150f, if (female) 0.0185f else 0.0165f))
         coat(EYE_WHITE, seen, 0.10f)
-        val ix = abs(x) - 0.0325f
-        val i = sqrt(ix * ix + ey * ey)
-        coat(line, seen * cover(i - 0.0115f), 0.1f)
-        coat(iris, seen * cover(i - 0.0098f), 0.1f)
-        coat(line, seen * cover(i - 0.0054f), 0.1f)
+        coat(PUPIL, seen * cover(oval(ex + 0.0010f, ey, 0.0108f, if (female) 0.0148f else 0.0132f)), 0.10f)
         // El brillo cae del mismo lado en los dos ojos: es una sola luz.
-        val gx = (if (x < 0f) -ix else ix) - 0.0038f
-        coat(Color.WHITE, seen * cover(sqrt(gx * gx + (ey - 0.0046f).let { it * it }) - 0.0034f), 0.1f)
-        coat(Color.WHITE, 0.7f * seen * cover(sqrt((gx + 0.0070f).let { it * it } + (ey + 0.0046f).let { it * it }) - 0.0016f), 0.1f)
-        // Párpado superior.
-        if (tilt > -0.001f) coat(line, cover(abs(e) - if (female) 0.0024f else 0.0019f), 0.1f)
-        if (female) coat(line, cover(segment(ex, ey, rx * 0.82f, 0.0085f, rx + 0.0075f, 0.0155f) - 0.0017f), 0.1f)
-        // Ceja gruesa y expresiva.
-        val arch = 0.0275f + (if (female) 0.0025f else 0f) + 0.12f * ex - 9f * ex * ex
-        val thick = (if (female) 0.0024f else 0.0042f) * (1f - MathUtils.clamp((ex + 0.01f) / 0.05f, 0f, 0.65f))
-        coat(brow, cover(max(abs(ex - 0.001f) - 0.0215f, abs(ey - arch) - thick)), 0.08f)
+        val gx = (if (x < 0f) -(ex + 0.0010f) else ex + 0.0010f) - 0.0036f
+        coat(Color.WHITE, seen * cover(oval(gx, ey - 0.0056f, 0.0034f, 0.0034f)), 0.10f)
+        // Pestaña limpia en ellas: un solo trazo que alarga el párpado.
+        if (female) coat(PUPIL, cover(segment(ex, ey, 0.0105f, 0.0130f, 0.0195f, 0.0185f) - 0.0016f), 0.10f)
+        // Ceja: un trazo de grosor uniforme, inclinado según el carácter.
+        val slope = floatArrayOf(0.10f, 0.04f, 0.24f)[number % 3]
+        val arch = (if (female) 0.0300f else 0.0275f) + slope * ex - 7f * ex * ex
+        coat(brow, cover(max(abs(ex) - 0.0185f, abs(ey - arch) - if (female) 0.0024f else 0.0036f)), 0.08f)
     }
 
     private fun hand(a: Float, b: Float) {
         fill(look.skin, 0.12f)
-        coat(skinWarm, 0.35f * smooth(0.55f, 0.95f, b), 0.12f)
     }
 
     private fun arm(a: Float, b: Float) {
@@ -233,13 +206,6 @@ private class CharacterPainter(private val look: StreetLook, private val number:
             return
         }
         fill(look.skin, 0.15f)
-        if (number % 3 == 1 && look.top != Top.TEE) {
-            // Tatuaje geométrico: banda de triángulos entre dos filetes.
-            val k = (x + 0.17f) / 0.0425f
-            val f = abs(k - MathUtils.floor(k) - 0.5f) * 2f
-            val band = max(abs(s - 0.205f) - 0.018f, (s - 0.189f) - 0.034f * f)
-            coat(TATTOO, 0.70f * max(cover(band), max(cover(abs(s - 0.177f) - 0.0026f), cover(abs(s - 0.233f) - 0.0026f))), 0.12f)
-        }
         // Muñequera.
         coat(look.accent, cover(max(0.508f - s, s - 0.562f)), 0.05f)
         coat(look.detail, cover(abs(s - 0.535f) - 0.007f), 0.05f)
@@ -280,9 +246,7 @@ private class CharacterPainter(private val look: StreetLook, private val number:
                 coat(look.detail, cover(abs((side - flank) * 0.17f) - 0.0045f), 0.10f)
                 coat(look.accent, cover(y + 0.083f), 0.10f)
                 if (back) digits(-x, y - 0.235f, 0.082f, look.accent, look.detail) else {
-                    digits(x, y - 0.205f, 0.050f, look.accent, look.detail)
-                    // Palabra del pecho resumida en una banda en arco.
-                    coat(look.accent, cover(max(abs(y - 0.318f + 1.6f * x * x) - 0.0125f, m - 0.098f)), 0.10f)
+                    digits(x, y - 0.245f, 0.060f, look.accent, look.detail)
                 }
                 // Cuello en pico suave y sisas.
                 val neck = if (back) 0.462f + 0.35f * m else 0.405f + 0.9f * m
@@ -430,10 +394,9 @@ private class CharacterPainter(private val look: StreetLook, private val number:
                 coat(hairDark, smooth(0.72f, 0.92f, f), 0.1f)
             }
             else -> {
-                // Mechones anchos peinados hacia atrás.
-                val f = 0.5f + 0.5f * MathUtils.sin(a * MathUtils.PI2 * 9f + 0.9f * MathUtils.sin(b * 5f))
-                coat(hairLight, 0.45f * smooth(0.62f, 0.95f, f), 0.45f)
-                coat(hairDark, 0.45f * (1f - smooth(0.05f, 0.30f, f)), 0.25f)
+                // Dos tonos en mechones anchos peinados hacia atrás.
+                val f = 0.5f + 0.5f * MathUtils.sin(a * MathUtils.PI2 * 7f + 0.6f * MathUtils.sin(b * 4f))
+                coat(hairLight, 0.35f * smooth(0.66f, 0.80f, f), 0.40f)
             }
         }
     }
@@ -479,7 +442,7 @@ private class CharacterPainter(private val look: StreetLook, private val number:
         /** Borde algo mayor que un píxel: nítido y sin escalones. */
         const val EDGE = 0.0034f
         val EYE_WHITE: Color = Color.valueOf("FDFBF7")
-        val TATTOO: Color = Color.valueOf("2B2440")
+        val PUPIL: Color = Color.valueOf("1E1826")
 
         /** Trazos de cada cifra en -1..1; un 9 separa dos trazos. */
         val STROKES = arrayOf(

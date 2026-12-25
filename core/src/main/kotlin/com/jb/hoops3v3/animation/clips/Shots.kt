@@ -17,8 +17,8 @@ import kotlin.math.sin
 
 object PumpFakeSell : Motion() {
     // Rodillas que amagan el salto sin que el pie se despegue del suelo.
-    private val FLEX = KeyframeCurve(0f, 74f, 0.10f, 22f, 0.17f, 20f, 0.32f, 66f)
-    private val RISE = KeyframeCurve(Ease.OVERSHOOT, 0f, 0f, 0.11f, 1f, 0.18f, 1f, 0.32f, 0f)
+    private val FLEX = KeyframeCurve(0f, 62f, 0.09f, 76f, 0.21f, 22f, 0.30f, 20f, 0.46f, 64f)
+    private val RISE = KeyframeCurve(0f, 0f, 0.07f, 0f, 0.21f, 1f, 0.30f, 1f, 0.46f, 0f)
 
     override fun ClipRig.lower() {
         val up = RISE.at(moveClock)
@@ -43,7 +43,7 @@ object PumpFakeSell : Motion() {
 /** Carga, despegue, suelta alta y cuello de cisne. [fade] tumba el cuerpo hacia atrás con la rodilla arriba. */
 open class Jumper(private val fade: Float) : Motion() {
     // La cadera baja 16 cm antes de despegar.
-    private val dip = KeyframeCurve(0f, 0f, 0.09f, 1f, 0.16f, 0.35f, 0.34f, 0.2f)
+    private val dip = KeyframeCurve(0f, 0f, 0.13f, 1f, 0.235f, 0.35f, 0.42f, 0.2f)
 
     override fun ClipRig.lower() {
         if (p.grounded) {

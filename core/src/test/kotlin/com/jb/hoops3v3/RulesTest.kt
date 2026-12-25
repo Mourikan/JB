@@ -2,6 +2,7 @@ package com.jb.hoops3v3
 
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.Contest
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.MatchConfig
 import com.jb.hoops3v3.gameplay.MatchManager
@@ -78,7 +79,7 @@ class RulesTest(private val failures: MutableList<String>) {
             solver.solvePerfectShot(Vector3(x, 2.95f, z), ShotSolver.RIM, ShotSolver.BACKSPIN)
             worst = maxOf(worst, solver.error)
             if (solver.entry in 48f..53f) entries++
-            val shot = fly(x, z, 0.95f)
+            val shot = fly(x, z, ShotSolver.SWEET)
             if (shot.scored && !shot.rim && !shot.board) clean++
             else failures.add("Tiro perfecto fallado desde ($x, $z): ${shot.scored} aro=${shot.rim} tablero=${shot.board}")
         }
@@ -145,7 +146,7 @@ class RulesTest(private val failures: MutableList<String>) {
             var kind = Move.NONE
             var guard = 0
             while (session.handler.owner === p && guard++ < 400) {
-                if (p.holdTime < 0f && p.shooting && p.pressClock >= p.clockAt(0.95f)) session.releasePrimary(p, p.clockAt(0.95f))
+                if (p.holdTime < 0f && p.shooting && p.pressClock >= p.clockAt(ShotSolver.SWEET)) session.releasePrimary(p, p.clockAt(ShotSolver.SWEET))
                 if (p.shooting) kind = p.move
                 session.step(Court.DT)
             }
@@ -277,7 +278,7 @@ class RulesTest(private val failures: MutableList<String>) {
             clock += Court.DT
         }
         verify(clock < 1f && session.meter.fill >= 1.09f) { "La sobrecarga no suelta sola: $clock s, ${session.meter.fill}" }
-        println("Barra: verde a los ${"%.3f".format(p.clockAt(0.92f))}-${"%.3f".format(p.clockAt(0.98f))} s, tope a ${"%.3f".format(p.clockAt(1f))} s, suelta sola a ${"%.3f".format(clock)} s")
+        println("Barra: verde a los ${"%.3f".format(p.clockAt(Contest.OPEN.greenFrom))}-${"%.3f".format(p.clockAt(Contest.OPEN.greenTo))} s, tope a ${"%.3f".format(p.clockAt(1f))} s, suelta sola a ${"%.3f".format(clock)} s")
     }
 
     /** Partidos enteros: detrás de cada canasta hay festejo y saque del que la encajó, sin atascos. */

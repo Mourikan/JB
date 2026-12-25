@@ -13,9 +13,9 @@ import java.io.IOException
  */
 object BodyLibrary {
     private const val ROOT = "bodies"
-    private const val VERSION = 6
+    private const val VERSION = 8
 
-    fun shape(look: StreetLook) = if (look.gender == Gender.FEMALE) BodyShape(0.178f, 0.096f) else BodyShape(0.216f, 0.100f)
+    fun shape(look: StreetLook) = if (look.gender == Gender.FEMALE) BodyShape(0.176f, 0.084f) else BodyShape(0.216f, 0.088f)
 
     fun load(look: StreetLook, bind: Skeleton18): SkinnedMeshBuilder {
         val stored = BodyLibrary::class.java.getResourceAsStream("/$ROOT/${key(look)}")

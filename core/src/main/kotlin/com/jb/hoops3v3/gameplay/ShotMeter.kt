@@ -13,7 +13,11 @@ class ShotMeter {
     /** Segundos desde que se soltó. */
     var age = 0f
         private set
-    val perfect: Boolean get() = released && ShotSolver.green(fill)
+
+    /** Lo tapado que está el tiro: de aquí salen la etiqueta y el ancho de la franja verde. */
+    var grade = Contest.OPEN
+        private set
+    val perfect: Boolean get() = released && grade.green(fill)
 
     fun clear() {
         player = null
@@ -21,7 +25,8 @@ class ShotMeter {
         fill = 0f
     }
 
-    internal fun release(at: Float) {
+    internal fun release(at: Float, how: Contest) {
+        grade = how
         fill = at
         released = true
         age = 0f
@@ -36,6 +41,7 @@ class ShotMeter {
             player = me
             released = false
             fill = me!!.fillAt(me.pressClock)
+            grade = session.contest.gradeOf(me)
         } else if (player != null && !(released && age < LINGER)) {
             // El dedo ya se levantó pero el balón aún no sale: la barra se queda donde quedó.
             val waiting = player!!.holdTime >= 0f && session.hasBall(player!!)
@@ -44,6 +50,6 @@ class ShotMeter {
     }
 
     private companion object {
-        const val LINGER = 0.55f
+        const val LINGER = 0.85f
     }
 }

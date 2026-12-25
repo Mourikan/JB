@@ -4,20 +4,24 @@ import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
+import com.jb.hoops3v3.gameplay.Contest
 import com.jb.hoops3v3.gameplay.GameSession
-import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.render.Palette
 import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Barra de tiro: arco vertical a la derecha del tirador que se llena de abajo arriba. El tope es el tiro perfecto: franja
- * verde neón con muescas blancas; mantener de más la pone en rojo intermitente.
+ * verde neón con muescas blancas, más ancha cuanto más solo está el tirador, y su etiqueta encima; mantener de más la pone en rojo intermitente.
  */
 class ShotMeterRenderer(private val ui: UiCanvas) {
     private val feet = Vector3()
     private val head = Vector3()
     private val ink = Color()
+
+    /** Bordes dibujados de la franja: se deslizan al cambiar el punteo, no saltan. */
+    private var from = Contest.OPEN.greenFrom
+    private var to = Contest.OPEN.greenTo
 
     /** [at]: pies del tirador tal como se dibuja en este cuadro. */
     fun render(session: GameSession, camera: Camera, at: Vector3) {
@@ -41,7 +45,11 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
 
         val edge = BORDER / tall
         val perfect = meter.perfect
-        val burnt = meter.fill > ShotSolver.GREEN_TO
+        val grade = meter.grade
+        val follow = if (meter.released || meter.fill < 0.02f) 1f else GLIDE
+        from += (grade.greenFrom - from) * follow
+        to += (grade.greenTo - to) * follow
+        val burnt = meter.fill > grade.greenTo
         if (perfect) {
             // Destello que se abre al clavar la suelta.
             val flash = 1f - meter.age / RELEASED_TIME
@@ -49,22 +57,46 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
         }
         slice(-edge, 1f + edge, BORDER, Color.BLACK, 1f)
         slice(0f, 1f, 0f, TRACK, 1f)
-        slice(ShotSolver.GREEN_FROM, ShotSolver.GREEN_TO, 0f, NEON, 0.55f)
+        slice(from, to, 0f, NEON, 0.55f)
         val fill = min(meter.fill, 1f)
         if (fill > 0.004f) when {
             perfect -> slice(0f, fill, 0f, NEON, 1f)
             burnt -> slice(0f, fill, 0f, if (meter.released || (meter.fill * BLINK).toInt() % 2 == 0) RED else HOT, 1f)
             else -> {
                 slice(0f, min(fill, CLOSE), 0f, ink.set(ORANGE).lerp(Palette.SUN_YELLOW, min(fill / CLOSE, 1f)), 1f)
-                if (fill > CLOSE) slice(CLOSE, min(fill, ShotSolver.GREEN_FROM), 0f, LIME, 1f)
-                if (fill > ShotSolver.GREEN_FROM) slice(ShotSolver.GREEN_FROM, fill, 0f, NEON, 1f)
+                if (fill > CLOSE) slice(CLOSE, min(fill, from), 0f, LIME, 1f)
+                if (fill > from) slice(from, fill, 0f, NEON, 1f)
             }
         }
         // La zona perfecta sobresale de la barra: se ve sin mirarla.
         val notch = 1.6f / tall
-        for (mark in MARKS) slice(mark - notch, mark + notch, 7f, Color.WHITE, 1f)
+        slice(from - notch, from + notch, 7f, Color.WHITE, 1f)
+        slice(to - notch, to + notch, 7f, Color.WHITE, 1f)
         // Aguja en el punto exacto del llenado.
         slice(fill - notch * 1.6f, fill + notch * 1.6f, 4f, Color.WHITE, 0.95f)
+        label(grade, x, cy + tall * 0.5f + 26f, fade)
+    }
+
+    /** Cómo sale el tiro de un rival o un compañero de la IA, sobre su cabeza. */
+    fun tag(session: GameSession, camera: Camera, at: Vector3) {
+        val age = session.contest.age
+        val fade = MathUtils.clamp((TAG_TIME - age) / 0.2f, 0f, 1f)
+        if (fade <= 0f) return
+        project(camera, at, 2.35f, head)
+        if (head.z > 1f) return
+        label(session.contest.grade, MathUtils.clamp(head.x, 90f, ui.width - 90f), min(head.y, UiCanvas.HEIGHT - 110f), fade)
+    }
+
+    private fun label(grade: Contest, x: Float, y: Float, fade: Float) {
+        val color = when (grade) {
+            Contest.OPEN -> NEON
+            Contest.CONTESTED -> Palette.SUN_YELLOW
+            Contest.SMOTHERED -> HEAVY
+        }
+        val w = ui.measure(grade.label, LABEL) + 26f
+        val cx = MathUtils.clamp(x, w * 0.5f + 8f, ui.width - w * 0.5f - 8f)
+        ui.panel(cx - w * 0.5f, y - 15f, w, 30f, 15f, Palette.INK, 0.78f * fade)
+        ui.text(grade.label, cx, y, LABEL, color, fade, Align.CENTER)
     }
 
     private fun project(camera: Camera, at: Vector3, up: Float, out: Vector3) {
@@ -80,12 +112,17 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
         const val STEPS = 24
         const val CLOSE = 0.75f
         const val BLINK = 60f
-        const val RELEASED_TIME = 0.55f
-        val MARKS = floatArrayOf(ShotSolver.GREEN_FROM, ShotSolver.GREEN_TO)
+        const val RELEASED_TIME = 0.80f
+        const val TAG_TIME = 0.95f
+        const val LABEL = 21f
+
+        /** Parte del camino que recorre la franja en cada cuadro. */
+        const val GLIDE = 0.22f
         val TRACK = Color(0.10f, 0.09f, 0.16f, 1f)
         val ORANGE = Color(1f, 0.42f, 0.12f, 1f)
         val LIME = Color(0.80f, 0.95f, 0.18f, 1f)
         val NEON = Color(0.16f, 1f, 0.36f, 1f)
+        val HEAVY = Color(1f, 0.36f, 0.16f, 1f)
         val RED = Color(1f, 0.10f, 0.14f, 1f)
         val HOT = Color(0.52f, 0.02f, 0.07f, 1f)
     }

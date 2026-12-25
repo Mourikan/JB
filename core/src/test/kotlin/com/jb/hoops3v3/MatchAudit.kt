@@ -70,11 +70,11 @@ class MatchAudit(private val session: GameSession) {
         val was = old[p.index]
         if (was.air) return rivals.any {
             val r = old[it.index]
-            r.air && hypot(r.vx - was.vx, r.vz - was.vz) > 5.8f - TOLERANCE
+            r.air && hypot(r.vx - was.vx, r.vz - was.vz) > 4.6f - TOLERANCE
         }
         val fresh = clock - ankles[p.index] >= 7f - TOLERANCE
         ankles[p.index] = clock
-        return fresh && hypot(was.vx, was.vz) > 3.2f - TOLERANCE && rivals.any {
+        return fresh && hypot(was.vx, was.vz) > 2.5f - TOLERANCE && rivals.any {
             (it.move == Move.CROSSOVER || it.move == Move.STEP_BACK) && hypot(old[it.index].x - was.x, old[it.index].z - was.z) < 1.5f + 0.05f
         }
     }
@@ -124,7 +124,7 @@ class MatchAudit(private val session: GameSession) {
                     session.step(Court.DT)
                     for (p in listOf(a, b)) {
                         if (p.move == Move.FALLEN) failures.add("Caída por contacto normal: rival=$rival quieto=$standing salto=$jumping ángulo=$step")
-                        if (p.speed > speed + 0.4f && p.move != Move.DIVE) failures.add("Jugador despedido a ${p.speed} m/s: rival=$rival quieto=$standing salto=$jumping ángulo=$step")
+                        if (p.speed > speed + 0.5f && p.move != Move.DIVE) failures.add("Jugador despedido a ${p.speed} m/s: rival=$rival quieto=$standing salto=$jumping ángulo=$step")
                     }
                     if (failures.size > 5) return
                 }

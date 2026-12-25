@@ -96,13 +96,17 @@ object PivotProtectHold : Motion() {
     override fun ClipRig.arms() = hold(spread = 0.14f, elbows = 0.75f)
 }
 
+/** Trote suelto: diez grados de tronco, rodilla baja y brazos junto a las costillas. */
 object JogOffball : Motion() {
-    override fun ClipRig.lower() = locomotion(25f + 9f * run)
+    override fun ClipRig.lower() {
+        locomotion(27f + 5f * run)
+        o.bend(Pose.PELVIS, 3f * stir)
+    }
 
     override fun ClipRig.torso() {
-        o.turn(Pose.SPINE, 3f * run)
-        o.turn(Pose.CHEST, 2f * run)
-        o.turn(Pose.NECK, -3f * run)
+        o.turn(Pose.SPINE, 5f * stir)
+        o.turn(Pose.CHEST, 2f * stir)
+        o.turn(Pose.NECK, -6f * stir)
     }
 
     override fun ClipRig.arms() {
@@ -112,19 +116,19 @@ object JogOffball : Motion() {
     override fun ClipRig.upperBranch() = 0
 }
 
-/** Tronco a 22 grados, rodillas altas y brazos de velocista. */
+/** Carrera a tope: tronco a 18 grados en línea con la pierna que empuja y zancada larga. */
 object SprintLean : Motion() {
     override fun ClipRig.lower() {
-        locomotion(33f + 6f * (1f - run), knees = 1f)
-        o.bend(Pose.PELVIS, 9f * run + 2f)
+        locomotion(33f + 4f * (1f - run), knees = 1f)
+        o.bend(Pose.PELVIS, 6f)
     }
 
     override fun ClipRig.torso() {
-        o.turn(Pose.SPINE, 7f)
+        o.turn(Pose.SPINE, 8f)
         o.turn(Pose.CHEST, 4f)
-        o.turn(Pose.NECK, -13f)
-        o.turn(Pose.HEAD, -4f)
-        shrugBoth(3f, 5f)
+        o.turn(Pose.NECK, -11f)
+        o.turn(Pose.HEAD, -3f)
+        shrugBoth(1f, 3f)
     }
 
     override fun ClipRig.arms() {

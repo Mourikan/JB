@@ -29,13 +29,13 @@ enum class Bone(val parent: Bone?) {
     }
 }
 
-/** Longitudes del cuerpo en metros (altura total ≈ 1.92 m). */
+/** Longitudes del cuerpo en metros (altura total ≈ 1.94 m, 52 % de pierna). */
 class BodyShape(val shoulderWidth: Float, val hipWidth: Float) {
     companion object {
         const val UPPER_ARM = 0.32f
         const val FOREARM = 0.29f
-        const val THIGH = 0.46f
-        const val SHIN = 0.45f
+        const val THIGH = 0.475f
+        const val SHIN = 0.465f
         const val ANKLE = 0.08f
         const val HIP_DROP = 0.05f
 
@@ -46,8 +46,8 @@ class BodyShape(val shoulderWidth: Float, val hipWidth: Float) {
         /** Alturas sobre la pelvis. */
         const val SPINE_Y = 0.08f
         const val CHEST_Y = 0.25f
-        const val NECK_Y = 0.515f
-        const val HEAD_Y = 0.568f
+        const val NECK_Y = 0.505f
+        const val HEAD_Y = 0.558f
         const val CLAVICLE_X = 0.045f
         const val CLAVICLE_Y = 0.43f
         const val SHOULDER_Y = 0.435f
