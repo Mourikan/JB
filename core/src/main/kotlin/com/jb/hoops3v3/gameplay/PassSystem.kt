@@ -8,7 +8,7 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /** Pase en vuelo hacia la trayectoria futura de un compañero. */
-class PassEvent(val from: Int, val to: Int, target: Vector3, val arrival: Float) {
+class PassEvent(val from: Int, val to: Int, target: Vector3, val arrival: Float, val low: Boolean) {
     val target = Vector3(target)
     var time = 0f
         internal set
@@ -37,6 +37,10 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
     private val aim = Vector3()
     private val velocity = Vector3()
     private var receiver = -1
+
+    /** El pase que se está armando será picado. */
+    var low = false
+        private set
 
     fun reset() {
         active = null
@@ -128,6 +132,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
         } else {
             receiver = to.index
             from.begin(Move.PASS)
+            low = picked(from, to.pos.x, to.pos.z)
         }
         return true
     }
@@ -190,13 +195,20 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
         aim.set(to.pos.x + to.vel.x * time, 1.25f, to.pos.z + to.vel.z * time)
         aim.x = MathUtils.clamp(aim.x, -Court.HALF_WIDTH + 0.3f, Court.HALF_WIDTH - 0.3f)
         aim.z = MathUtils.clamp(aim.z, 0.3f, Court.LENGTH - 0.3f)
-        val bounce = distance in 2.6f..6.5f && laneClearance(from, aim.x, aim.z) < 0.75f
+        val bounce = picked(from, aim.x, aim.z)
         solve(ball.pos, time, bounce)
         session.releaseBall(from)
         ball.vel.set(velocity)
         ball.omega.setZero()
         from.pickupLock = 0.45f
-        active = PassEvent(from.index, to.index, aim, time)
+        active = PassEvent(from.index, to.index, aim, time, bounce)
+    }
+
+    /** Con un defensor en la línea y a media distancia, el pase va al suelo. */
+    private fun picked(from: Player, x: Float, z: Float): Boolean {
+        val dx = x - from.pos.x
+        val dz = z - from.pos.z
+        return dx * dx + dz * dz in 2.6f * 2.6f..6.5f * 6.5f && laneClearance(from, x, z) < 0.75f
     }
 
     /** Corrige la velocidad inicial volando el balón en el motor real hasta clavar el punto y el instante. */

@@ -35,6 +35,10 @@ class BallHandler(private val world: PhysicsWorld) {
     var looseTime = 0f
         private set
 
+    /** Segundos desde que el dueño actual tiene el balón. */
+    var heldClock = 0f
+        private set
+
     val ballFree: Boolean get() = state == BallState.BOUNCE || state == BallState.LOOSE
     val dribbling: Boolean get() = state == BallState.HAND || state == BallState.BOUNCE || state == BallState.CROSS
 
@@ -83,6 +87,7 @@ class BallHandler(private val world: PhysicsWorld) {
 
     /** Asegura el balón desde donde esté. */
     fun secure(p: Player) {
+        heldClock = 0f
         owner = p
         p.hasDribbled = false
         hold()
@@ -90,6 +95,7 @@ class BallHandler(private val world: PhysicsWorld) {
 
     /** Entrega en mano: el nuevo dueño sale botando sin perder la carrera. */
     fun handTo(p: Player) {
+        heldClock = 0f
         owner = p
         p.hasDribbled = false
         enterHand()
@@ -134,6 +140,7 @@ class BallHandler(private val world: PhysicsWorld) {
     /** Antes de integrar la física. */
     fun step(dt: Float, foe: Player?) {
         stateTime += dt
+        heldClock += dt
         val p = owner
         if (p == null) {
             looseTime += dt
@@ -144,7 +151,7 @@ class BallHandler(private val world: PhysicsWorld) {
         when (state) {
             BallState.HELD -> stepHeld(dt, p)
             BallState.HAND -> stepHand(dt, p, foe)
-            BallState.BOUNCE -> stepBounce(p)
+            BallState.BOUNCE -> stepBounce(dt, p)
             BallState.CROSS -> stepCross(dt, p)
             BallState.LOOSE -> Unit
         }
@@ -157,9 +164,10 @@ class BallHandler(private val world: PhysicsWorld) {
             return
         }
         previous.set(ball.pos)
-        var height = 1.15f
-        var front = 0.34f
-        var side = 0.06f
+        // Triple amenaza: balón a la cadera del lado bueno.
+        var height = 1.02f
+        var front = 0.32f
+        var side = 0.17f * p.handSide
         var rate = 16f
         when (p.move) {
             Move.GATHER, Move.PUMP_FAKE -> {
@@ -291,15 +299,30 @@ class BallHandler(private val world: PhysicsWorld) {
         ball.vel.set(vx, -pushSpeed(p), vz)
         ball.omega.set(vz, 0f, -vx).scl(1f / Court.R_BALL)
         hitsAtPush = world.floorHits
+        stateTime = 0f
         state = BallState.BOUNCE
     }
 
-    private fun stepBounce(p: Player) {
+    /** Efecto del bote: si el botador frena o gira, el balón se curva hacia donde estará su mano en vez de irse lejos. */
+    private fun steer(dt: Float, p: Player) {
+        val left = max(RETURN_TIME - stateTime, 0.06f)
+        dribbleOffset(p, ideal)
+        val ax = (p.pos.x + ideal.x - ball.pos.x) / left + p.vel.x - ball.vel.x
+        val az = (p.pos.z + ideal.z - ball.pos.z) / left + p.vel.z - ball.vel.z
+        val a = sqrt(ax * ax + az * az)
+        if (a < 1e-4f) return
+        val k = minOf(1f, STEER * dt / a)
+        ball.vel.x += ax * k
+        ball.vel.z += az * k
+    }
+
+    private fun stepBounce(dt: Float, p: Player) {
         val hits = world.floorHits - hitsAtPush
         if (hits >= 2) {
             release()
             return
         }
+        if (p.grounded) steer(dt, p)
         val catchHeight = pushHeight(p) - 0.03f
         if (hits == 1 && p.grounded && ball.pos.y >= catchHeight) {
             val dx = ball.pos.x - p.pos.x
@@ -346,6 +369,24 @@ class BallHandler(private val world: PhysicsWorld) {
                 front = MathUtils.lerp(startLocal.z, endFront, s) * (1f - arch) - 0.36f * arch
                 y = MathUtils.lerp(startLocal.y, 0.68f, minOf(s * 3f, 1f)) - 0.08f * arch
             }
+            Dribble.SHAMMGOD -> {
+                // Un bote largo hacia fuera y otro bote violento de vuelta por delante del cuerpo.
+                val out = if (startLocal.x >= 0f) 1f else -1f
+                val split = Player.SHAMMGOD_YANK / p.dribble.time
+                if (u < split) {
+                    val k = u / split
+                    val e = k * (2f - k)
+                    right = MathUtils.lerp(startLocal.x, SHAMMGOD_OUT * out, e)
+                    front = MathUtils.lerp(startLocal.z, SHAMMGOD_FRONT, e)
+                    y = MathUtils.lerp(startLocal.y, SHAMMGOD_UP, e) - 0.16f * sin(MathUtils.PI * k)
+                } else {
+                    val k = (u - split) / (1f - split)
+                    val e = k * k * (3f - 2f * k)
+                    right = MathUtils.lerp(SHAMMGOD_OUT * out, endRight, e)
+                    front = MathUtils.lerp(SHAMMGOD_FRONT, endFront, e)
+                    y = MathUtils.lerp(SHAMMGOD_UP, 0.62f, e) - 0.14f * sin(MathUtils.PI * k)
+                }
+            }
             else -> {
                 right = MathUtils.lerp(startLocal.x, 0.30f * p.handSide, minOf(s * 3f, 1f))
                 front = MathUtils.lerp(startLocal.z, 0.24f, minOf(s * 3f, 1f))
@@ -371,6 +412,10 @@ class BallHandler(private val world: PhysicsWorld) {
     }
 
     companion object {
+        private const val STEER = 26f
+        private const val SHAMMGOD_OUT = 0.50f
+        private const val SHAMMGOD_FRONT = 0.58f
+        private const val SHAMMGOD_UP = 0.46f
         const val PUMP_TIME = 0.30f
         const val RELEASE_HEIGHT = 2.28f
         private const val DUNK_HEIGHT = 2.44f

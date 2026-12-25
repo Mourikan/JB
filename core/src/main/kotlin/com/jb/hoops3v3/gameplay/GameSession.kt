@@ -75,6 +75,17 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     var perfectShot = false
         private set
 
+    /** Golpes que congelan un instante la imagen: tapones y clavadas. Contador monótono. */
+    var impacts = 0
+        private set
+
+    /** Último taponador, dónde tocó el balón y cuánto hace. */
+    var blocker: Player? = null
+        private set
+    val blockPoint = Vector3()
+    var blockAge = 9f
+        private set
+
     /** Quién celebra la última canasta. */
     var scorer: Player? = null
         private set
@@ -372,12 +383,17 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val fz = foe.pos.z - p.pos.z
         val ahead = fx * toX + fz * toZ > 0.3f * gap
         val fleeing = -(x * fx + z * fz) / max(gap, 0.1f)
+        // Encadenando, el gesto cambia siempre: repetir es telegrafiar.
+        val chained = p.comboClock < COMBO_TIME
+        val last = p.dribble
         return when {
             advance < -0.55f && lateral < 0.8f -> Dribble.STEP_BACK
             gap < SPIN_RANGE && ahead && advance > 0.3f && lateral > 0.3f && p.hoopDistance < 7f -> Dribble.SPIN_MOVE
-            p.speed > 2.6f && gap < 2.4f && fleeing > 0.3f -> Dribble.BEHIND_THE_BACK
-            advance > 0.75f && gap in 1.1f..4f && p.speed > 1.5f -> Dribble.HESI_PULL
-            gap < 1.9f -> Dribble.BETWEEN_THE_LEGS
+            advance > 0.45f && ahead && gap in 0.9f..2.6f && p.speed > 2.0f && last != Dribble.SHAMMGOD -> Dribble.SHAMMGOD
+            p.speed > 2.4f && gap < 2.4f && (fleeing > 0.3f || lateral > 0.72f) -> Dribble.BEHIND_THE_BACK
+            advance > 0.75f && gap in 1.1f..4f && p.speed > 1.5f && !(chained && last == Dribble.HESI_PULL) -> Dribble.HESI_PULL
+            chained && last == Dribble.BETWEEN_THE_LEGS -> if (p.speed > 1.2f) Dribble.BEHIND_THE_BACK else Dribble.CROSSOVER_FRONT
+            gap < 1.9f && lateral < 0.5f || chained && last == Dribble.CROSSOVER_FRONT -> Dribble.BETWEEN_THE_LEGS
             else -> Dribble.CROSSOVER_FRONT
         }
     }
@@ -453,6 +469,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val ball = world.ball
         ball.prevPos.set(ball.pos)
         feedback.step(dt)
+        blockAge += dt
         match.step(dt, handler.owner)
         autoSwitch.step(dt)
         ai.step(dt)
@@ -605,8 +622,18 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             Move.DUNK -> p.jumpToDunk()
             Move.LAYUP -> p.jumpToLayup()
             Move.HOOK -> p.jumpToHook()
-            else -> p.jump(Move.JUMP_SHOT)
+            else -> takeOffShooting(p)
         }
+    }
+
+    /** Presionado y con el stick en contra del aro, el tiro se deja caer hacia atrás. */
+    private fun takeOffShooting(p: Player) {
+        val d = max(p.hoopDistance, 0.01f)
+        val x = (p.pos.x - Court.HOOP_X) / d
+        val z = (p.pos.z - Court.HOOP_Z) / d
+        val back = p.input.moveX * x + p.input.moveZ * z
+        val pressed = foeOf(p).let { it.available && it.distanceTo(p) < FADE_PRESSURE }
+        if (back > 0.45f && pressed) p.jumpToShoot(x, z) else p.jumpToShoot()
     }
 
     private fun stepAirShot(p: Player, dt: Float) {
@@ -695,6 +722,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         ball.omega.set(-p.right.x, 0f, -p.right.z).scl(8f)
         startShot(p, Move.DUNK)
         shotIsOop = oop
+        if (short == 0f) impacts++
         trail = true
         if (!oop) finishRelease(p, fill)
     }
@@ -829,6 +857,15 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         p.pickupLock = 0.2f
         feedback.show("TAPÓN", toneFor(p.team))
         feedback.shake()
+        blocker = p
+        blockPoint.set(ball.pos)
+        // Pegado al cristal: la palma lo aplasta contra el tablero y cae muerto.
+        if (ball.pos.y > PIN_HEIGHT && ball.pos.z in Court.BOARD_Z..Court.BOARD_Z + PIN_DEPTH && abs(ball.pos.x) < 0.95f) {
+            ball.vel.set(ball.vel.x * 0.25f, -0.6f, -2.4f)
+        }
+        blockAge = 0f
+        trail = true
+        impacts++
     }
 
     // ---------------------------------------------------------------- balón suelto
@@ -1102,6 +1139,9 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     companion object {
         const val TEAM = 3
+        private const val FADE_PRESSURE = 1.9f
+        private const val PIN_HEIGHT = 2.75f
+        private const val PIN_DEPTH = 0.62f
         const val TAP_TIME = 0.18f
         /** El sacador, a 7.4 m del aro: detrás del arco. Los otros dos, abiertos en las alas. */
         private val CHECK_X = floatArrayOf(0f, -5.4f, 5.4f)
@@ -1111,6 +1151,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val INBOUND_WALK_DELAY = 2.5f
         private const val PUMP_COOLDOWN = 0.35f
         private const val FEINT_COOLDOWN = 0.5f
+        private const val COMBO_TIME = 1.6f
         private const val BLOCK_PALM = 0.16f
         private const val CONTEST_RANGE = 1.6f
         private const val DUNK_FRONT_COS = 0.6f

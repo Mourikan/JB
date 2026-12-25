@@ -10,6 +10,7 @@ import com.badlogic.gdx.graphics.g3d.shaders.DepthShader
 import com.badlogic.gdx.graphics.g3d.utils.DepthShaderProvider
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
+import com.jb.hoops3v3.animation.Bone
 import com.jb.hoops3v3.gameplay.GameSession
 import java.util.Collections
 import java.util.concurrent.Callable
@@ -85,6 +86,7 @@ class WorldRenderer : Disposable {
 
     private val ballPos = Vector3()
     private val drawnBall = Vector3()
+    private val handPos = Vector3()
     private var shakesSeen = 0
     private var lastSession: GameSession? = null
 
@@ -185,8 +187,8 @@ class WorldRenderer : Disposable {
 
     fun resize(width: Int, height: Int) = rig.resize(width, height)
 
-    /** [orbiting]: cámara de menú en lugar de la de juego. */
-    fun render(dt: Float, session: GameSession, orbiting: Boolean) {
+    /** [bodyTime]: tiempo que avanzan los cuerpos, cero durante un impacto. [orbiting]: cámara de menú en lugar de la de juego. */
+    fun render(dt: Float, bodyTime: Float, session: GameSession, orbiting: Boolean) {
         install(session)
         val scene = court
         if (scene == null || loading(session)) {
@@ -202,8 +204,9 @@ class WorldRenderer : Disposable {
         val body = session.world.ball
         for (p in session.players) positions[p.index].set(p.prevPos).lerp(p.pos, session.alpha)
         ballPos.set(body.prevPos).lerp(body.pos, session.alpha)
-        watcher.update(dt, session)
-        for (cue in watcher.cues) {
+        watcher.update(bodyTime, session)
+        for (i in 0 until watcher.cues.size) {
+            val cue = watcher.cues[i]
             vfx.react(cue, scene.theme)
             scene.crowd.react(cue)
         }
@@ -215,9 +218,16 @@ class WorldRenderer : Disposable {
             if (!orbiting) rig.shake.trigger(session.feedback.shakePower)
         }
         if (orbiting) rig.orbit(dt, ballPos) else rig.update(dt, session, positions, ballPos)
-        for (p in session.players) if (p.active) model(p.index).update(dt, session, p, positions[p.index], ballPos)
+        for (p in session.players) if (p.active) model(p.index).update(bodyTime, session, p, positions[p.index], ballPos)
         drawnBall.set(ballPos)
-        session.players.firstOrNull { it.active && session.hasBall(it) }?.let { drawnBall.add(model(it.index).ballOffset) }
+        var hand: Vector3? = null
+        for (p in session.players) if (p.active) {
+            val body = model(p.index)
+            // Tras soltarlo, el balón dibujado vuelve poco a poco a su trayectoria en vez de saltar.
+            drawnBall.add(body.ballOffset)
+            if (body.animation.streaking) hand = body.animation.skeleton.joint(Bone.R_HAND, handPos)
+        }
+        if (bodyTime > 0f) vfx.swing(hand)
         ball.transform.set(drawnBall, body.orientation)
 
         sun.begin(SHADOW_CENTER, sun.direction)
@@ -239,10 +249,17 @@ class WorldRenderer : Disposable {
         batch.begin(rig.camera)
         scene.renderOpaque(batch, environment)
         // Solo el jugador más próximo a la cámara, si está encima, lleva la malla de primer plano.
-        val nearest = session.players.filter { it.active }.minByOrNull { positions[it.index].dst2(rig.camera.position) }
+        var nearest = -1
+        var closest = CLOSE_UP * CLOSE_UP
         for (p in session.players) if (p.active) {
-            val close = p === nearest && positions[p.index].dst2(rig.camera.position) < CLOSE_UP * CLOSE_UP
-            batch.render(model(p.index)[if (close) Detail.CLOSE else Detail.GAME], environment)
+            val d = positions[p.index].dst2(rig.camera.position)
+            if (d < closest) {
+                closest = d
+                nearest = p.index
+            }
+        }
+        for (p in session.players) if (p.active) {
+            batch.render(model(p.index)[if (p.index == nearest) Detail.CLOSE else Detail.GAME], environment)
         }
         batch.render(ball, environment)
         batch.end()

@@ -40,6 +40,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         // Pulsación de TIRO en curso.
         var pressing = false
         var fake = false
+        var fade = false
         /** Desvío normal del pulso en esta pulsación. */
         var touch = 0f
 
@@ -268,45 +269,57 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     /** Marca al hombre con coste mínimo; en inferioridad, el portador nunca queda libre. */
     private fun assignMarks() {
         val attackTeam = session.handler.owner?.team ?: session.match.possession
-        val defenders = players.filter { it.team != attackTeam && it.active }
-        val attackers = players.filter { it.team == attackTeam && it.active }
-        if (defenders.isEmpty() || attackers.isEmpty()) return
-        val owner = session.handler.owner
-        val pick = IntArray(defenders.size)
-        val bestPick = IntArray(defenders.size)
-        var best = Float.MAX_VALUE
-        fun search(i: Int, used: Int, cost: Float) {
-            if (cost >= best) return
-            if (i == defenders.size) {
-                var total = cost
-                for (k in attackers.indices) if (used and (1 shl k) == 0) {
-                    total += if (attackers[k] === owner) 50f else 6f - 0.3f * attackers[k].hoopDistance
-                }
-                if (total < best) {
-                    best = total
-                    pick.copyInto(bestPick)
-                }
-                return
-            }
-            val d = defenders[i]
-            for (k in attackers.indices) {
-                if (used and (1 shl k) != 0 && attackers.size >= defenders.size) continue
-                val a = attackers[k]
-                // Se compara la posición defensiva ideal, un paso hacia el aro desde el atacante.
-                val hd = max(a.hoopDistance, 0.1f)
-                val gx = a.pos.x - a.pos.x / hd
-                val gz = a.pos.z + (Court.HOOP_Z - a.pos.z) / hd
-                val dx = gx - d.pos.x
-                val dz = gz - d.pos.z
-                var c = sqrt(dx * dx + dz * dz) + if (d.prone) 3f else 0f
-                if (d.mark === a) c -= 1.1f
-                pick[i] = k
-                search(i + 1, used or (1 shl k), cost + c)
-            }
+        defenderCount = 0
+        attackerCount = 0
+        for (p in players) {
+            if (!p.active) continue
+            if (p.team == attackTeam) attackers[attackerCount++] = p else defenders[defenderCount++] = p
         }
-        search(0, 0, 0f)
-        for ((i, d) in defenders.withIndex()) d.mark = attackers[bestPick[i]]
-        for (a in attackers) a.mark = null
+        if (defenderCount == 0 || attackerCount == 0) return
+        bestCost = Float.MAX_VALUE
+        pairUp(0, 0, 0f)
+        for (i in 0 until defenderCount) defenders[i].mark = attackers[bestPick[i]]
+        for (k in 0 until attackerCount) attackers[k].mark = null
+    }
+
+    // Mesa de trabajo del reparto de marcas: se usa varias veces por segundo y no debe dejar basura.
+    private val defenders = Array(GameSession.TEAM) { players[it] }
+    private val attackers = Array(GameSession.TEAM) { players[it] }
+    private var defenderCount = 0
+    private var attackerCount = 0
+    private val pick = IntArray(GameSession.TEAM)
+    private val bestPick = IntArray(GameSession.TEAM)
+    private var bestCost = 0f
+
+    /** Prueba todas las parejas desde el defensor [i] y guarda la más barata. */
+    private fun pairUp(i: Int, used: Int, cost: Float) {
+        if (cost >= bestCost) return
+        if (i == defenderCount) {
+            var total = cost
+            for (k in 0 until attackerCount) if (used and (1 shl k) == 0) {
+                total += if (attackers[k] === session.handler.owner) 50f else 6f - 0.3f * attackers[k].hoopDistance
+            }
+            if (total < bestCost) {
+                bestCost = total
+                pick.copyInto(bestPick)
+            }
+            return
+        }
+        val d = defenders[i]
+        for (k in 0 until attackerCount) {
+            if (used and (1 shl k) != 0 && attackerCount >= defenderCount) continue
+            val a = attackers[k]
+            // Se compara la posición defensiva ideal, un paso hacia el aro desde el atacante.
+            val hd = max(a.hoopDistance, 0.1f)
+            val gx = a.pos.x - a.pos.x / hd
+            val gz = a.pos.z + (Court.HOOP_Z - a.pos.z) / hd
+            val dx = gx - d.pos.x
+            val dz = gz - d.pos.z
+            var c = sqrt(dx * dx + dz * dz) + if (d.prone) 3f else 0f
+            if (d.mark === a) c -= 1.1f
+            pick[i] = k
+            pairUp(i + 1, used or (1 shl k), cost + c)
+        }
     }
 
     // ---------------------------------------------------------------- ataque con balón
@@ -617,6 +630,9 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         if (b.me.move != Move.GATHER) return
         b.pressing = true
         b.fake = fakeShot
+        val foe = session.foeOf(b.me)
+        // Con el defensor encima, el especialista se deja caer hacia atrás.
+        b.fade = !fakeShot && b.me.hoopDistance > 2.4f && foe.distanceTo(b.me) < 1.7f && chance(0.15f + b.type.stepBack)
         b.touch = human.gauss()
     }
 
@@ -631,6 +647,9 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             b.pressing = false
             return
         }
+        if (b.fade && me.move == Move.GATHER) go(me, me.pos.x * 2f - Court.HOOP_X, me.pos.z * 2f - Court.HOOP_Z)
+        // La finta llegó tarde y ya despegó: la termina como tiro.
+        if (me.shooting) b.fake = false
         if (!b.fake && me.move == Move.GATHER) return
         val hold = if (b.fake) FAKE_HOLD else me.clockAt(human.fill(me, b.skill, b.touch))
         if (me.pressClock >= hold) {

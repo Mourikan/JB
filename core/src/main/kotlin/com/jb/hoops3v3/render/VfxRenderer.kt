@@ -11,7 +11,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Polvo, chispas, ondas de choque y estela del balón. Todo sale de los sucesos de [GameWatcher]. */
+/** Polvo, chispas, ondas de choque y estelas del balón y de la mano que remata o tapona. Todo sale de los sucesos de [GameWatcher]. */
 class VfxRenderer(private val batch: GlazeBatch) {
     private enum class Shape { DUST, SPARK, RING }
 
@@ -34,6 +34,10 @@ class VfxRenderer(private val batch: GlazeBatch) {
     private val random = Random(7)
     private val trail = Array(TRAIL) { Vector3() }
     private var trailCount = 0
+
+    /** Estela corta de la mano. */
+    private val swipe = Array(SWIPE) { Vector3() }
+    private var swipeCount = 0
     private var trailClock = 0f
     private var trailHue = 0f
 
@@ -70,6 +74,10 @@ class VfxRenderer(private val batch: GlazeBatch) {
                 dust(cue, theme, 16, 0.17f, 2.6f)
                 ring(cue, 2.7f, 0.50f, 0.55f, Palette.IVORY)
                 ring(cue, 1.7f, 0.62f, 0.45f, theme.paintB)
+            }
+            CueKind.BLOCK -> {
+                sparks(cue.pos, 22, 4.4f, Color.WHITE)
+                sparks(cue.pos, 12, 3.2f, theme.paintC)
             }
             CueKind.DUNK -> {
                 sparks(cue.pos, 34, 5.2f, Palette.SUN_YELLOW)
@@ -108,6 +116,17 @@ class VfxRenderer(private val batch: GlazeBatch) {
         val p = next(Shape.RING, life, radius, alpha, color)
         p.pos.set(cue.pos.x, 0.030f, cue.pos.z)
         p.vel.setZero()
+    }
+
+    /** Mano lanzada de este cuadro o nulo si no hay ninguna. */
+    fun swing(hand: Vector3?) {
+        if (hand == null) {
+            if (swipeCount > 0) swipeCount--
+            return
+        }
+        for (i in SWIPE - 1 downTo 1) swipe[i].set(swipe[i - 1])
+        swipe[0].set(hand)
+        if (swipeCount < SWIPE) swipeCount++
     }
 
     fun update(dt: Float, session: GameSession, ballPos: Vector3) {
@@ -150,9 +169,10 @@ class VfxRenderer(private val batch: GlazeBatch) {
         }
         if (trailCount > 1) {
             // Dos capas de tinta: contorno de cómic y color de la cancha, más el brillo del balón.
-            ribbonTrail(camera, ballPos, 1.12f, CelOutlineRenderer.INK, CelOutlineRenderer.INK, 0.42f)
-            ribbonTrail(camera, ballPos, 0.92f, if (perfect) Palette.GOOD else Palette.SUN_YELLOW, if (perfect) Palette.SUN_YELLOW else theme.paintC, 0.92f)
+            ribbonTrail(camera, ballPos, trail, trailCount, 1.12f, CelOutlineRenderer.INK, CelOutlineRenderer.INK, 0.42f)
+            ribbonTrail(camera, ballPos, trail, trailCount, 0.92f, if (perfect) Palette.GOOD else Palette.SUN_YELLOW, if (perfect) Palette.SUN_YELLOW else theme.paintC, 0.92f)
         }
+        if (swipeCount > 1) ribbonTrail(camera, swipe[0], swipe, swipeCount, 0.70f, Color.WHITE, theme.paintC, 0.60f)
         batch.luminous = true
         for (p in pool) if (p.age < p.life && p.shape == Shape.SPARK) streak(camera, p)
         if (trailCount > 1) glow(ballPos, 0.42f + 0.05f * sin(trailHue * 22f), ink(if (perfect) Palette.GOOD else Palette.SUN_YELLOW, 0.50f))
@@ -217,15 +237,15 @@ class VfxRenderer(private val batch: GlazeBatch) {
         }
     }
 
-    private fun ribbonTrail(camera: Camera, ballPos: Vector3, width: Float, head: Color, tail: Color, alpha: Float) {
-        for (i in 0 until trailCount - 1) {
-            val p = if (i == 0) ballPos else trail[i]
-            val q = trail[i + 1]
+    private fun ribbonTrail(camera: Camera, front: Vector3, points: Array<Vector3>, count: Int, width: Float, head: Color, tail: Color, alpha: Float) {
+        for (i in 0 until count - 1) {
+            val p = if (i == 0) front else points[i]
+            val q = points[i + 1]
             side.set(q).sub(p).crs(camera.position.x - p.x, camera.position.y - p.y, camera.position.z - p.z)
             if (side.len2() < 1e-10f) continue
             side.nor()
-            val t0 = i / (TRAIL - 1f)
-            val t1 = (i + 1) / (TRAIL - 1f)
+            val t0 = i / (points.size - 1f)
+            val t1 = (i + 1) / (points.size - 1f)
             val w0 = Court.R_BALL * width * (1f - t0)
             val w1 = Court.R_BALL * width * (1f - t1)
             fun point(at: Vector3, w: Float, t: Float) {
@@ -256,6 +276,7 @@ class VfxRenderer(private val batch: GlazeBatch) {
     private companion object {
         const val CAPACITY = 96
         const val TRAIL = 14
+        const val SWIPE = 8
         const val TRAIL_INTERVAL = 1f / 60f
     }
 }

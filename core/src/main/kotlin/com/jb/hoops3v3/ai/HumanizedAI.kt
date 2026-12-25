@@ -58,7 +58,9 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
     fun fill(p: Player, skill: AiSkill, touch: Float): Float {
         val type = Archetype.of(p)
         val d = p.hoopDistance
-        val pressure = max(session.contestOn(p), CROWD * MathUtils.clamp((1.1f - session.foeOf(p).distanceTo(p)) / 0.4f, 0f, 1f))
+        val pressure = max(session.contestOn(p), CROWD * MathUtils.clamp((1.1f - session.foeOf(p).distanceTo(p)) / 0.4f, 0f, 1f)) +
+            // Cayendo hacia atrás se gana aire, pero se pierde pulso.
+            if (p.fading) FADE_STRAIN else 0f
         val craft = skill.pulse * (1f - 0.02f * (p.attributes.shot - 4))
         return when {
             d < INSIDE -> (CLOSE_AIM + touch * (0.205f + 0.05f * pressure) * type.inside * craft).coerceIn(0.36f, 1.09f)
@@ -84,5 +86,6 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
 
         /** Lo que incomoda un defensor pegado aunque no salte. */
         private const val CROWD = 0.35f
+        private const val FADE_STRAIN = 0.85f
     }
 }

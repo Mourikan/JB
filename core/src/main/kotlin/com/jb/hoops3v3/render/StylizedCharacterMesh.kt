@@ -18,8 +18,8 @@ import com.badlogic.gdx.utils.Pool
 import com.jb.hoops3v3.animation.AnimationController
 import com.jb.hoops3v3.animation.BodyShape
 import com.jb.hoops3v3.animation.Bone
+import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.animation.Pose.Companion.curve
-import com.jb.hoops3v3.animation.Pose.Companion.smooth
 import com.jb.hoops3v3.animation.Skeleton18
 import com.jb.hoops3v3.entities.HairChain
 import com.jb.hoops3v3.gameplay.GameSession
@@ -78,7 +78,8 @@ class StylizedCharacter(paint: CharacterPaint) : Disposable {
         val world = animation.skeleton.world
         for (i in 0 until BODY_BONES) skin[i].set(world[i]).mul(inverseBind[i])
         headFrame.set(animation.skeleton[Bone.HEAD]).scale(HEAD_SCALE, HEAD_SCALE, HEAD_SCALE)
-        chains.forEachIndexed { k, chain ->
+        for (k in chains.indices) {
+            val chain = chains[k]
             chain.update(dt, headFrame)
             for (j in 0 until HairChain.SEGMENTS) {
                 val i = BODY_BONES + k * HairChain.SEGMENTS + j

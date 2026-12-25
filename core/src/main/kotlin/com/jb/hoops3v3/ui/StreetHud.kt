@@ -22,6 +22,20 @@ import kotlin.math.ceil
 class StreetHud(private val ui: UiCanvas) {
     private val meter = ShotMeterRenderer(ui)
 
+    // Textos ya hechos: el marcador se dibuja en cada cuadro y no debe crear cadenas.
+    private val numbers = Array(100) { it.toString() }
+    private val countdown = Array(6) { "TIRO $it" }
+    private var goal = 0
+    private var goalText = ""
+    private fun number(n: Int) = if (n in numbers.indices) numbers[n] else n.toString()
+    private fun goalText(target: Int): String {
+        if (goal != target) {
+            goal = target
+            goalText = "A $target PTS"
+        }
+        return goalText
+    }
+
     /** [feet]: posición dibujada de cada jugador. */
     fun render(session: GameSession, controls: TouchControls, rivalColor: Color, camera: Camera, feet: (Int) -> Vector3) {
         val cx = ui.width / 2
@@ -45,9 +59,9 @@ class StreetHud(private val ui: UiCanvas) {
         val mid = y + 30f
         ui.text("TÚ", cx - 158f, mid, 26f, Palette.CORAL, 1f, Align.CENTER)
         ui.text("RIVAL", cx + 158f, mid, 26f, readable(rivalColor), 1f, Align.CENTER)
-        ui.text(match.score[0].toString(), cx - 26f, mid, 46f, Palette.IVORY, 1f, Align.RIGHT)
+        ui.text(number(match.score[0]), cx - 26f, mid, 46f, Palette.IVORY, 1f, Align.RIGHT)
         ui.text("-", cx, mid, 34f, Palette.IVORY, 0.6f, Align.CENTER)
-        ui.text(match.score[1].toString(), cx + 26f, mid, 46f, Palette.IVORY, 1f, Align.LEFT)
+        ui.text(number(match.score[1]), cx + 26f, mid, 46f, Palette.IVORY, 1f, Align.LEFT)
 
         for (p in session.players) {
             if (p.index % GameSession.TEAM >= session.config.teamSize) continue
@@ -62,8 +76,8 @@ class StreetHud(private val ui: UiCanvas) {
 
         val urgent = match.phase == Phase.LIVE_PLAY && match.shotClock < 5f
         ui.panel(cx - 62f, y - 26f, 124f, 24f, 12f, if (urgent) Palette.BAD else Palette.INK, if (urgent) 0.95f else 0.55f)
-        if (urgent) ui.text("TIRO ${ceil(match.shotClock).toInt()}", cx, y - 14f, 17f, Palette.IVORY, 1f, Align.CENTER)
-        else ui.text(if (match.exact) "A 21 EXACTOS" else "A ${match.target} PTS", cx, y - 14f, 17f, Palette.IVORY, 0.9f, Align.CENTER)
+        if (urgent) ui.text(countdown[ceil(match.shotClock).toInt().coerceIn(0, 5)], cx, y - 14f, 17f, Palette.IVORY, 1f, Align.CENTER)
+        else ui.text(if (match.exact) "A 21 EXACTOS" else goalText(match.target), cx, y - 14f, 17f, Palette.IVORY, 0.9f, Align.CENTER)
     }
 
     /** Cinco puntos por jugador; se encienden con cada falta. */

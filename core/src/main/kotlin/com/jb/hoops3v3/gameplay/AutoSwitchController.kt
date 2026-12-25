@@ -146,8 +146,17 @@ class AutoSwitchController(private val session: GameSession) {
             else -> reach(me, x, z) - MARGIN
         }
         scramble = false
-        session.players.filter { it !== me && it.team == me.team && it.available }.minByOrNull { reach(it, x, z) }
-            ?.takeIf { reach(it, x, z) < limit }?.let { session.takeControl(it) }
+        var closest: Player? = null
+        var shortest = limit
+        for (p in session.players) {
+            if (p === me || p.team != me.team || !p.available) continue
+            val d = reach(p, x, z)
+            if (d < shortest) {
+                shortest = d
+                closest = p
+            }
+        }
+        closest?.let { session.takeControl(it) }
     }
 
     private fun reach(p: Player, x: Float, z: Float): Float {

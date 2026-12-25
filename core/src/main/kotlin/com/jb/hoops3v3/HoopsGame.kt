@@ -4,6 +4,7 @@ import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
+import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.ai.AiSkill
 import com.jb.hoops3v3.audio.StreetAudio
 import com.jb.hoops3v3.career.CareerProgress
@@ -15,6 +16,7 @@ import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.input.TouchControls
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.render.CourtTheme
+import com.jb.hoops3v3.render.HitStop
 import com.jb.hoops3v3.render.WorldRenderer
 import com.jb.hoops3v3.ui.MatchResult
 import com.jb.hoops3v3.ui.MenuScreen
@@ -49,6 +51,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     private var target = 11
     private var quickCourt = 0
     private var overTime = 0f
+    private val impact = HitStop()
 
     /** Cortinilla: 1 = pantalla cubierta. */
     private var veil = 1f
@@ -68,6 +71,9 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         Gdx.input.inputProcessor = uiInput
     }
 
+    /** Una sola referencia para todos los cuadros. */
+    private val feet: (Int) -> Vector3 = { world.position(it) }
+
     private fun seed() = System.nanoTime().toInt() or 1
 
     /** Dos jugadores botando y tirando sin fin detrás de los menús. */
@@ -86,14 +92,15 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         val loading = world.loading(session)
         veil = MathUtils.clamp(veil + (if (loading) 6f else -3f) * dt, 0f, 1f)
         if (loading) veil = 1f
-        if (!loading) advance(dt)
-        world.render(dt, session, orbiting = mode == Mode.MENU)
+        val bodyTime = if (loading || mode == Mode.PAUSED) dt else impact.filter(dt, session)
+        if (!loading) advance(bodyTime)
+        world.render(dt, bodyTime, session, orbiting = mode == Mode.MENU)
         if (!loading && mode != Mode.PAUSED) audio.update(dt, world.cues, if (mode == Mode.PLAY) 1f else 0.30f)
 
         ui.begin()
         when (mode) {
             Mode.MENU -> menu.render(dt, this)
-            Mode.PLAY -> hud.render(session, controls, theme.rivalMain, world.rig.camera, world::position)
+            Mode.PLAY -> hud.render(session, controls, theme.rivalMain, world.rig.camera, feet)
             Mode.PAUSED, Mode.RESULT -> {
                 hud.score(session, theme.rivalMain)
                 menu.render(dt, this)

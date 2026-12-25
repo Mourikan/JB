@@ -1,15 +1,11 @@
 package com.jb.hoops3v3.animation
 
-import com.badlogic.gdx.math.MathUtils
-
 /**
  * Canales de una postura en el marco del jugador (derecha, arriba, frente; pies en el origen). Los ángulos van en
  * grados: inclinación al frente, giro a la izquierda, inclinación a la derecha. Manos y pies son objetivos de IK.
  */
 class Pose {
     val v = FloatArray(SIZE)
-
-    fun set(other: Pose) = other.v.copyInto(v)
 
     fun pelvis(right: Float, up: Float, front: Float) {
         v[PELVIS_POS] = right
@@ -70,7 +66,7 @@ class Pose {
         const val LEG = 5
         const val SIZE = LEGS + 2 * LEG
 
-        /** Interpolación cúbica de Hermite por claves (t, valor), con tangentes suaves y extremos en reposo. */
+        /** Curva suelta por claves (t, valor) para esculpir mallas. Crea un vector: las animaciones usan [KeyframeCurve]. */
         fun curve(t: Float, vararg keys: Float): Float {
             val n = keys.size / 2
             if (t <= keys[0]) return keys[1]
@@ -81,7 +77,7 @@ class Pose {
             val t1 = keys[2 * i + 2]
             val span = t1 - t0
             val u = (t - t0) / span
-            return hermite(keys[2 * i + 1], tangent(keys, i, n) * span, keys[2 * i + 3], tangent(keys, i + 1, n) * span, u)
+            return KeyframeCurve.hermite(keys[2 * i + 1], tangent(keys, i, n) * span, keys[2 * i + 3], tangent(keys, i + 1, n) * span, u)
         }
 
         private fun tangent(keys: FloatArray, i: Int, n: Int): Float {
@@ -90,17 +86,6 @@ class Pose {
             val after = (keys[2 * i + 3] - keys[2 * i + 1]) / (keys[2 * i + 2] - keys[2 * i])
             // En un pico la tangente es nula: nunca se pasa de la clave.
             return if (before * after <= 0f) 0f else 2f * before * after / (before + after)
-        }
-
-        fun hermite(p0: Float, m0: Float, p1: Float, m1: Float, u: Float): Float {
-            val u2 = u * u
-            val u3 = u2 * u
-            return (2f * u3 - 3f * u2 + 1f) * p0 + (u3 - 2f * u2 + u) * m0 + (3f * u2 - 2f * u3) * p1 + (u3 - u2) * m1
-        }
-
-        fun smooth(from: Float, to: Float, t: Float): Float {
-            val u = MathUtils.clamp((t - from) / (to - from), 0f, 1f)
-            return u * u * (3f - 2f * u)
         }
     }
 }

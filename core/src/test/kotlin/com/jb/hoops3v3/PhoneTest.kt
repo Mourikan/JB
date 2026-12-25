@@ -16,6 +16,7 @@ import com.badlogic.gdx.graphics.glutils.GLFrameBuffer
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.graphics.profiling.GLProfiler
 import com.badlogic.gdx.math.Vector2
+import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
@@ -41,7 +42,7 @@ object PhoneTest {
     private const val MAX_DRAWS = 40
     private const val MAX_TRIANGLES = 15_000
 
-    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3. Vacío = todos. */
+    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion. Vacío = todos. */
     private var only = emptySet<String>()
 
     private fun wants(part: String) = only.isEmpty() || part in only
@@ -60,6 +61,7 @@ object PhoneTest {
             MatchAudit.contacts(failures)
             MatchAudit.matches(6, failures)
         }
+        if (wants("animacion")) AnimationTest.all(failures)
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)
@@ -563,14 +565,16 @@ object PhoneTest {
             advance("3v3, ataque")
             beat++
         }
-        val attackFrames = live
         session.stopPlay(1)
         do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE_PLAY)
         val served = scripted(session, ::advance)
+        val plays = highlights(session, ::advance, ::tap)
+        val defending = live
+        beat = 0
         down(pad.anchorCenter, 1)
         var hidden = 0
         // Sigue hasta ver al menos un pase rival: es el cambio defensivo sin espera.
-        while (live < attackFrames + 400 || rivalPasses == 0 && live < 1500) {
+        while (live < defending + 400 || rivalPasses == 0 && live < defending + 1100) {
             drag(pad.stickHome, 0, if (beat / 45 % 2 == 0) 60f else -60f, if (beat / 30 % 2 == 0) 50f else -30f)
             serve()
             // Medio partido marcando y medio suelto, con algún salto.
@@ -601,6 +605,7 @@ object PhoneTest {
         game.controls.releaseAll()
 
         println("Pausas con pérdida de contexto: $hidden, faltas pitadas ${session.players.sumOf { it.fouls }}")
+        println(plays)
         println("Saques táctiles tras canasta: $served/4, control siempre en el receptor")
         println(
             "3v3 táctil: $live cuadros en juego, ${session.passes.completed} pases, $rivalPasses pases rivales, ${moves[Move.CROSSOVER.ordinal]} crossovers, " +
@@ -660,6 +665,84 @@ object PhoneTest {
             served++
         }
         return served
+    }
+
+    /** Shammgod, mate, tapón y robo provocados con el joystick y los botones en pleno 3v3. */
+    private fun highlights(session: GameSession, advance: (String) -> Unit, tap: (Vector2, Int) -> Unit): String {
+        val pad = game.controls
+        val names = arrayOf("shammgod", "mate", "tapón", "robo")
+        val done = IntArray(names.size)
+        val rival = session.players[GameSession.TEAM]
+        for (kind in names.indices) for (attempt in 0 until 8) {
+            if (done[kind] > 0) break
+            pad.releaseAll()
+            val step = "3v3, ${names[kind]}"
+            while (session.match.phase != Phase.LIVE_PLAY || session.inbounding) {
+                serve()
+                advance(step)
+            }
+            session.handler.owner?.let { session.dropBall(it) }
+            session.passes.reset()
+            for (p in session.players) p.place(-6.5f + 2.6f * p.index, 10.4f)
+            val me = session.players[0]
+            session.takeControl(me)
+            if (kind < 2) {
+                attack(session, me, 0.3f, if (kind == 0) 9f else 7f)
+                session.match.onSecured(me)
+                session.handler.enterHand()
+                down(pad.stickHome, 0, 0f, 90f)
+                repeat(16) { advance(step) }
+                if (kind == 0) {
+                    rival.place(me.pos.x, me.pos.z - 1.8f)
+                    tap(pad.feintCenter, 3)
+                    if (me.dribble == Dribble.SHAMMGOD) done[kind]++
+                } else {
+                    var left = 90
+                    while (me.hoopDistance > 2.5f && left-- > 0) advance(step)
+                    val impacts = session.impacts
+                    down(pad.actionCenter, 1)
+                    left = 60
+                    while (!me.shooting && left-- > 0) advance(step)
+                    while (me.shooting && me.airTime < me.optimalAir - 0.02f && session.hasBall(me)) advance(step)
+                    up(pad.actionCenter, 1)
+                    repeat(20) { advance(step) }
+                    if (session.impacts > impacts) done[kind]++
+                }
+                up(pad.stickHome, 0)
+            } else {
+                rival.place(0f, 9f)
+                session.match.onSecured(rival)
+                attack(session, rival, 0f, 5f)
+                me.place(0f, if (kind == 2) 4.1f else 3.95f)
+                rival.yaw = Math.PI.toFloat()
+                me.yaw = 0f
+                session.takeControl(me)
+                if (kind == 2) {
+                    session.pressPrimary(rival)
+                    var left = 60
+                    while (!rival.shooting && left-- > 0) advance(step)
+                    repeat(attempt) { advance(step) }
+                    tap(pad.actionCenter, 4)
+                    repeat(24) { advance(step) }
+                    if (session.blocker === me) done[kind]++
+                } else {
+                    session.handler.enterHand()
+                    val pokes = session.steals.pokes
+                    rival.beginDribble(Dribble.CROSSOVER_FRONT, if (attempt % 2 == 0) 1f else -1f, 0f)
+                    session.handler.cross()
+                    advance(step)
+                    session.pressSecondary(me)
+                    repeat(20) { advance(step) }
+                    if (session.steals.pokes > pokes) done[kind]++
+                }
+            }
+        }
+        pad.releaseAll()
+        for (k in names.indices) if (done[k] == 0) failures.add("El 3v3 no logra un ${names[k]}")
+        session.stopPlay(1)
+        do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE_PLAY)
+        down(pad.stickHome, 0, 60f, 30f)
+        return "Jugadas del 3v3: " + names.indices.joinToString { "${names[it]} ${done[it]}" }
     }
 
     /** Lo que hace Android al minimizar y volver. */

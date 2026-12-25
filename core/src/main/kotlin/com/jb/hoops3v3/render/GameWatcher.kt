@@ -9,6 +9,8 @@ import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 
 enum class CueKind {
+    /** Tapón limpio. */
+    BLOCK,
     BOUNCE, RIM, BOARD, FENCE, SWISH, DUNK, TRIPLE, BASKET, PERFECT, WHISTLE,
 
     /** Arrancada, frenada o cambio de dirección brusco. */
@@ -20,13 +22,24 @@ enum class CueKind {
 }
 
 /** Suceso puntual del partido con lugar, intensidad 0..1 y dirección horizontal. */
-class Cue(val kind: CueKind, val power: Float, x: Float, y: Float, z: Float, val dirX: Float = 0f, val dirZ: Float = 0f) {
-    val pos = Vector3(x, y, z)
+class Cue {
+    var kind = CueKind.BOUNCE
+        internal set
+    var power = 0f
+        internal set
+    var dirX = 0f
+        internal set
+    var dirZ = 0f
+        internal set
+    val pos = Vector3()
 }
 
 /** Deduce los sucesos observando la simulación entre cuadros; nunca la modifica. Alimenta efectos, sonido y público. */
 class GameWatcher {
     val cues = GdxArray<Cue>()
+
+    /** Los sucesos se reciclan de un cuadro a otro. */
+    private val pool = Array(48) { Cue() }
 
     private class Seen {
         val vel = Vector3()
@@ -46,13 +59,15 @@ class GameWatcher {
     private var score = 0
     private var fouls = 0
     private var messageAge = 0f
+    private var blockAge = 9f
     private var ballSpeed = 0f
 
     fun update(dt: Float, now: GameSession) {
         cues.clear()
         val w = now.world
         val total = now.baskets
-        val fouled = now.players.sumOf { it.fouls }
+        var fouled = 0
+        for (p in now.players) fouled += p.fouls
         if (now !== session) {
             session = now
             sync(now, total, fouled)
@@ -65,6 +80,8 @@ class GameWatcher {
         if (boardHit) add(CueKind.BOARD, MathUtils.clamp(ballSpeed / 8f, 0.25f, 1f), b.x, b.y, b.z)
         else if (w.hoopHits != hoop) add(CueKind.RIM, MathUtils.clamp(ballSpeed / 7f, 0.25f, 1f), b.x, b.y, b.z)
         if (w.fenceHits != fence) add(CueKind.FENCE, MathUtils.clamp(ballSpeed / 8f, 0.2f, 1f), b.x, b.y, b.z)
+
+        if (now.blockAge < blockAge) now.blockPoint.let { add(CueKind.BLOCK, 1f, it.x, it.y, it.z) }
 
         val text = now.feedback.text
         val fresh = now.feedback.age < messageAge
@@ -116,8 +133,16 @@ class GameWatcher {
         add(CueKind.CUT, power, p.pos.x, 0.01f, p.pos.z, x / l, z / l)
     }
 
-    private fun add(kind: CueKind, power: Float, x: Float, y: Float, z: Float, dirX: Float = 0f, dirZ: Float = 0f) =
-        cues.add(Cue(kind, power, x, y, z, dirX, dirZ))
+    private fun add(kind: CueKind, power: Float, x: Float, y: Float, z: Float, dirX: Float = 0f, dirZ: Float = 0f) {
+        if (cues.size == pool.size) return
+        val cue = pool[cues.size]
+        cue.kind = kind
+        cue.power = power
+        cue.pos.set(x, y, z)
+        cue.dirX = dirX
+        cue.dirZ = dirZ
+        cues.add(cue)
+    }
 
     private fun sync(now: GameSession, total: Int, fouled: Int) {
         val w = now.world
@@ -128,6 +153,7 @@ class GameWatcher {
         score = total
         fouls = fouled
         messageAge = now.feedback.age
+        blockAge = now.blockAge
         ballSpeed = w.ball.vel.len()
         for (p in now.players) {
             val s = seen[p.index]

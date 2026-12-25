@@ -85,7 +85,10 @@ enum class Move {
 
 /** Repertorio del botón FINTA botando. [time]: segundos hasta que el balón vuelve a la mano. */
 enum class Dribble(val time: Float) {
-    CROSSOVER_FRONT(0.18f), BETWEEN_THE_LEGS(0.27f), BEHIND_THE_BACK(0.30f), HESI_PULL(0.36f), SPIN_MOVE(0.46f), STEP_BACK(0.32f)
+    CROSSOVER_FRONT(0.18f), BETWEEN_THE_LEGS(0.27f), BEHIND_THE_BACK(0.30f), HESI_PULL(0.36f), SPIN_MOVE(0.46f), STEP_BACK(0.32f),
+
+    /** El balón sale empujado hacia fuera como si se perdiera y la otra mano lo arranca al lado contrario. */
+    SHAMMGOD(0.42f)
 }
 
 /** Cinemática y acciones de un jugador. Humano e IA comparten exactamente estas leyes. */
@@ -182,6 +185,22 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     /** Última finta de bote. */
     var dribble = Dribble.CROSSOVER_FRONT
+        private set
+
+    /** Segundos desde la última finta de bote: encadenar no repite gesto. */
+    var comboClock = 9f
+        private set
+
+    /** Tiro cayendo hacia atrás, lejos del defensor. */
+    var fading = false
+        private set
+
+    /** Bandeja por la línea de fondo que acaba al otro lado del aro. */
+    var reverse = false
+        private set
+
+    /** Distancia al aro en el último despegue. */
+    var leapDistance = 0f
         private set
 
     /** Sentido del giro: +1 hacia la izquierda del jugador. */
@@ -285,6 +304,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         begin(next)
         if (next == Move.STEP_BACK) dribble = Dribble.STEP_BACK
         burst.set(dirX, 0f, dirZ).nor()
+        comboClock = 0f
     }
 
     fun beginDribble(style: Dribble, dirX: Float, dirZ: Float) {
@@ -298,6 +318,15 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         begin(next)
         // La carrera que llevaba al despegar se conserva entera hasta el aterrizaje.
         launch(JUMP_SPEED * attributes.spring)
+    }
+
+    /** Tiro en suspensión; con [awayX], [awayZ] unitario se deja caer hacia ahí. */
+    fun jumpToShoot(awayX: Float = 0f, awayZ: Float = 0f) {
+        jump(Move.JUMP_SHOT)
+        fading = awayX != 0f || awayZ != 0f
+        if (!fading) return
+        vel.x = vel.x * 0.4f + awayX * FADE_SPEED
+        vel.z = vel.z * 0.4f + awayZ * FADE_SPEED
     }
 
     /** Despega en parábola para que el balón llegue sobre el aro justo en el ápice. */
@@ -315,6 +344,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         begin(Move.LAYUP)
         launch(JUMP_SPEED * attributes.spring)
         val rx = pos.x - Court.HOOP_X
+        // Por la línea de fondo se deja con la mano contraria a la de la entrada.
+        reverse = pos.z - Court.HOOP_Z < REVERSE_DEPTH && abs(rx) > 0.7f
+        if (reverse) handSide = -handSide
         val rz = max(pos.z - Court.HOOP_Z, 0.35f)
         val r = sqrt(rx * rx + rz * rz)
         val gx = Court.HOOP_X + rx / r * LAYUP_RADIUS
@@ -352,8 +384,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         fallZ = dz / d
         vel.x = fallX * DIVE_SPEED
         vel.z = fallZ * DIVE_SPEED
-        yaw = atan2(fallX, fallZ)
-        updateAxes()
         resetAction()
     }
 
@@ -410,6 +440,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         airTime = 0f
         jumpSpeed = speed
         clutched = false
+        fading = false
+        reverse = false
+        leapDistance = hoopDistance
         if (move == Move.DUNK) {
             // El mate se suelta con el balón ya sobre el aro.
             tuneMeter(GameSession.TAP_TIME + apexTime, ShotSolver.SWEET, fillAt(pressClock))
@@ -422,6 +455,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     fun step(dt: Float, hasBall: Boolean, dribbling: Boolean, foe: Player, ball: Vector3, ballLoose: Boolean) {
         prevPos.set(pos)
         moveTime += dt
+        comboClock += dt
         shotCooldown = max(0f, shotCooldown - dt)
         feintCooldown = max(0f, feintCooldown - dt)
         pickupLock = max(0f, pickupLock - dt)
@@ -489,7 +523,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         if (slip > 0f) agility = min(agility, SLIP_AGILITY)
 
         accel.setZero()
-        if ((move == Move.CROSSOVER || move == Move.SPIN || move == Move.STEP_BACK) && moveTime < BURST_TIME) {
+        // En el shammgod la explosión llega con el tirón, no con el engaño.
+        val burstFrom = if (move == Move.CROSSOVER && dribble == Dribble.SHAMMGOD) SHAMMGOD_YANK else 0f
+        if ((move == Move.CROSSOVER || move == Move.SPIN || move == Move.STEP_BACK) && moveTime >= burstFrom && moveTime < burstFrom + BURST_TIME) {
             val target = if (move == Move.STEP_BACK) STEP_BACK_SPEED else CROSS_SPEED
             val along = vel.dot(burst)
             val gain = min(BURST_ACCEL * attributes.agility * dt, max(0f, target - along))
@@ -715,6 +751,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         private const val LAYUP_MIN_SPEED = 1.5f
         private const val LAYUP_AIM_COS = 0.45f
         private const val LAYUP_RADIUS = 0.78f
+        private const val REVERSE_DEPTH = 0.75f
         private const val HOOK_JUMP_SPEED = 3.5f
         const val FALL_TIME = 1.15f
         private const val TUMBLE_TIME = 0.30f
@@ -728,6 +765,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         private const val LINE_MARGIN = 0.25f
 
         const val BURST_TIME = 0.18f
+
+        /** Instante en que la segunda mano arranca el balón. */
+        const val SHAMMGOD_YANK = 0.19f
+        private const val FADE_SPEED = 1.7f
         private const val BURST_ACCEL = 24f
         private const val CROSS_SPEED = 3.6f
         private const val STEP_BACK_SPEED = 3.6f
