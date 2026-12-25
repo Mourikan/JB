@@ -4,15 +4,17 @@ import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.Pixmap
+import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.Texture.TextureFilter
 import com.badlogic.gdx.graphics.g2d.BitmapFont
 import com.badlogic.gdx.graphics.g2d.GlyphLayout
 import com.badlogic.gdx.graphics.g2d.PixmapPacker
 import com.badlogic.gdx.graphics.g2d.SpriteBatch
+import com.badlogic.gdx.graphics.g2d.TextureRegion
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
-import com.badlogic.gdx.graphics.glutils.ShapeRenderer
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Matrix4
+import com.badlogic.gdx.utils.Array as GdxArray
 import com.badlogic.gdx.utils.Disposable
 import kotlin.math.cos
 import kotlin.math.min
@@ -21,20 +23,22 @@ import kotlin.math.sin
 enum class Align { LEFT, CENTER, RIGHT }
 
 /**
- * Lienzo 2D de altura virtual fija ([HEIGHT]) con formas redondeadas y texto rasterizado al tamaño exacto en píxeles
- * de la pantalla.
+ * Lienzo 2D de altura virtual fija ([HEIGHT]). Letras de todos los tamaños y formas comparten una sola textura, así que
+ * la interfaz entera sale en una llamada de dibujo. El texto se rasteriza al tamaño exacto en píxeles de la pantalla.
  */
 class UiCanvas : Disposable {
-    private val shapes = ShapeRenderer(8000)
-    private val sprites = SpriteBatch(400)
+    private val sprites = SpriteBatch(1200)
     private val projection = Matrix4()
     private val layout = GlyphLayout()
     private val ink = Color()
     private var fonts = emptyList<BitmapFont>()
-    private var packers = emptyList<PixmapPacker>()
+    private var atlas: PixmapPacker? = null
+    private var white: Texture? = null
+    private var whiteU = 0f
+    private var whiteV = 0f
     private var fontHeight = 0
-    private var drawingShapes = false
-    private var drawingText = false
+    private val quad = kotlin.FloatArray(20)
+    private var tint = 0f
 
     var width = 1280f
         private set
@@ -62,111 +66,141 @@ class UiCanvas : Disposable {
 
     private fun buildFonts() {
         disposeFonts()
-        val generator = FreeTypeFontGenerator(Gdx.files.internal("fonts/LilitaOne.ttf"))
-        val made = ArrayList<BitmapFont>()
-        val atlases = ArrayList<PixmapPacker>()
-        for (size in SIZES) {
-            val pixels = MathUtils.round(size * scale).coerceIn(8, 220)
-            val page = if (pixels > 90) 1024 else 512
-            // Empaquetador propio: conserva los píxeles y la textura se recupera si Android pierde el contexto GL.
-            val packer = PixmapPacker(page, page, Pixmap.Format.RGBA8888, 2, false)
-            val font = generator.generateFont(FreeTypeFontGenerator.FreeTypeFontParameter().apply {
-                this.size = pixels
-                characters = GLYPHS
-                this.packer = packer
-                minFilter = TextureFilter.Linear
-                magFilter = TextureFilter.Linear
-                hinting = FreeTypeFontGenerator.Hinting.Slight
-            })
-            font.setUseIntegerPositions(false)
-            made.add(font)
-            atlases.add(packer)
+        val generator = FreeTypeFontGenerator(Gdx.files.classpath("fonts/LilitaOne.ttf"))
+        // Empaquetador propio: conserva los píxeles y la textura se recupera si Android pierde el contexto GL.
+        val packer = PixmapPacker(PAGE, PAGE, Pixmap.Format.RGBA8888, 2, false)
+        val dot = Pixmap(8, 8, Pixmap.Format.RGBA8888)
+        dot.setColor(Color.WHITE)
+        dot.fill()
+        packer.pack(DOT, dot)
+        dot.dispose()
+        // En pantallas muy densas la letra se amplía un poco en vez de desbordar la textura.
+        val density = min(scale, MAX_SCALE)
+        val sheets = SIZES.map { size ->
+            FreeTypeFontGenerator.FreeTypeBitmapFontData().also { data ->
+                generator.generateData(FreeTypeFontGenerator.FreeTypeFontParameter().apply {
+                    this.size = MathUtils.round(size * density).coerceAtLeast(8)
+                    characters = if (size > 60f) HEADLINES else GLYPHS
+                    this.packer = packer
+                    hinting = FreeTypeFontGenerator.Hinting.Slight
+                }, data)
+            }
         }
         generator.dispose()
-        fonts = made
-        packers = atlases
+        // Una sola subida a la GPU con las letras de todos los tamaños.
+        val regions = GdxArray<TextureRegion>()
+        packer.updateTextureRegions(regions, TextureFilter.Linear, TextureFilter.Linear, false)
+        fonts = sheets.map { BitmapFont(it, regions, false) }
+        val place = checkNotNull(packer.getRect(DOT))
+        white = packer.pages.first().texture
+        whiteU = (place.x + 4f) / PAGE
+        whiteV = (place.y + 4f) / PAGE
+        atlas = packer
     }
 
     fun begin() {
         Gdx.gl.glDisable(GL20.GL_DEPTH_TEST)
         Gdx.gl.glDisable(GL20.GL_CULL_FACE)
-        shapes.projectionMatrix = projection
         sprites.projectionMatrix = projection
+        sprites.enableBlending()
+        sprites.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
+        sprites.begin()
     }
 
-    fun end() {
-        if (drawingShapes) shapes.end()
-        if (drawingText) sprites.end()
-        drawingShapes = false
-        drawingText = false
-    }
+    fun end() = sprites.end()
 
     private fun shape(color: Color, alpha: Float) {
-        if (drawingText) {
-            sprites.end()
-            drawingText = false
-        }
-        if (!drawingShapes) {
-            Gdx.gl.glEnable(GL20.GL_BLEND)
-            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            shapes.begin(ShapeRenderer.ShapeType.Filled)
-            drawingShapes = true
-        }
+        tint = pack(color, alpha)
+    }
+
+    private fun pack(color: Color, alpha: Float): Float {
         ink.set(color).a = alpha.coerceIn(0f, 1f)
-        shapes.color = ink
+        return ink.toFloatBits()
+    }
+
+    private fun corner(k: Int, x: Float, y: Float, color: Float) {
+        quad[k * 5] = x
+        quad[k * 5 + 1] = y
+        quad[k * 5 + 2] = color
+        quad[k * 5 + 3] = whiteU
+        quad[k * 5 + 4] = whiteV
+    }
+
+    private fun quad(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        corner(0, x0, y0, tint)
+        corner(1, x1, y1, tint)
+        corner(2, x2, y2, tint)
+        corner(3, x3, y3, tint)
+        white?.let { sprites.draw(it, quad, 0, quad.size) }
+    }
+
+    private fun box(x: Float, y: Float, w: Float, h: Float) = quad(x, y, x, y + h, x + w, y + h, x + w, y)
+
+    /** Sector circular; cada cuadrilátero cubre dos pasos del abanico. */
+    private fun arc(x: Float, y: Float, r: Float, from: Float, sweep: Float, steps: Int) {
+        val n = (steps + 1) / 2
+        for (i in 0 until n) {
+            val a = MathUtils.PI2 * (from + sweep * i / n)
+            val b = MathUtils.PI2 * (from + sweep * (i + 0.5f) / n)
+            val c = MathUtils.PI2 * (from + sweep * (i + 1) / n)
+            quad(x, y, x + cos(a) * r, y + sin(a) * r, x + cos(b) * r, y + sin(b) * r, x + cos(c) * r, y + sin(c) * r)
+        }
     }
 
     fun circle(x: Float, y: Float, r: Float, color: Color, alpha: Float = 1f) {
         shape(color, alpha)
-        shapes.circle(x, y, r, segments(r))
+        arc(x, y, r, 0f, 1f, segments(r))
     }
 
     fun ring(x: Float, y: Float, r: Float, thickness: Float, color: Color, alpha: Float = 1f, from: Float = 0f, sweep: Float = 1f) {
         shape(color, alpha)
         val n = MathUtils.ceil(segments(r) * sweep).coerceAtLeast(2)
-        for (i in 0 until n) {
-            strip(x, y, r, thickness, MathUtils.PI2 * (from + sweep * i / n), MathUtils.PI2 * (from + sweep * (i + 1) / n))
-        }
+        for (i in 0 until n) strip(x, y, r, thickness, MathUtils.PI2 * (from + sweep * i / n), MathUtils.PI2 * (from + sweep * (i + 1) / n))
     }
 
     private fun strip(x: Float, y: Float, r: Float, t: Float, a: Float, b: Float) {
         val q = r - t
-        shapes.triangle(x + cos(a) * r, y + sin(a) * r, x + cos(b) * r, y + sin(b) * r, x + cos(b) * q, y + sin(b) * q)
-        shapes.triangle(x + cos(a) * r, y + sin(a) * r, x + cos(b) * q, y + sin(b) * q, x + cos(a) * q, y + sin(a) * q)
+        quad(x + cos(a) * r, y + sin(a) * r, x + cos(b) * r, y + sin(b) * r, x + cos(b) * q, y + sin(b) * q, x + cos(a) * q, y + sin(a) * q)
     }
 
     fun rect(x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float = 1f) {
         shape(color, alpha)
-        shapes.rect(x, y, w, h)
+        box(x, y, w, h)
     }
 
-    fun triangle(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, color: Color, alpha: Float = 1f) {
-        shape(color, alpha)
-        shapes.triangle(x0, y0, x1, y1, x2, y2)
+    /** Degradado horizontal entre dos opacidades del mismo color. */
+    fun fade(x: Float, y: Float, w: Float, h: Float, color: Color, alphaLeft: Float, alphaRight: Float) {
+        val l = pack(color, alphaLeft)
+        val r = pack(color, alphaRight)
+        corner(0, x, y, l)
+        corner(1, x, y + h, l)
+        corner(2, x + w, y + h, r)
+        corner(3, x + w, y, r)
+        white?.let { sprites.draw(it, quad, 0, quad.size) }
     }
 
     /** Rectángulo de esquinas redondeadas sin solapes, apto para transparencias. */
     fun panel(x: Float, y: Float, w: Float, h: Float, radius: Float, color: Color, alpha: Float = 1f) {
         val r = min(radius, min(w, h) / 2)
         shape(color, alpha)
-        shapes.rect(x + r, y, w - 2 * r, h)
-        shapes.rect(x, y + r, r, h - 2 * r)
-        shapes.rect(x + w - r, y + r, r, h - 2 * r)
-        val n = segments(r) / 4 + 1
-        shapes.arc(x + r, y + r, r, 180f, 90f, n)
-        shapes.arc(x + w - r, y + r, r, 270f, 90f, n)
-        shapes.arc(x + w - r, y + h - r, r, 0f, 90f, n)
-        shapes.arc(x + r, y + h - r, r, 90f, 90f, n)
+        box(x + r, y, w - 2 * r, h)
+        box(x, y + r, r, h - 2 * r)
+        box(x + w - r, y + r, r, h - 2 * r)
+        val n = segments(r) / 4
+        arc(x + r, y + r, r, 0.5f, 0.25f, n)
+        arc(x + w - r, y + r, r, 0.75f, 0.25f, n)
+        arc(x + w - r, y + h - r, r, 0f, 0.25f, n)
+        arc(x + r, y + h - r, r, 0.25f, 0.25f, n)
     }
 
     fun border(x: Float, y: Float, w: Float, h: Float, radius: Float, thickness: Float, color: Color, alpha: Float = 1f) {
         val r = min(radius, min(w, h) / 2)
         val t = thickness
         shape(color, alpha)
-        shapes.rect(x + r, y, w - 2 * r, t)
-        shapes.rect(x + r, y + h - t, w - 2 * r, t)
-        shapes.rect(x, y + r, t, h - 2 * r)
-        shapes.rect(x + w - t, y + r, t, h - 2 * r)
+        box(x + r, y, w - 2 * r, t)
+        box(x + r, y + h - t, w - 2 * r, t)
+        box(x, y + r, t, h - 2 * r)
+        box(x + w - t, y + r, t, h - 2 * r)
         corner(x + r, y + r, r, t, 0.5f)
         corner(x + w - r, y + r, r, t, 0.75f)
         corner(x + w - r, y + h - r, r, t, 0f)
@@ -174,16 +208,18 @@ class UiCanvas : Disposable {
     }
 
     private fun corner(x: Float, y: Float, r: Float, t: Float, from: Float) {
-        val n = segments(r) / 4 + 1
+        val n = segments(r) / 4
         for (i in 0 until n) strip(x, y, r, t, MathUtils.PI2 * (from + 0.25f * i / n), MathUtils.PI2 * (from + 0.25f * (i + 1) / n))
     }
 
-    private fun segments(r: Float) = MathUtils.clamp((r * scale * 0.9f).toInt() + 12, 16, 72)
+    private fun segments(r: Float) = MathUtils.clamp((r * scale * 0.18f).toInt() + 8, 8, 28) / 4 * 4
 
     /** Texto centrado verticalmente en [y]. [size] es la altura nominal de la letra. Devuelve su anchura. */
     fun text(value: String, x: Float, y: Float, size: Float, color: Color, alpha: Float = 1f, align: Align = Align.LEFT, maxWidth: Float = 0f): Float {
+        // Sin superficie todavía no hay letras.
+        if (fonts.isEmpty()) return 0f
         val font = pick(size)
-        var k = size / SIZES[fonts.indexOf(font)] / scale
+        var k = size / SIZES[fonts.indexOf(font)] / min(scale, MAX_SCALE)
         font.data.setScale(k)
         layout.setText(font, value)
         if (maxWidth > 0f && layout.width > maxWidth) {
@@ -196,24 +232,15 @@ class UiCanvas : Disposable {
             Align.CENTER -> x - layout.width / 2
             Align.RIGHT -> x - layout.width
         }
-        if (drawingShapes) {
-            shapes.end()
-            drawingShapes = false
-        }
-        if (!drawingText) {
-            sprites.enableBlending()
-            sprites.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-            sprites.begin()
-            drawingText = true
-        }
         font.setColor(color.r, color.g, color.b, alpha.coerceIn(0f, 1f))
         font.draw(sprites, value, left, y + font.capHeight / 2)
         return layout.width
     }
 
     fun measure(value: String, size: Float): Float {
+        if (fonts.isEmpty()) return 0f
         val font = pick(size)
-        font.data.setScale(size / SIZES[fonts.indexOf(font)] / scale)
+        font.data.setScale(size / SIZES[fonts.indexOf(font)] / min(scale, MAX_SCALE))
         layout.setText(font, value)
         return layout.width
     }
@@ -226,11 +253,13 @@ class UiCanvas : Disposable {
 
     private fun disposeFonts() {
         fonts.forEach { it.dispose() }
-        packers.forEach { it.dispose() }
+        fonts = emptyList()
+        atlas?.dispose()
+        atlas = null
+        white = null
     }
 
     override fun dispose() {
-        shapes.dispose()
         sprites.dispose()
         disposeFonts()
     }
@@ -238,6 +267,10 @@ class UiCanvas : Disposable {
     companion object {
         const val HEIGHT = 720f
         private val SIZES = floatArrayOf(18f, 24f, 34f, 52f, 104f)
+        private const val PAGE = 2048
+        private const val MAX_SCALE = 1.5f
+        private const val DOT = "punto"
+        private const val HEADLINES = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZÁÉÍÓÚ0123456789 -+¡!"
         private const val GLYPHS =
             "ABCDEFGHIJKLMNÑOPQRSTUVWXYZabcdefghijklmnñopqrstuvwxyzÁÉÍÓÚÜáéíóúü0123456789 .,:;-+/%¡!¿?()x·"
     }

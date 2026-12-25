@@ -8,10 +8,14 @@ import com.jb.hoops3v3.entities.SpringVector
 import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
 
-/** Cámara streetball: baja, cerca, elástica, con el aro siempre dentro del cuadro. */
+/** Cámara streetball: baja, cerca, elástica, con el aro y un compañero desmarcado siempre dentro del cuadro. */
 class CameraRig {
     val camera = PerspectiveCamera(WIDE, 1280f, 720f).apply {
         near = 0.2f
@@ -28,6 +32,9 @@ class CameraRig {
     private var pullBack = 0f
     private var follow = 0f
     private var orbitClock = 0f
+    private var reach = 0f
+    private var outlet = -1
+    private val view = Vector3()
 
     fun resize(width: Int, height: Int) {
         camera.viewportWidth = width.toFloat()
@@ -38,6 +45,8 @@ class CameraRig {
     /** Olvida la posición anterior: el siguiente encuadre entra directo. */
     fun cut() {
         started = false
+        reach = 0f
+        outlet = -1
     }
 
     /** Órbita lenta de los menús alrededor de la jugada, con la acción desplazada hacia la derecha. */
@@ -78,9 +87,9 @@ class CameraRig {
         ).coerceIn(0f, MAX_PULL_BACK)
         pullBack += (behind - pullBack) * (1f - exp(-3f * dt))
 
-        wantedPosition.set(focus.x, HEIGHT + 0.25f * focus.y + 0.10f * pullBack, focus.z)
-            .mulAdd(away, DISTANCE + pullBack)
-        wantedTarget.set(focus.x, 0.95f + 0.4f * focus.y, focus.z).lerp(HOOP, HOOP_WEIGHT)
+        frame(pullBack)
+        reach += (outletReach(session, me, positions) - reach) * (1f - exp(-2.2f * dt))
+        frame(pullBack + reach)
         if (session.handler.state == BallState.LOOSE && ballPos.y > 1f) wantedTarget.lerp(ballPos, 0.14f)
         drive(dt)
 
@@ -94,6 +103,47 @@ class CameraRig {
         camera.fieldOfView += (fov - camera.fieldOfView) * (1f - exp(-4f * dt))
         aim()
         keepHoopInFrame()
+    }
+
+    /** Coloca la cámara deseada a [extra] metros más de lo normal por detrás de [focus]. */
+    private fun frame(extra: Float) {
+        wantedPosition.set(focus.x, HEIGHT + 0.25f * focus.y + 0.16f * extra, focus.z).mulAdd(away, DISTANCE + extra)
+        wantedTarget.set(focus.x, 0.95f + 0.4f * focus.y, focus.z).lerp(HOOP, HOOP_WEIGHT)
+    }
+
+    /**
+     * Metros que hay que alejarse para que entre en cuadro el compañero más útil: desmarcado y barato de encuadrar.
+     * Cambia de compañero solo si otro es claramente mejor, para que la cámara no dude.
+     */
+    private fun outletReach(session: GameSession, me: Player, positions: Array<Vector3>): Float {
+        view.set(wantedTarget).sub(wantedPosition).nor()
+        val flat = Vector2.len(view.x, view.z)
+        val fx = view.x / flat
+        val fz = view.z / flat
+        val half = MathUtils.sinDeg(camera.fieldOfView / 2f) / MathUtils.cosDeg(camera.fieldOfView / 2f)
+        val wide = half * camera.viewportWidth / camera.viewportHeight * OUTLET_X
+        val low = MathUtils.atan2(-view.y, flat) + MathUtils.atan2(half * OUTLET_Y, 1f)
+        var best = -1
+        var bestScore = -Float.MAX_VALUE
+        var bestReach = 0f
+        for (p in session.players) {
+            if (p === me || p.team != me.team || !p.active) continue
+            val dx = positions[p.index].x - wantedPosition.x
+            val dz = positions[p.index].z - wantedPosition.z
+            val depth = dx * fx + dz * fz
+            val across = abs(dx * -fz + dz * fx) + 0.45f
+            // Por los lados lo limita el ancho; por abajo, que los pies no se salgan del borde inferior.
+            val need = max(across / wide - depth, wantedPosition.y / MathUtils.sin(low) * MathUtils.cos(low) - depth)
+            val cost = MathUtils.clamp(need, 0f, MAX_REACH)
+            val score = min(session.openness(p), 3f) - 0.8f * cost - (if (need > MAX_REACH) 3f else 0f) + (if (p.index == outlet) 0.9f else 0f)
+            if (score > bestScore) {
+                bestScore = score
+                best = p.index
+                bestReach = cost
+            }
+        }
+        outlet = best
+        return bestReach
     }
 
     private fun drive(dt: Float) {
@@ -121,7 +171,7 @@ class CameraRig {
         repeat(3) {
             focus.set(HOOP).prj(camera.combined)
             val overX = focus.x - MathUtils.clamp(focus.x, -SAFE_X, SAFE_X)
-            val overY = focus.y - MathUtils.clamp(focus.y, -SAFE_Y, SAFE_Y)
+            val overY = focus.y - MathUtils.clamp(focus.y, SAFE_LOW, SAFE_Y)
             if (overX == 0f && overY == 0f) return
             val halfV = camera.fieldOfView * 0.5f
             camera.direction.rotate(camera.up, -overX * halfV * camera.viewportWidth / camera.viewportHeight)
@@ -150,7 +200,15 @@ class CameraRig {
         const val WIDE = 50f
         const val ATTACK = 46f
         const val TIGHT = 42f
-        const val SAFE_X = 0.80f
-        const val SAFE_Y = 0.62f
+
+        /** Zona de la pantalla reservada al aro: por encima de los botones y por debajo del marcador. */
+        const val SAFE_X = 0.72f
+        const val SAFE_LOW = 0.16f
+        const val SAFE_Y = 0.60f
+
+        /** El compañero de salida se mantiene dentro de esta fracción del cuadro. */
+        const val OUTLET_X = 0.90f
+        const val OUTLET_Y = 0.92f
+        const val MAX_REACH = 4.5f
     }
 }

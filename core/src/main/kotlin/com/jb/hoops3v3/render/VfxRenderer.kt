@@ -1,13 +1,9 @@
 package com.jb.hoops3v3.render
 
-import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
-import com.badlogic.gdx.graphics.GL20
-import com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
-import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.physics.Court
@@ -16,7 +12,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /** Polvo, chispas, ondas de choque y estela del balón. Todo sale de los sucesos de [GameWatcher]. */
-class VfxRenderer : Disposable {
+class VfxRenderer(private val batch: GlazeBatch) {
     private enum class Shape { DUST, SPARK, RING }
 
     private class Particle {
@@ -31,7 +27,6 @@ class VfxRenderer : Disposable {
         val color = Color()
     }
 
-    private val renderer = ImmediateModeRenderer20(9000, false, true, 0)
     private val pool = Array(CAPACITY) { Particle() }
     private var cursor = 0
 
@@ -138,47 +133,33 @@ class VfxRenderer : Disposable {
     }
 
     fun render(camera: Camera, theme: CourtTheme, ballPos: Vector3) {
-        val gl = Gdx.gl
         u.set(camera.direction).crs(camera.up).nor()
         v.set(u).crs(camera.direction).nor()
-        gl.glEnable(GL20.GL_DEPTH_TEST)
-        gl.glDepthFunc(GL20.GL_LEQUAL)
-        gl.glDisable(GL20.GL_CULL_FACE)
-        gl.glEnable(GL20.GL_BLEND)
-        gl.glDepthMask(false)
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
         for (p in pool) if (p.age < p.life) when (p.shape) {
             Shape.DUST -> puff(p)
             Shape.RING -> shock(p)
             Shape.SPARK -> Unit
         }
         if (trailCount > 1) {
-            // Tres capas de tinta: contorno de cómic, color de la cancha y núcleo claro.
+            // Dos capas de tinta: contorno de cómic y color de la cancha, más el brillo del balón.
             ribbonTrail(camera, ballPos, 1.12f, CelOutlineRenderer.INK, CelOutlineRenderer.INK, 0.42f)
-            ribbonTrail(camera, ballPos, 0.94f, Palette.CORAL, theme.paintC, 0.92f)
-            ribbonTrail(camera, ballPos, 0.46f, Palette.SUN_YELLOW, Palette.IVORY, 0.95f)
+            ribbonTrail(camera, ballPos, 0.92f, Palette.SUN_YELLOW, theme.paintC, 0.92f)
         }
-        renderer.end()
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE)
-        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
+        batch.luminous = true
         for (p in pool) if (p.age < p.life && p.shape == Shape.SPARK) streak(camera, p)
         if (trailCount > 1) glow(ballPos, 0.42f + 0.05f * sin(trailHue * 22f), ink(Palette.SUN_YELLOW, 0.50f))
-        renderer.end()
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        gl.glDisable(GL20.GL_BLEND)
-        gl.glDepthMask(true)
+        batch.luminous = false
     }
 
-    /** Bocanada de cómic: polígono de siete lados que crece, gira y se deshace. */
+    /** Bocanada de cómic: polígono de cinco lados que crece, gira y se deshace. */
     private fun puff(p: Particle) {
         val t = p.age / p.life
         val r = p.size * (0.55f + 1.35f * t * (2f - t))
         val alpha = p.alpha * (1f - t) * (1f - t * 0.4f)
-        for (i in 0 until 7) {
+        for (i in 0 until 5) {
             corner(p.pos, 0f, 0f, ink(p.color, alpha))
             for (k in 0..1) {
-                val a = p.spin + t * 0.8f + MathUtils.PI2 * (i + k) / 7f
+                val a = p.spin + t * 0.8f + MathUtils.PI2 * (i + k) / 5f
                 corner(p.pos, cos(a) * r, sin(a) * r, ink(p.color, alpha * 0.55f))
             }
         }
@@ -190,9 +171,9 @@ class VfxRenderer : Disposable {
         val outer = 0.25f + p.size * ease
         val inner = outer - 0.30f * (1f - t) - 0.03f
         val alpha = p.alpha * (1f - t)
-        for (i in 0 until 36) {
-            val a = MathUtils.PI2 * i / 36f
-            val b = MathUtils.PI2 * (i + 1) / 36f
+        for (i in 0 until 20) {
+            val a = MathUtils.PI2 * i / 20f
+            val b = MathUtils.PI2 * (i + 1) / 20f
             flat(p.pos, a, inner, ink(p.color, 0f))
             flat(p.pos, a, outer, ink(p.color, alpha))
             flat(p.pos, b, outer, ink(p.color, alpha))
@@ -217,12 +198,12 @@ class VfxRenderer : Disposable {
 
     private fun glow(center: Vector3, r: Float, color: Color) {
         val alpha = color.a
-        for (i in 0 until 14) {
+        for (i in 0 until 9) {
             ink.a = alpha
             corner(center, 0f, 0f, ink)
             ink.a = 0f
             for (k in 0..1) {
-                val a = MathUtils.PI2 * (i + k) / 14f
+                val a = MathUtils.PI2 * (i + k) / 9f
                 corner(center, cos(a) * r, sin(a) * r, ink)
             }
         }
@@ -262,16 +243,11 @@ class VfxRenderer : Disposable {
 
     private fun flat(c: Vector3, angle: Float, r: Float, color: Color) = vertex(c.x + cos(angle) * r, c.y, c.z + sin(angle) * r, color)
 
-    private fun vertex(x: Float, y: Float, z: Float, color: Color) {
-        renderer.color(color.r, color.g, color.b, color.a)
-        renderer.vertex(x, y, z)
-    }
-
-    override fun dispose() = renderer.dispose()
+    private fun vertex(x: Float, y: Float, z: Float, color: Color) = batch.vertex(x, y, z, color)
 
     private companion object {
-        const val CAPACITY = 160
-        const val TRAIL = 20
+        const val CAPACITY = 96
+        const val TRAIL = 14
         const val TRAIL_INTERVAL = 1f / 60f
     }
 }

@@ -2,7 +2,6 @@ package com.jb.hoops3v3
 
 import com.badlogic.gdx.ApplicationAdapter
 import com.badlogic.gdx.Gdx
-import com.badlogic.gdx.Input
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.jb.hoops3v3.ai.AiSkill
@@ -66,7 +65,6 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         audio = StreetAudio()
         world.request(theme)
         quickCourt = seed().mod(CourtTheme.ALL.size)
-        Gdx.input.setCatchKey(Input.Keys.BACK, true)
         Gdx.input.inputProcessor = uiInput
     }
 
@@ -85,7 +83,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
 
     override fun render() {
         val dt = min(Gdx.graphics.deltaTime, Court.MAX_FRAME_TIME)
-        val loading = world.loading
+        val loading = world.loading(session)
         veil = MathUtils.clamp(veil + (if (loading) 6f else -3f) * dt, 0f, 1f)
         if (loading) veil = 1f
         if (!loading) advance(dt)
@@ -97,7 +95,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
             Mode.MENU -> menu.render(dt, this)
             Mode.PLAY -> hud.render(session, controls, theme.rivalMain)
             Mode.PAUSED, Mode.RESULT -> {
-                hud.render(session, controls, theme.rivalMain)
+                hud.score(session, theme.rivalMain)
                 menu.render(dt, this)
             }
         }
@@ -207,6 +205,8 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         controls.releaseAll()
         pauseMatch()
     }
+
+    override fun resume() = world.revive()
 
     override fun dispose() {
         world.dispose()

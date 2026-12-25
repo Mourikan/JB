@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.util.Log
 import android.widget.ScrollView
 import android.widget.TextView
+import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.backends.android.AndroidApplication
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration
 import com.jb.hoops3v3.CrashGuard
@@ -18,6 +20,8 @@ class AndroidLauncher : AndroidApplication() {
         super.onCreate(savedInstanceState)
         try {
             initialize(CrashGuard(HoopsGame()), configuration())
+            // Registra un callback de la ventana: tiene que hacerse en el hilo de interfaz, no en create(), que corre en el hilo GL.
+            Gdx.input.setCatchKey(Input.Keys.BACK, true)
         } catch (t: Throwable) {
             showCrash(t)
         }

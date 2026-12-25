@@ -183,8 +183,8 @@ class MenuScreen(private val ui: UiCanvas, private val input: UiInput, private v
         val r = result ?: return
         ui.rect(0f, 0f, ui.width, UiCanvas.HEIGHT, Palette.INK, 0.58f * ease)
         val cx = ui.width / 2
-        val headline = if (r.won && r.champion) "¡CAMPEÓN!" else if (r.won) "¡GANASTE!" else "PERDISTE"
-        ui.text(headline, cx, 560f + 30f * (1f - ease), 98f, if (r.won) Palette.SUN_YELLOW else Palette.IVORY, ease, Align.CENTER)
+        val headline = if (r.won && r.champion) "¡CAMPEÓN!" else if (r.won) "VICTORIA" else "DERROTA"
+        ui.text(headline, cx, 560f + 30f * (1f - ease), 98f, if (r.won) Palette.SUN_YELLOW else Palette.BAD, ease, Align.CENTER)
         ui.text("${r.mine} - ${r.theirs}", cx, 440f, 72f, Palette.IVORY, ease, Align.CENTER)
         val note = when {
             r.stage < 0 -> "PARTIDO RÁPIDO"
@@ -195,7 +195,7 @@ class MenuScreen(private val ui: UiCanvas, private val input: UiInput, private v
         // Breve espera para que un botón de juego aún pulsado no elija por el usuario.
         val ready = age > 0.6f
         val again = button(cx - 390f, 190f, 370f, 96f, "REVANCHA", "", Palette.CORAL, Palette.IVORY)
-        val follow = button(cx + 20f, 190f, 370f, 96f, if (r.stage >= 0) "CARRERA" else "MENÚ", "", Palette.SUN_YELLOW, Palette.INK)
+        val follow = button(cx + 20f, 190f, 370f, 96f, "MENÚ", "", Palette.SUN_YELLOW, Palette.INK)
         if (!ready) return
         if (again) listener.onRematch() else if (follow || input.back) listener.onQuit()
     }
@@ -205,7 +205,7 @@ class MenuScreen(private val ui: UiCanvas, private val input: UiInput, private v
         val cx = ui.width / 2
         ui.text("PAUSA", cx, 530f, 84f, Palette.IVORY, ease, Align.CENTER)
         val resume = button(cx - 210f, 340f, 420f, 96f, "SEGUIR", "", Palette.CORAL, Palette.IVORY)
-        val quit = ghost(cx - 210f, 224f, 420f, 84f, "ABANDONAR")
+        val quit = ghost(cx - 210f, 224f, 420f, 84f, "MENÚ")
         if (resume || input.back) listener.onResume() else if (quit) listener.onQuit()
     }
 
@@ -213,18 +213,15 @@ class MenuScreen(private val ui: UiCanvas, private val input: UiInput, private v
         ui.rect(0f, 0f, ui.width, UiCanvas.HEIGHT, Palette.INK, alpha)
         if (alpha < 0.6f) return
         ui.text(label, ui.width / 2, 380f, 44f, Palette.IVORY, alpha, Align.CENTER)
-        ui.text("Pintando la cancha", ui.width / 2, 326f, 20f, Palette.SUN_YELLOW, alpha, Align.CENTER)
+        ui.text("Preparando la cancha", ui.width / 2, 326f, 20f, Palette.SUN_YELLOW, alpha, Align.CENTER)
     }
 
     // ---------------------------------------------------------------- piezas
 
-    /** Degradado lateral en franjas para asegurar contraste sin tapar la cancha. */
+    /** Degradado lateral para asegurar contraste sin tapar la cancha. */
     private fun shadeLeft(width: Float) {
-        val n = 32
-        for (i in 0 until n) {
-            val t = i / n.toFloat()
-            ui.rect(width * t, 0f, width / n, UiCanvas.HEIGHT, Palette.INK, 0.62f * (1f - t) * (1f - t * 0.4f) * ease)
-        }
+        ui.fade(0f, 0f, width * 0.5f, UiCanvas.HEIGHT, Palette.INK, 0.62f * ease, 0.36f * ease)
+        ui.fade(width * 0.5f, 0f, width * 0.5f, UiCanvas.HEIGHT, Palette.INK, 0.36f * ease, 0f)
     }
 
     private fun header(x: Float, title: String) {

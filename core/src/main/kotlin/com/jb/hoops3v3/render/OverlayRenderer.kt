@@ -1,13 +1,9 @@
 package com.jb.hoops3v3.render
 
-import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
-import com.badlogic.gdx.graphics.GL20
-import com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
-import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
@@ -18,8 +14,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Geometría dinámica en el mundo: sombras, anillos, halos y conos de las farolas, barra de tiro y red. */
-class OverlayRenderer : Disposable {
-    private val renderer = ImmediateModeRenderer20(8192, false, true, 0)
+class OverlayRenderer(private val batch: GlazeBatch) {
     private val shadowColor = Color(0.10f, 0.07f, 0.24f, Palette.SHADOW_ALPHA)
     private val ink = Color()
     private val a = Vector3()
@@ -32,15 +27,7 @@ class OverlayRenderer : Disposable {
     fun render(
         camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
     ) {
-        val gl = Gdx.gl
-        gl.glEnable(GL20.GL_DEPTH_TEST)
-        gl.glDepthFunc(GL20.GL_LEQUAL)
-        gl.glDisable(GL20.GL_CULL_FACE)
-        gl.glEnable(GL20.GL_BLEND)
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        gl.glDepthMask(false)
-
-        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
+        net(camera, session.world.net)
         for (p in session.players) {
             if (!p.active) continue
             val at = positions[p.index]
@@ -50,19 +37,9 @@ class OverlayRenderer : Disposable {
         shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
         session.controlled?.let { markers(session, it, positions) }
         if (session.landingVisible) landingMarker(session)
-        renderer.end()
-
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE)
-        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
+        batch.luminous = true
         lamps(camera, theme)
-        renderer.end()
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        gl.glDepthMask(true)
-
-        gl.glDisable(GL20.GL_BLEND)
-        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
-        net(camera, session.world.net)
-        renderer.end()
+        batch.luminous = false
     }
 
     /** Anillo del jugador controlado, discos de los compañeros y receptor al que iría el pase. */
@@ -92,13 +69,7 @@ class OverlayRenderer : Disposable {
         val p = session.controlled ?: return
         if (!session.hasBall(p) || p.grounded || session.aerial.lob != null) return
         if (!p.shooting) return
-        val gl = Gdx.gl
-        gl.glDisable(GL20.GL_DEPTH_TEST)
-        gl.glDisable(GL20.GL_CULL_FACE)
-        gl.glEnable(GL20.GL_BLEND)
-        gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA)
-        renderer.begin(camera.combined, GL20.GL_TRIANGLES)
-
+        batch.begin(camera, depth = false)
         axisU.set(camera.direction).crs(camera.up).nor()
         axisV.set(axisU).crs(camera.direction).nor()
         center.set(positions[p.index]).add(0f, 1.25f, 0f)
@@ -111,7 +82,7 @@ class OverlayRenderer : Disposable {
         bar(sweet - half, sweet + half, 0.86f, 1.02f, ink(Palette.GOOD, 0.95f))
         val inside = abs(progress - sweet) <= half
         bar(progress - 0.012f, progress + 0.012f, 0.82f, 1.07f, ink(if (inside) Color.WHITE else Palette.IVORY, 1f))
-        renderer.end()
+        batch.end()
     }
 
     /** Tramo del arco de tiro: 0 abajo, 1 arriba, en el plano de la cámara y a la derecha del tirador. */
@@ -183,8 +154,8 @@ class OverlayRenderer : Disposable {
         val power = 0.45f + 0.75f * theme.stars
         axisU.set(camera.direction).crs(camera.up).nor()
         axisV.set(axisU).crs(camera.direction).nor()
-        for (x in CourtEnvironmentRenderer.LAMP_X) {
-            center.set(x * CourtEnvironmentRenderer.LAMP_INSET, CourtEnvironmentRenderer.LAMP_Y - 0.12f, CourtEnvironmentRenderer.LAMP_Z + 0.35f)
+        for (x in CourtSculptor.LAMP_X) {
+            center.set(x * CourtSculptor.LAMP_INSET, CourtSculptor.LAMP_Y - 0.12f, CourtSculptor.LAMP_Z + 0.35f)
             halo(0.45f, 0.75f * power)
             halo(1.7f, 0.30f * power)
             pool(x * 0.80f, 0.9f, 3.4f, 0.17f * power)
@@ -271,21 +242,16 @@ class OverlayRenderer : Disposable {
         return ink
     }
 
-    private fun vertex(x: Float, y: Float, z: Float, color: Color) {
-        renderer.color(color.r, color.g, color.b, color.a)
-        renderer.vertex(x, y, z)
-    }
-
-    override fun dispose() = renderer.dispose()
+    private fun vertex(x: Float, y: Float, z: Float, color: Color) = batch.vertex(x, y, z, color)
 
     private companion object {
         val GREY = Color(0.55f, 0.58f, 0.66f, 1f)
-        const val SHADOW_SIDES = 14
-        const val RING_SIDES = 28
+        const val SHADOW_SIDES = 9
+        const val RING_SIDES = 20
         const val RING_Y = 0.024f
-        const val HALO_SIDES = 16
+        const val HALO_SIDES = 9
         const val POOL_Y = 0.008f
-        const val CONE_STEPS = 6
+        const val CONE_STEPS = 3
         const val CORD_HALF_WIDTH = 0.006f
         const val BAR_START = -42f
         const val BAR_SPAN = 84f

@@ -2,6 +2,7 @@ package com.jb.hoops3v3
 
 import com.badlogic.gdx.ApplicationListener
 import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.InputAdapter
 import com.badlogic.gdx.InputProcessor
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.g2d.BitmapFont
@@ -11,10 +12,13 @@ import com.badlogic.gdx.utils.Align
 
 /** Envuelve el juego: cualquier excepción se convierte en una pantalla roja con la traza en lugar de cerrar la aplicación. */
 class CrashGuard(private val game: ApplicationListener) : ApplicationListener {
-    private var failure: Throwable? = null
+    /** Primer error capturado, si lo hubo. */
+    var failure: Throwable? = null
+        private set
     private var batch: SpriteBatch? = null
     private var font: BitmapFont? = null
     private var textBroken = false
+    private var copied = false
     private val projection = Matrix4()
 
     override fun create() = guarded { game.create() }
@@ -52,7 +56,22 @@ class CrashGuard(private val game: ApplicationListener) : ApplicationListener {
     private fun fail(t: Throwable) {
         failure = t
         Gdx.app.error(TAG, "Error no controlado", t)
-        Gdx.input.inputProcessor = null
+        // Un toque en la pantalla roja copia la traza entera, sin líneas perdidas.
+        Gdx.input.inputProcessor = object : InputAdapter() {
+            override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
+                copy(t)
+                return true
+            }
+        }
+    }
+
+    private fun copy(t: Throwable) {
+        try {
+            Gdx.app.clipboard.contents = t.stackTraceToString()
+            copied = true
+        } catch (denied: Throwable) {
+            Gdx.app.error(TAG, "Portapapeles no disponible", denied)
+        }
     }
 
     private fun paint(t: Throwable) {
@@ -76,7 +95,7 @@ class CrashGuard(private val game: ApplicationListener) : ApplicationListener {
             f.data.setScale((h / 720f * 1.05f).coerceAtLeast(0.8f))
             b.projectionMatrix = projection.setToOrtho2D(0f, 0f, w, h)
             b.begin()
-            f.draw(b, "STREET HOOPS 3v3\n${t.stackTraceToString().replace("\t", "    ")}", margin, h - margin, w - 2f * margin, Align.left, true)
+            f.draw(b, "STREET HOOPS 3v3 - ${if (copied) "traza copiada" else "toca para copiar la traza"}\n${t.stackTraceToString().replace("\t", "    ")}", margin, h - margin, w - 2f * margin, Align.left, true)
             b.end()
         } catch (broken: Throwable) {
             textBroken = true

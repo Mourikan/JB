@@ -18,8 +18,8 @@ import kotlin.math.sin
 
 /** Esfera suave con la textura equirrectangular de [ProceduralTextures.ball]. */
 object BallModel {
-    private const val MERIDIANS = 20
-    private const val PARALLELS = 12
+    private const val MERIDIANS = 12
+    private const val PARALLELS = 7
 
     fun build(texture: Texture): Model {
         val builder = ModelBuilder()

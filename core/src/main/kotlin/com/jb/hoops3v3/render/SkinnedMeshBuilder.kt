@@ -6,6 +6,10 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.FloatArray as GdxFloatArray
 import com.badlogic.gdx.utils.ShortArray as GdxShortArray
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
@@ -20,21 +24,30 @@ class Section(
     val bone: Int, val next: Int = bone, val blend: Float = 0f, val square: Float = 2f
 )
 
-/** Malla con dos pesos por vértice y normales suaves: los vértices que coinciden dentro de una pieza comparten normal. */
-class SkinnedMeshBuilder {
-    private val data = GdxFloatArray(4096 * STRIDE)
-    private val fine = GdxShortArray(8192)
-    private val coarse = GdxShortArray(4096)
-    private var indices = fine
+/** Tramo de índices de una malla con varios niveles de detalle. */
+class IndexRange(val offset: Int, val count: Int)
 
-    /** Índices de la malla completa; los siguientes hasta el final son la versión ligera para la sombra. */
-    val fineCount: Int get() = fine.size
-    private val groups = GdxShortArray(4096)
+/**
+ * Malla con dos pesos por vértice y normales suaves: los vértices que coinciden dentro de una pieza comparten normal.
+ * [finish] la reduce a los niveles de detalle pedidos sin tocar la GPU, y [upload] la sube con todos ellos.
+ */
+class SkinnedMeshBuilder {
+    private val data = GdxFloatArray(2048 * STRIDE)
+    private val indices = GdxShortArray(12000)
+    private val groups = GdxShortArray(2048)
+    private val weights = GdxFloatArray(2048)
     private var group = 0
     private val a = Vector3()
     private val b = Vector3()
     private val c = Vector3()
     private val n = Vector3()
+
+    /** Peso visual de lo que se modela a continuación: más alto conserva más triángulos. */
+    var importance = 1f
+
+    /** Niveles de detalle de [finish], del más fino al más ligero. */
+    var levels = emptyList<IndexRange>()
+        private set
 
     /** Empieza una pieza: las normales no se suavizan entre piezas distintas. */
     fun piece() {
@@ -46,6 +59,7 @@ class SkinnedMeshBuilder {
         data.addAll(0f, 0f, u, v)
         data.addAll(bone.toFloat(), 1f - blend, next.toFloat(), blend)
         groups.add(group)
+        weights.add(importance)
         return groups.size - 1
     }
 
@@ -83,26 +97,15 @@ class SkinnedMeshBuilder {
             }
         }
         val inside = Vector3()
-        for (k in 0 until rings.size - 1) {
-            inside.set(rings[k].center).add(rings[k + 1].center).scl(0.5f)
-            for (i in 0 until sides) quad(grid[k][i], grid[k][i + 1], grid[k + 1][i + 1], grid[k + 1][i], inside)
-        }
-        simplify(grid) { k, l -> inside.set(rings[k].center).add(rings[l].center).scl(0.5f) }
+        surface(grid) { k -> inside.set(rings[k].center).add(rings[k + 1].center).scl(0.5f) }
     }
 
-    /** Misma rejilla con la mitad de lados y de anillos, sobre los vértices ya creados. */
-    private fun simplify(grid: Array<IntArray>, inside: (Int, Int) -> Vector3) {
-        indices = coarse
-        val sides = grid[0].size - 1
-        for (k in 0 until grid.size - 1 step 2) {
-            val l = minOf(k + 2, grid.size - 1)
-            val center = inside(k, l)
-            for (i in 0 until sides step 2) {
-                val j = minOf(i + 2, sides)
-                quad(grid[k][i], grid[k][j], grid[l][j], grid[l][i], center)
-            }
+    /** Cose una rejilla de filas cerradas; [inside] da un punto interior entre una fila y la siguiente. */
+    fun surface(grid: Array<IntArray>, inside: (Int) -> Vector3) {
+        for (k in 0 until grid.size - 1) {
+            val center = inside(k)
+            for (i in 0 until grid[k].size - 1) quad(grid[k][i], grid[k][i + 1], grid[k + 1][i + 1], grid[k + 1][i], center)
         }
-        indices = fine
     }
 
     private fun shape(t: Float, square: Float): Float =
@@ -126,11 +129,11 @@ class SkinnedMeshBuilder {
                 vertex(a, u, v, bone)
             }
         }
-        for (j in 0 until stacks) for (i in 0 until sides) quad(grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i], center)
-        simplify(grid) { _, _ -> center }
+        surface(grid) { center }
     }
 
-    fun build(): Mesh {
+    /** Calcula las normales y reduce la malla a cada número de triángulos de [targets], de mayor a menor. */
+    fun finish(vararg targets: Int) {
         val count = groups.size
         check(count < Short.MAX_VALUE) { "Malla de $count vértices" }
         val owner = IntArray(count)
@@ -140,7 +143,14 @@ class SkinnedMeshBuilder {
             val key = listOf(groups[i].toInt(), MathUtils.round(a.x * 20000f), MathUtils.round(a.y * 20000f), MathUtils.round(a.z * 20000f))
             owner[i] = known.getOrPut(key) { i }
         }
-        val sum = Array(count) { Vector3() }
+        smooth(owner)
+        val simplifier = MeshSimplifier(owner, indices.toArray(), { v, k -> data[v * STRIDE + k] }, ::bend) { weights[it] }
+        val stages = targets.map { simplifier.reduce(it) }
+        compact(stages)
+    }
+
+    private fun smooth(owner: IntArray) {
+        val sum = Array(owner.size) { Vector3() }
         for (t in 0 until indices.size step 3) {
             val i = indices[t].toInt()
             val j = indices[t + 1].toInt()
@@ -154,22 +164,96 @@ class SkinnedMeshBuilder {
             sum[owner[j]].add(n)
             sum[owner[k]].add(n)
         }
-        for (i in 0 until count) {
+        for (i in owner.indices) {
             n.set(sum[owner[i]])
             if (n.len2() < 1e-20f) n.set(Vector3.Y) else n.nor()
             data[i * STRIDE + 3] = n.x
             data[i * STRIDE + 4] = n.y
             data[i * STRIDE + 5] = n.z
         }
+    }
+
+    /** Diferencia de huesos entre dos vértices: 0 iguales, 1 sin ninguno en común. */
+    private fun bend(p: Int, q: Int): Float {
+        var shared = 0f
+        for (i in 0..1) for (j in 0..1) {
+            if (data[p * STRIDE + 8 + i * 2] == data[q * STRIDE + 8 + j * 2]) {
+                shared += minOf(data[p * STRIDE + 9 + i * 2], data[q * STRIDE + 9 + j * 2])
+            }
+        }
+        return 1f - minOf(shared, 1f)
+    }
+
+    /** Descarta los vértices que ningún nivel usa y encadena los índices de todos. */
+    private fun compact(stages: List<ShortArray>) {
+        val place = IntArray(groups.size) { -1 }
+        val kept = GdxFloatArray(stages.first().size * STRIDE)
+        val ranges = ArrayList<IndexRange>()
+        indices.clear()
+        for (stage in stages) {
+            ranges.add(IndexRange(indices.size, stage.size))
+            for (value in stage) {
+                val v = value.toInt()
+                if (place[v] < 0) {
+                    place[v] = kept.size / STRIDE
+                    kept.addAll(data.items, v * STRIDE, STRIDE)
+                }
+                indices.add(place[v])
+            }
+        }
+        data.clear()
+        data.addAll(kept)
+        levels = ranges
+    }
+
+    /** Primer índice del nivel fino cuya pieza cuelga del hueso [bone] o de uno posterior. */
+    fun firstIndex(bone: Int): Int {
+        val all = levels[0]
+        for (i in 0 until all.count) if (data[indices[i].toInt() * STRIDE + 8] >= bone) return i
+        return all.count
+    }
+
+    fun write(out: DataOutputStream) {
+        out.writeInt(levels.size)
+        for (level in levels) out.writeInt(level.count)
+        out.writeInt(data.size)
+        for (i in 0 until data.size) out.writeFloat(data[i])
+        for (i in 0 until indices.size) out.writeShort(indices[i].toInt())
+    }
+
+    /** Recupera lo que guardó [write]. Un contenido incoherente lanza [IOException]. */
+    fun read(input: DataInputStream) {
+        val counts = IntArray(input.readInt().also { if (it !in 1..8) throw IOException("$it niveles") }) { input.readInt() }
+        val floats = input.readInt()
+        if (floats <= 0 || floats % STRIDE != 0 || floats / STRIDE >= Short.MAX_VALUE || counts.any { it < 0 || it > 200_000 }) throw IOException("Malla incoherente")
+        val bytes = ByteArray(floats * 4 + counts.sum() * 2)
+        input.readFully(bytes)
+        val buffer = ByteBuffer.wrap(bytes)
+        data.clear()
+        data.ensureCapacity(floats)
+        buffer.asFloatBuffer().get(data.items, 0, floats)
+        data.size = floats
+        buffer.position(floats * 4)
+        val total = counts.sum()
+        indices.clear()
+        indices.ensureCapacity(total)
+        buffer.asShortBuffer().get(indices.items, 0, total)
+        indices.size = total
+        for (i in 0 until total) if (indices[i] !in 0 until floats / STRIDE) throw IOException("Índice fuera de la malla")
+        var offset = 0
+        levels = counts.map { IndexRange(offset, it).also { range -> offset += range.count } }
+    }
+
+    /** Sube a la GPU lo que dejó [finish]. Solo en el hilo GL. */
+    fun upload(): Mesh {
+        check(levels.isNotEmpty()) { "Falta reducir la malla" }
         return Mesh(
-            true, count, fine.size + coarse.size,
+            true, data.size / STRIDE, indices.size,
             VertexAttribute.Position(), VertexAttribute.Normal(), VertexAttribute.TexCoords(0),
             VertexAttribute.BoneWeight(0), VertexAttribute.BoneWeight(1)
         ).apply {
             setVertices(data.items, 0, data.size)
-            fine.addAll(coarse)
-            setIndices(fine.items, 0, fine.size)
-            fine.size -= coarse.size
+            setIndices(indices.items, 0, indices.size)
         }
     }
 

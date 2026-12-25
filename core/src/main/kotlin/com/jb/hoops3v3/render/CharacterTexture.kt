@@ -75,8 +75,8 @@ object CharacterAtlas {
         return if (u < 0.5f) -t / 2f else t / 2f
     }
 
-    fun paint(look: StreetLook, number: Int): Pixmap =
-        PixelPainter.paint(SIZE, SIZE, Pixmap.Format.RGBA8888) { CharacterPainter(look, number) }
+    fun paint(look: StreetLook, number: Int, side: Int = SIZE): Pixmap =
+        PixelPainter.paint(side, side, Pixmap.Format.RGBA8888) { CharacterPainter(look, number) }
 }
 
 /**

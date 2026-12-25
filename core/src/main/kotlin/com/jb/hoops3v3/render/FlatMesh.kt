@@ -2,14 +2,17 @@ package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
-import com.badlogic.gdx.graphics.VertexAttributes.Usage
+import com.badlogic.gdx.graphics.Mesh
+import com.badlogic.gdx.graphics.VertexAttribute
 import com.badlogic.gdx.graphics.g3d.Material
-import com.badlogic.gdx.graphics.g3d.Model
-import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
-import com.badlogic.gdx.graphics.g3d.utils.MeshPartBuilder
-import com.badlogic.gdx.graphics.g3d.utils.ModelBuilder
+import com.badlogic.gdx.graphics.g3d.Renderable
+import com.badlogic.gdx.graphics.g3d.RenderableProvider
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
+import com.badlogic.gdx.utils.Array as GdxArray
+import com.badlogic.gdx.utils.Disposable
+import com.badlogic.gdx.utils.FloatArray as GdxFloatArray
+import com.badlogic.gdx.utils.Pool
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -21,13 +24,11 @@ import kotlin.math.sqrt
 class Ring(val y: Float, val rx: Float, val rz: Float, val z: Float = 0f, val x: Float = 0f)
 
 /**
- * Geometría con flat shading real: cada triángulo tiene vértices propios
- * y una única normal calculada a partir de su cara. Todos llevan [color] si la malla tiene color por vértice.
+ * Geometría con flat shading real: cada triángulo tiene vértices propios y una única normal calculada a partir de su
+ * cara. Todos llevan [color]; el alfa 1 marca lo que emite luz propia y no recibe sombreado.
  */
-class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
-    private val va = MeshPartBuilder.VertexInfo()
-    private val vb = MeshPartBuilder.VertexInfo()
-    private val vc = MeshPartBuilder.VertexInfo()
+class FlatMesh(private val out: GdxFloatArray, color: Color, glow: Boolean) {
+    private val packed = Color(color.r, color.g, color.b, if (glow) 1f else 0f).toFloatBits()
     private val e1 = Vector3()
     private val e2 = Vector3()
     private val n = Vector3()
@@ -39,7 +40,14 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         n.set(e1).crs(e2)
         if (n.len2() < 1e-14f) return
         n.nor()
-        builder.triangle(va.set(a, n, color, null), vb.set(b, n, color, null), vc.set(c, n, color, null))
+        corner(a)
+        corner(b)
+        corner(c)
+    }
+
+    private fun corner(p: Vector3) {
+        out.addAll(p.x, p.y, p.z)
+        out.addAll(n.x, n.y, n.z, packed)
     }
 
     /** Triángulo cuya normal se orienta alejándose de [inside]. */
@@ -82,8 +90,28 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         }
     }
 
+    /** Caja sin tapas en los extremos, tendida a lo largo de X o de Z. */
+    fun beam(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float) {
+        val inside = Vector3(cx, cy, cz)
+        val alongX = sx >= sz
+        fun at(end: Float, k: Int): Vector3 {
+            val p = if (k == 0 || k == 3) -0.5f else 0.5f
+            val q = if (k < 2) -0.5f else 0.5f
+            return if (alongX) Vector3(cx + end * sx / 2, cy + q * sy, cz + p * sz) else Vector3(cx + p * sx, cy + q * sy, cz + end * sz / 2)
+        }
+        for (k in 0..3) quadOut(at(-1f, k), at(1f, k), at(1f, (k + 1) % 4), at(-1f, (k + 1) % 4), inside)
+    }
+
+    /** Rectángulo vertical que mira a +Z. */
+    fun card(x0: Float, y0: Float, x1: Float, y1: Float, z: Float) {
+        val a = Vector3(x0, y0, z)
+        val c = Vector3(x1, y1, z)
+        tri(a, Vector3(x1, y0, z), c)
+        tri(a, c, Vector3(x0, y1, z))
+    }
+
     /** Prisma ahusado a lo largo de +Y desde [y0], con sección aplastable en Z. */
-    fun prism(y0: Float, y1: Float, r0: Float, r1: Float, sides: Int, depth: Float = 1f, cx: Float = 0f, cz: Float = 0f) {
+    fun prism(y0: Float, y1: Float, r0: Float, r1: Float, sides: Int, depth: Float = 1f, cx: Float = 0f, cz: Float = 0f, caps: Boolean = false) {
         val inside = Vector3(cx, (y0 + y1) / 2, cz)
         val bottom = Array(sides) { ringPoint(it, sides, r0, y0, depth, cx, cz) }
         val top = Array(sides) { ringPoint(it, sides, r1, y1, depth, cx, cz) }
@@ -92,6 +120,7 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         for (i in 0 until sides) {
             val j = (i + 1) % sides
             quadOut(bottom[i], bottom[j], top[j], top[i], inside)
+            if (!caps) continue
             triOut(cb, bottom[i], bottom[j], inside)
             triOut(ct, top[i], top[j], inside)
         }
@@ -115,33 +144,6 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
             val inside = Vector3(cx + cos(mid) * radius, cy, cz + sin(mid) * radius)
             for (j in 0 until sides) quadOut(point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1), inside)
         }
-    }
-
-    /** Icosaedro subdividido, escalable por eje. */
-    fun icosphere(center: Vector3, scale: Vector3, subdivisions: Int) {
-        val p = icosahedron((1f + sqrt(5f)) / 2f)
-        for (f in ICOSAHEDRON.indices step 3) {
-            subdivide(p[ICOSAHEDRON[f]], p[ICOSAHEDRON[f + 1]], p[ICOSAHEDRON[f + 2]], subdivisions, center, scale)
-        }
-    }
-
-    private fun subdivide(a: Vector3, b: Vector3, c: Vector3, depth: Int, center: Vector3, scale: Vector3) {
-        if (depth == 0) {
-            triOut(
-                Vector3(a).scl(scale).add(center),
-                Vector3(b).scl(scale).add(center),
-                Vector3(c).scl(scale).add(center),
-                center
-            )
-            return
-        }
-        val ab = Vector3(a).add(b).nor()
-        val bc = Vector3(b).add(c).nor()
-        val ca = Vector3(c).add(a).nor()
-        subdivide(a, ab, ca, depth - 1, center, scale)
-        subdivide(b, bc, ab, depth - 1, center, scale)
-        subdivide(c, ca, bc, depth - 1, center, scale)
-        subdivide(ab, bc, ca, depth - 1, center, scale)
     }
 
     /**
@@ -173,26 +175,7 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
         }
     }
 
-    /** Casco a lo largo de +Z con sección trapezoidal: z, semiancho abajo, semiancho arriba, y abajo, y arriba y, opcional, centro en x. */
-    fun hull(vararg sections: FloatArray) {
-        fun shift(s: FloatArray) = if (s.size > 5) s[5] else 0f
-        fun corner(s: FloatArray, i: Int) = when (i % 4) {
-            0 -> Vector3(shift(s) - s[1], s[3], s[0])
-            1 -> Vector3(shift(s) + s[1], s[3], s[0])
-            2 -> Vector3(shift(s) + s[2], s[4], s[0])
-            else -> Vector3(shift(s) - s[2], s[4], s[0])
-        }
-        for (k in 0 until sections.size - 1) {
-            val a = sections[k]
-            val b = sections[k + 1]
-            val inside = Vector3((shift(a) + shift(b)) / 2, (a[3] + a[4] + b[3] + b[4]) / 4, (a[0] + b[0]) / 2)
-            for (i in 0..3) quadOut(corner(a, i), corner(a, i + 1), corner(b, i + 1), corner(b, i), inside)
-        }
-        val middle = Vector3(shift(sections[0]), (sections[0][3] + sections[0][4]) / 2, (sections.first()[0] + sections.last()[0]) / 2)
-        for (s in arrayOf(sections.first(), sections.last())) quadOut(corner(s, 0), corner(s, 1), corner(s, 2), corner(s, 3), middle)
-    }
-
-    /** Copa de árbol: icosaedro subdividido con los vértices desplazados de forma reproducible. */
+    /** Copa de árbol: icosaedro con los vértices desplazados de forma reproducible. */
     fun foliage(center: Vector3, radius: Float, seed: Int) {
         val jitter = { p: Vector3 ->
             val n = sin(p.x * 12.9f + p.y * 78.2f + p.z * 37.7f + seed) * 43758.547f
@@ -206,13 +189,7 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
             val a = p[ICOSAHEDRON[f]]
             val b = p[ICOSAHEDRON[f + 1]]
             val c = p[ICOSAHEDRON[f + 2]]
-            val ab = Vector3(a).add(b).nor()
-            val bc = Vector3(b).add(c).nor()
-            val ca = Vector3(c).add(a).nor()
-            face(a, ab, ca)
-            face(b, bc, ab)
-            face(c, ca, bc)
-            face(ab, bc, ca)
+            face(a, b, c)
         }
     }
 
@@ -243,47 +220,75 @@ class FlatMesh(private val builder: MeshPartBuilder, private val color: Color) {
             3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9,
             4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
         )
-
-        /** Sin luz: el color sale directamente por el canal emisivo. */
-        fun emissive(color: Color) =
-            Material(ColorAttribute.createDiffuse(Color.BLACK), ColorAttribute(ColorAttribute.Emissive, color))
     }
 }
 
 /**
- * Construye un [Model] con las piezas iluminadas fundidas en una sola malla con color por vértice:
- * una llamada de dibujo por objeto, sin importar cuántos colores tenga.
+ * Reúne las piezas de color liso de la cancha en secciones: todo se dibuja con una sola llamada y cada sección se
+ * puede ocultar por separado. Se construye fuera del hilo GL.
  */
-class FlatModel(rim: Boolean = false) {
-    /** El alfa del vértice indica al shader si la pieza recibe contorno de luz (personajes). */
-    private val rimAlpha = if (rim) 1f else 0f
+class FlatGeometry {
+    val vertices = GdxFloatArray(4096 * STRIDE)
+    val sections = ArrayList<IndexRange>()
 
-    private val lit = ArrayList<Pair<Color, FlatMesh.() -> Unit>>()
-    private val special = ArrayList<Pair<Material, FlatMesh.() -> Unit>>()
-
-    fun lit(color: Color, draw: FlatMesh.() -> Unit): FlatModel {
-        lit.add(Color(color.r, color.g, color.b, rimAlpha) to draw)
+    fun lit(color: Color, draw: FlatMesh.() -> Unit): FlatGeometry {
+        FlatMesh(vertices, color, false).draw()
         return this
     }
 
-    /** Pieza con material propio (emisivo o translúcido). */
-    fun part(material: Material, draw: FlatMesh.() -> Unit): FlatModel {
-        special.add(material to draw)
+    /** Pieza con luz propia. */
+    fun glow(color: Color, draw: FlatMesh.() -> Unit): FlatGeometry {
+        FlatMesh(vertices, color, true).draw()
         return this
     }
 
-    fun end(): Model {
-        val builder = ModelBuilder()
-        builder.begin()
-        if (lit.isNotEmpty()) {
-            val attributes = (Usage.Position or Usage.Normal or Usage.ColorPacked).toLong()
-            val part = builder.part("lit", GL20.GL_TRIANGLES, attributes, Material(ColorAttribute.createDiffuse(Color.WHITE)))
-            for ((color, draw) in lit) FlatMesh(part, color).draw()
-        }
-        special.forEachIndexed { i, (material, draw) ->
-            val attributes = (Usage.Position or Usage.Normal).toLong()
-            FlatMesh(builder.part("special$i", GL20.GL_TRIANGLES, attributes, material), Color.WHITE).draw()
-        }
-        return builder.end()
+    /** Cierra la sección actual: lo dibujado desde el cierre anterior. */
+    fun section(): FlatGeometry {
+        val start = sections.lastOrNull()?.let { it.offset + it.count } ?: 0
+        sections.add(IndexRange(start, vertices.size / STRIDE - start))
+        return this
     }
+
+    companion object {
+        const val STRIDE = 7
+    }
+}
+
+/** Malla por secciones: solo se reescriben los índices cuando cambia lo que se ve. */
+class SectionMesh(
+    vertices: GdxFloatArray, private val sections: List<IndexRange>, private val material: Material, vararg attributes: VertexAttribute
+) : RenderableProvider, Disposable {
+    private val stride = attributes.sumOf { it.sizeInBytes } / 4
+    private val mesh = Mesh(Mesh.VertexDataType.VertexBufferObject, false, vertices.size / stride, vertices.size / stride, *attributes)
+    private val order = ShortArray(vertices.size / stride)
+    private var visible = -1
+    private var count = 0
+
+    init {
+        check(order.size < Short.MAX_VALUE) { "Malla de ${order.size} vértices" }
+        mesh.setVertices(vertices.items, 0, vertices.size)
+    }
+
+    /** Bit k encendido: la sección k se dibuja. */
+    fun show(mask: Int) {
+        if (mask == visible) return
+        visible = mask
+        count = 0
+        sections.forEachIndexed { k, section ->
+            if (mask and (1 shl k) != 0) for (i in 0 until section.count) order[count++] = (section.offset + i).toShort()
+        }
+        if (count > 0) mesh.setIndices(order, 0, count)
+    }
+
+    override fun getRenderables(renderables: GdxArray<Renderable>, pool: Pool<Renderable>) {
+        if (count == 0) return
+        val r = pool.obtain()
+        r.meshPart.set("cancha", mesh, 0, count, GL20.GL_TRIANGLES)
+        r.worldTransform.idt()
+        r.material = material
+        r.bones = null
+        renderables.add(r)
+    }
+
+    override fun dispose() = mesh.dispose()
 }

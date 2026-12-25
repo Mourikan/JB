@@ -234,6 +234,10 @@ void main() {
     // Las caras que miran abajo se enfrían un punto más: separa volúmenes dentro de la sombra.
     light *= 0.93 + 0.07 * normal.y;
     vec3 color = diffuse.rgb * light;
+    #ifdef colorFlag
+        // Alfa del vértice: piezas con luz propia.
+        color = mix(color, v_color.rgb, v_color.a);
+    #endif
 
     vec3 view = vec3(toEye / range);
     #ifdef lightingFlag

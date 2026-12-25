@@ -94,11 +94,18 @@ abstract class PixelPainter {
  * Textura gestionada cuyo [Pixmap] se conserva: Android puede perder el contexto GL en segundo plano y libGDX la
  * vuelve a subir desde ahí.
  */
-class PaintedTexture(private val pixmap: Pixmap, wrap: TextureWrap, anisotropy: Float) : Disposable {
+class PaintedTexture(private var pixmap: Pixmap, wrap: TextureWrap, anisotropy: Float) : Disposable {
     val texture = Texture(PixmapTextureData(pixmap, pixmap.format, true, false, true)).apply {
         setFilter(TextureFilter.MipMapLinearLinear, TextureFilter.Linear)
         setWrap(wrap, wrap)
         setAnisotropicFilter(anisotropy)
+    }
+
+    /** Cambia la imagen por otra versión de sí misma, normalmente de más resolución. */
+    fun replace(better: Pixmap) {
+        texture.load(PixmapTextureData(better, better.format, true, false, true))
+        pixmap.dispose()
+        pixmap = better
     }
 
     override fun dispose() {
@@ -110,8 +117,8 @@ class PaintedTexture(private val pixmap: Pixmap, wrap: TextureWrap, anisotropy: 
 /** Texturas comunes a todas las canchas. */
 class ProceduralTextures : Disposable {
     private val all = ArrayList<PaintedTexture>()
-    val board = add(512, 256, Pixmap.Format.RGBA8888, TextureWrap.ClampToEdge, 4f) { BoardPainter() }
-    val ball = add(512, 256, Pixmap.Format.RGB888, TextureWrap.Repeat, 4f) { BallPainter() }
+    val board = add(256, 128, Pixmap.Format.RGBA8888, TextureWrap.ClampToEdge, 4f) { BoardPainter() }
+    val ball = add(256, 128, Pixmap.Format.RGB888, TextureWrap.Repeat, 4f) { BallPainter() }
     val chain = add(64, 64, Pixmap.Format.RGBA8888, TextureWrap.Repeat, 8f) { ChainPainter() }
 
     private fun add(
@@ -224,13 +231,20 @@ private object TiledNoise {
     }
 }
 
-/** Imágenes propias de una cancha. Se pintan fuera del hilo GL. */
-class CourtPaint(theme: CourtTheme) {
-    val floor: Pixmap = PixelPainter.paint(FLOOR, FLOOR, Pixmap.Format.RGB888) { FloorPainter(theme) }
-    val mural: Pixmap = PixelPainter.paint(2048, 256, Pixmap.Format.RGB888) { MuralPainter(theme) }
+/** Imágenes propias de una cancha. Se pintan fuera del hilo GL; la versión [draft] sale en una fracción del tiempo. */
+class CourtPaint(theme: CourtTheme, draft: Boolean) {
+    val floor: Pixmap
+    val mural: Pixmap
 
-    private companion object {
-        const val FLOOR = 2048
+    init {
+        val side = if (draft) 512 else 2048
+        floor = PixelPainter.paint(side, side, Pixmap.Format.RGB888) { FloorPainter(theme) }
+        mural = PixelPainter.paint(side, side / 8, Pixmap.Format.RGB888) { MuralPainter(theme) }
+    }
+
+    fun dispose() {
+        floor.dispose()
+        mural.dispose()
     }
 }
 

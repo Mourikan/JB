@@ -22,6 +22,9 @@ class StreetHud(private val ui: UiCanvas) {
         pauseButton(controls)
     }
 
+    /** Solo el marcador, bajo los menús de pausa y resultado. */
+    fun score(session: GameSession, rivalColor: Color) = scoreboard(session, ui.width / 2, rivalColor)
+
     private fun scoreboard(session: GameSession, cx: Float, rivalColor: Color) {
         val match = session.match
         val y = UiCanvas.HEIGHT - 78f
@@ -57,7 +60,8 @@ class StreetHud(private val ui: UiCanvas) {
         for (i in 0 until FoulSystem.LIMIT) {
             val on = i < fouls
             val tint = if (ejected) Palette.BAD else if (on) color else Palette.IVORY
-            ui.circle(x + i * 9f, y, if (on) 3.6f else 2.8f, tint, if (on) 1f else if (mine) 0.55f else 0.24f)
+            val r = if (on) 3.4f else 2.4f
+            ui.rect(x + i * 9f - r, y - r, r * 2f, r * 2f, tint, if (on) 1f else if (mine) 0.55f else 0.24f)
         }
     }
 
@@ -96,66 +100,74 @@ class StreetHud(private val ui: UiCanvas) {
     }
 
     private fun controls(session: GameSession, c: TouchControls) {
+        val k = c.size
         if (c.stickActive) {
-            ui.circle(c.stickOrigin.x, c.stickOrigin.y, TouchControls.STICK_RADIUS, Palette.INK, 0.18f)
-            ui.ring(c.stickOrigin.x, c.stickOrigin.y, TouchControls.STICK_RADIUS, 3f, Palette.IVORY, 0.5f)
-            ui.circle(c.stickKnob.x, c.stickKnob.y, 38f, Palette.IVORY, 0.75f)
+            ui.circle(c.stickOrigin.x, c.stickOrigin.y, c.stickRadius, Palette.INK, 0.20f)
+            ui.ring(c.stickOrigin.x, c.stickOrigin.y, c.stickRadius, 4f * k, Palette.IVORY, 0.6f)
+            ui.circle(c.stickKnob.x, c.stickKnob.y, 40f * k, Palette.IVORY, 0.85f)
         } else {
-            val x = ui.insetLeft + 181f
-            ui.ring(x, 165f, TouchControls.STICK_RADIUS, 3f, Palette.IVORY, 0.22f)
-            ui.circle(x, 165f, 34f, Palette.IVORY, 0.20f)
+            ui.circle(c.stickHome.x, c.stickHome.y, c.stickRadius, Palette.INK, 0.16f)
+            ui.ring(c.stickHome.x, c.stickHome.y, c.stickRadius, 3f * k, Palette.IVORY, 0.32f)
+            ui.circle(c.stickHome.x, c.stickHome.y, 36f * k, Palette.IVORY, 0.32f)
         }
 
         val me = session.controlled ?: return
         val attacking = session.hasBall(me)
-        val primary = when {
-            !attacking -> when {
-                session.aerial.lob != null && session.aerial.selfOopWindow && me.hoopDistance < 4f -> "CLAVADA"
-                session.hustle.available(me) -> "PLANCHA"
-                session.fouls.victimFor(me) != null -> "BLOQUEO"
-                else -> "SALTO"
-            }
-            else -> when (session.shotKind(me)) {
+        val busy = me.recovery > 0f || me.prone
+        // La acción concreta que saldrá del botón principal va en pequeño bajo su nombre.
+        val detail = when {
+            attacking -> when (session.shotKind(me)) {
                 Move.DUNK -> "CLAVADA"
                 Move.LAYUP -> "DEJADA"
                 Move.HOOK -> "GANCHO"
-                else -> "TIRO"
+                else -> "SUSPENSIÓN"
             }
+            session.aerial.lob != null && session.aerial.selfOopWindow && me.hoopDistance < 4f -> "CLAVADA"
+            session.hustle.available(me) -> "PLANCHA"
+            session.fouls.victimFor(me) != null -> "MANTÉN: FALTA"
+            else -> "TAPÓN"
         }
-        val teammateBall = session.handler.owner.let { it != null && it !== me && it.team == 0 }
-        val busy = me.recovery > 0f || me.prone
-        button(c.primaryCenter, TouchControls.PRIMARY_RADIUS, primary, 27f, Palette.CORAL, Palette.IVORY, c.primaryPressed, busy)
+        button(c.primaryCenter, c.primaryRadius, if (attacking) "TIRO" else "SALTO", detail, 34f * k, Palette.CORAL, Palette.IVORY, c.primaryPressed, busy)
         // Barrido que avisa de que mantener pulsado será falta dura.
         if (me.guardPress >= 0f) {
             ui.ring(
-                c.primaryCenter.x, c.primaryCenter.y, TouchControls.PRIMARY_RADIUS + 14f, 7f, Palette.BAD, 1f, 0.25f,
+                c.primaryCenter.x, c.primaryCenter.y, c.primaryRadius + 15f * k, 8f * k, Palette.BAD, 1f, 0.25f,
                 (me.guardPress / FoulSystem.HOLD_TIME).coerceIn(0.02f, 1f)
             )
         }
-        val small = TouchControls.SECONDARY_RADIUS
-        button(c.secondaryCenter, small, if (attacking) "FINTA" else "ROBO", 20f, Palette.INK, Palette.IVORY, c.secondaryPressed, busy)
-        button(c.bodyCenter, small, if (attacking) "CUERPO" else "MARCA", 19f, Palette.INK, Palette.IVORY, c.bodyPressed, false)
-        val passLabel = if (attacking) "PASE" else if (teammateBall) "PIDE" else "CAMBIO"
-        button(c.passCenter, small, passLabel, 20f, Palette.SUN_YELLOW, Palette.INK, c.passPressed, false)
-        if (session.aerial.canLob(me)) {
-            button(c.boardCenter, small, "TABLERO", 18f, Palette.IVORY, Palette.INK, false, false)
-        }
+        val small = c.secondaryRadius
+        val mateHasIt = session.handler.owner.let { it != null && it !== me && it.team == 0 }
+        button(c.secondaryCenter, small, if (attacking) "FINTA" else "ROBO", "", 23f * k, Palette.INK, Palette.IVORY, c.secondaryPressed, busy)
+        button(c.bodyCenter, small, if (attacking) "CUERPO" else "MARCA", "", 22f * k, Palette.INK, Palette.IVORY, c.bodyPressed, false)
+        val pass = if (attacking) "PASE" else if (mateHasIt) "PIDE" else "CAMBIO"
+        button(c.passCenter, small, pass, "", 23f * k, Palette.SUN_YELLOW, Palette.INK, c.passPressed, false)
+        if (attacking) button(c.boardCenter, small, "TABLERO", "", 21f * k, Palette.IVORY, Palette.INK, c.boardPressed, !session.aerial.canLob(me))
     }
 
-    private fun button(at: Vector2, radius: Float, label: String, size: Float, base: Color, ink: Color, pressed: Boolean, disabled: Boolean) {
-        val r = if (pressed) radius * 0.94f else radius
-        val alpha = if (disabled) 0.30f else if (pressed) 0.95f else if (base === Palette.INK) 0.50f else 0.82f
-        ui.circle(at.x, at.y, r, base, alpha)
-        ui.ring(at.x, at.y, r + 5f, 3f, Palette.IVORY, if (pressed) 1f else 0.65f)
-        ui.text(label, at.x, at.y, size, ink, if (disabled) 0.5f else 1f, Align.CENTER, maxWidth = radius * 1.72f)
+    /** Pulsado: se hunde, se aclara y suelta un halo que no tapa el dedo. */
+    private fun button(
+        at: Vector2, radius: Float, label: String, detail: String, size: Float, base: Color, ink: Color, pressed: Boolean, disabled: Boolean
+    ) {
+        val r = if (pressed) radius * 0.92f else radius
+        val alpha = if (disabled) 0.26f else if (pressed) 1f else if (base === Palette.INK) 0.50f else 0.80f
+        if (pressed) ui.ring(at.x, at.y, radius * 1.24f, radius * 0.14f, Palette.IVORY, 0.55f)
+        ui.circle(at.x, at.y, r, if (pressed) pressedInk.set(base).lerp(Color.WHITE, 0.28f) else base, alpha)
+        ui.ring(at.x, at.y, r + 4f, 4f, Palette.IVORY, if (pressed) 1f else if (disabled) 0.30f else 0.70f)
+        val shown = if (disabled) 0.5f else 1f
+        val lift = if (detail.isEmpty()) 0f else radius * 0.12f
+        ui.text(label, at.x, at.y + lift, size, ink, shown, Align.CENTER, maxWidth = radius * 1.68f)
+        if (detail.isNotEmpty()) ui.text(detail, at.x, at.y - radius * 0.36f, size * 0.5f, ink, 0.9f * shown, Align.CENTER, maxWidth = radius * 1.4f)
     }
+
+    private val pressedInk = Color()
 
     private fun pauseButton(c: TouchControls) {
         val x = c.pauseCenter.x
         val y = c.pauseCenter.y
-        ui.circle(x, y, TouchControls.PAUSE_RADIUS, Palette.INK, 0.42f)
-        ui.ring(x, y, TouchControls.PAUSE_RADIUS, 2f, Palette.IVORY, 0.35f)
-        for (side in -1..1 step 2) ui.panel(x + side * 7f - 3.5f, y - 10f, 7f, 20f, 3f, Palette.IVORY, 0.95f)
+        val k = c.size
+        ui.circle(x, y, c.pauseRadius, Palette.INK, 0.50f)
+        ui.ring(x, y, c.pauseRadius, 2.5f, Palette.IVORY, 0.45f)
+        for (side in -1..1 step 2) ui.rect(x + (side * 7.5f - 3.5f) * k, y - 11f * k, 7f * k, 22f * k, Palette.IVORY, 0.95f)
     }
 
     private companion object {

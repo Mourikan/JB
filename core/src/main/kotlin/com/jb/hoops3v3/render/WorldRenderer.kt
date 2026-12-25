@@ -2,17 +2,20 @@ package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.GL20
-import com.badlogic.gdx.graphics.Pixmap
 import com.badlogic.gdx.graphics.g3d.Environment
 import com.badlogic.gdx.graphics.g3d.ModelBatch
 import com.badlogic.gdx.graphics.g3d.ModelInstance
 import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
-import com.badlogic.gdx.graphics.g3d.environment.DirectionalShadowLight
 import com.badlogic.gdx.graphics.g3d.shaders.DepthShader
 import com.badlogic.gdx.graphics.g3d.utils.DepthShaderProvider
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.gameplay.GameSession
+import java.util.Collections
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.concurrent.thread
 
 /**
@@ -30,29 +33,30 @@ class WorldRenderer : Disposable {
         numBoneWeights = 2
     }))
     private val outline = CelOutlineRenderer()
-    private val overlay = OverlayRenderer()
-    private val vfx = VfxRenderer()
+    private val glaze = GlazeBatch()
+    private val overlay = OverlayRenderer(glaze)
+    private val vfx = VfxRenderer(glaze)
     private val watcher = GameWatcher()
     private val ballModel = BallModel.build(textures.ball)
     private val ball = ModelInstance(ballModel)
 
     private var court: CourtEnvironmentRenderer? = null
-    private var home = emptyList<StylizedCharacter>()
-    private var rivals = emptyList<StylizedCharacter>()
+
+    /** Los tres locales y los tres rivales, y para qué cancha se vistió cada rival. Se montan según van llegando. */
+    private val cast = arrayOfNulls<StylizedCharacter>(GameSession.TEAM * 2)
+    private val dressed = arrayOfNulls<CourtTheme>(GameSession.TEAM * 2)
+    @Volatile
     private var requested: CourtTheme? = null
 
-    /** Resultado del hilo pintor: imágenes listas para subir a la GPU. */
-    private class Painted(val theme: CourtTheme, val court: CourtPaint, val home: List<Pixmap>, val rivals: List<Pixmap>) {
-        fun dispose() {
-            court.floor.dispose()
-            court.mural.dispose()
-            home.forEach { it.dispose() }
-            rivals.forEach { it.dispose() }
-        }
-    }
+    /** Locales ya encargados: se pintan una sola vez y sirven en todas las canchas. */
+    private val hired: MutableSet<Int> = Collections.synchronizedSet(HashSet())
 
-    /** Se escribe y se lee con [painting] tomado. */
-    private var painted: Painted? = null
+    /** Pieza terminada por el hilo pintor. [theme] nulo vale para cualquier cancha. */
+    private class Delivery(val theme: CourtTheme?, val mount: () -> Unit, val discard: () -> Unit)
+
+    /** Se leen y se escriben con [painting] tomado. */
+    private val deliveries = ArrayDeque<Delivery>()
+    private var disposed = false
     private val painting = Any()
 
     @Volatile
@@ -63,7 +67,7 @@ class WorldRenderer : Disposable {
 
     /** Sol bajo que cubre toda la media cancha. */
     @Suppress("DEPRECATION")
-    private val sun = DirectionalShadowLight(SHADOW_SIZE, SHADOW_SIZE, 21f, 21f, 1f, 48f).apply {
+    private val sun = SunShadow(SHADOW_SIZE, 21f, 48f).apply {
         set(Palette.SUN, Vector3(SHADOW_CENTER).sub(SUN_POSITION).nor())
     }
 
@@ -80,48 +84,93 @@ class WorldRenderer : Disposable {
     private var shakesSeen = 0
     private var lastSession: GameSession? = null
 
-    /** Verdadero mientras la cancha pedida no está montada. */
-    val loading: Boolean get() = court == null || court?.theme !== requested
+    /** Verdadero mientras falta la cancha pedida o alguno de los jugadores de [session]. */
+    fun loading(session: GameSession): Boolean {
+        val theme = requested
+        return court?.theme !== theme || session.players.any {
+            it.active && (cast[it.index] == null || (it.index >= GameSession.TEAM && dressed[it.index] !== theme))
+        }
+    }
 
     fun request(theme: CourtTheme) {
         if (requested === theme) return
         synchronized(painting) { requested = theme }
-        val first = home.isEmpty()
-        thread(name = "pintor") {
+        thread(name = "pintor", isDaemon = true) {
             try {
-                val ready = Painted(
-                    theme, CourtPaint(theme),
-                    if (first) StreetLook.HOME.mapIndexed { i, look -> CharacterAtlas.paint(look, HOME_NUMBERS[i]) } else emptyList(),
-                    StreetLook.rivals(theme).mapIndexed { i, look -> CharacterAtlas.paint(look, RIVAL_NUMBERS[i]) }
-                )
-                // Un encargo antiguo que acaba tarde no debe pisar al vigente.
-                synchronized(painting) {
-                    if (theme === requested) {
-                        painted?.dispose()
-                        painted = ready
-                    } else ready.dispose()
-                }
+                paint(theme)
             } catch (t: Throwable) {
                 paintFailure = t
             }
         }
     }
 
-    /** Monta en el hilo GL la última cancha pintada. */
-    private fun install() {
-        paintFailure?.let { throw IllegalStateException("Fallo al pintar la cancha", it) }
-        val ready = synchronized(painting) { painted.also { painted = null } } ?: return
-        val theme = ready.theme
-        if (theme !== requested || theme === court?.theme) {
-            ready.dispose()
-            return
+    /**
+     * Hilo pintor. Primero la cancha provisional y los dos jugadores que salen en el menú, luego el resto de la
+     * plantilla y al final, sin prisa, las imágenes a resolución completa.
+     */
+    private fun paint(theme: CourtTheme) {
+        val crew = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors().coerceIn(2, 6)) { Thread(it, "pincel").apply { isDaemon = true } }
+        val portraits = ConcurrentLinkedQueue<Pair<Int, CharacterPaint>>()
+        try {
+            val jobs = ArrayList<Future<*>>()
+            val scenery = crew.submit(Callable { CourtScenery(theme) })
+            jobs += crew.submit {
+                val draft = CourtPaint(theme, draft = true)
+                val ready = scenery.get()
+                deliver(Delivery(theme, { mount(theme, ready, draft) }, draft::dispose))
+            }
+            for (i in 0 until GameSession.TEAM) for (slot in intArrayOf(i, i + GameSession.TEAM)) {
+                val local = slot < GameSession.TEAM
+                if (local && !hired.add(slot)) continue
+                jobs += crew.submit {
+                    val portrait = if (local) CharacterPaint(StreetLook.HOME[i], HOME_NUMBERS[i]) else CharacterPaint(StreetLook.rivals(theme)[i], RIVAL_NUMBERS[i])
+                    portraits.add(slot to portrait)
+                    deliver(Delivery(if (local) null else theme, { dress(slot, theme, portrait) }, portrait::dispose))
+                }
+            }
+            jobs.forEach { it.get() }
+        } finally {
+            crew.shutdown()
         }
-        if (home.isEmpty()) home = StreetLook.HOME.mapIndexed { i, look -> StylizedCharacter(look, ready.home[i]) }
-        else ready.home.forEach { it.dispose() }
+        Thread.currentThread().priority = Thread.MIN_PRIORITY
+        for ((slot, portrait) in portraits) {
+            val local = slot < GameSession.TEAM
+            if (!local && theme !== requested) continue
+            val image = portrait.refined()
+            deliver(Delivery(if (local) null else theme, { cast[slot]?.refine(image) ?: image.dispose() }, image::dispose))
+        }
+        if (theme !== requested) return
+        val final = CourtPaint(theme, draft = false)
+        deliver(Delivery(theme, { court?.refine(final) ?: final.dispose() }, final::dispose))
+    }
+
+    private fun deliver(delivery: Delivery) {
+        val late = synchronized(painting) {
+            if (!disposed) deliveries.addLast(delivery)
+            disposed
+        }
+        if (late) delivery.discard()
+    }
+
+    /** Monta en el hilo GL lo que ha llegado: todo mientras se carga, una pieza por cuadro mientras se juega. */
+    private fun install(session: GameSession) {
+        paintFailure?.let { throw IllegalStateException("Fallo al pintar la cancha", it) }
+        do {
+            val next = synchronized(painting) { deliveries.removeFirstOrNull() } ?: return
+            // Un encargo antiguo que acaba tarde no debe pisar al vigente.
+            if (next.theme != null && next.theme !== requested) next.discard() else next.mount()
+        } while (loading(session))
+    }
+
+    private fun dress(slot: Int, theme: CourtTheme, portrait: CharacterPaint) {
+        cast[slot]?.dispose()
+        cast[slot] = StylizedCharacter(portrait)
+        dressed[slot] = theme
+    }
+
+    private fun mount(theme: CourtTheme, scenery: CourtScenery, paint: CourtPaint) {
         court?.dispose()
-        rivals.forEach { it.dispose() }
-        court = CourtEnvironmentRenderer(theme, textures, ready.court)
-        rivals = StreetLook.rivals(theme).mapIndexed { i, look -> StylizedCharacter(look, ready.rivals[i]) }
+        court = CourtEnvironmentRenderer(theme, textures, scenery, paint)
         light.shade.set(theme.shade)
         light.middle.set(theme.mid)
         light.lit.set(theme.lit)
@@ -134,9 +183,9 @@ class WorldRenderer : Disposable {
 
     /** [orbiting]: cámara de menú en lugar de la de juego. */
     fun render(dt: Float, session: GameSession, orbiting: Boolean) {
-        install()
+        install(session)
         val scene = court
-        if (scene == null) {
+        if (scene == null || loading(session)) {
             Gdx.gl.glClearColor(Palette.INK.r, Palette.INK.g, Palette.INK.b, 1f)
             Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
             return
@@ -170,7 +219,7 @@ class WorldRenderer : Disposable {
         sun.begin(SHADOW_CENTER, sun.direction)
         shadowBatch.begin(sun.camera)
         scene.renderCasters(shadowBatch)
-        for (p in session.players) if (p.active) shadowBatch.render(model(p.index).caster)
+        for (p in session.players) if (p.active) shadowBatch.render(model(p.index)[Detail.SHADOW])
         shadowBatch.render(ball)
         shadowBatch.end()
         sun.end()
@@ -179,18 +228,25 @@ class WorldRenderer : Disposable {
         sky.render(dt, rig.camera, scene.theme)
 
         outline.begin(rig.camera)
-        for (p in session.players) if (p.active) outline.render(model(p.index))
+        for (p in session.players) if (p.active) outline.render(model(p.index)[Detail.INK])
         outline.render(ball)
         outline.end()
 
         batch.begin(rig.camera)
         scene.renderOpaque(batch, environment)
-        for (p in session.players) if (p.active) batch.render(model(p.index), environment)
+        // Solo el jugador más próximo a la cámara, si está encima, lleva la malla de primer plano.
+        val nearest = session.players.filter { it.active }.minByOrNull { positions[it.index].dst2(rig.camera.position) }
+        for (p in session.players) if (p.active) {
+            val close = p === nearest && positions[p.index].dst2(rig.camera.position) < CLOSE_UP * CLOSE_UP
+            batch.render(model(p.index)[if (close) Detail.CLOSE else Detail.GAME], environment)
+        }
         batch.render(ball, environment)
         batch.end()
 
+        glaze.begin(rig.camera, depth = true)
         overlay.render(rig.camera, session, scene.theme, positions, drawnBall)
         vfx.render(rig.camera, scene.theme, drawnBall)
+        glaze.end()
 
         // El vidrio va al final para que red y balón se vean a través de él.
         batch.begin(rig.camera)
@@ -200,25 +256,32 @@ class WorldRenderer : Disposable {
         if (!orbiting) overlay.renderShotBar(rig.camera, session, positions)
     }
 
-    private fun model(index: Int) = if (index < GameSession.TEAM) home[index] else rivals[index - GameSession.TEAM]
+    private fun model(index: Int) = checkNotNull(cast[index]) { "Falta el jugador $index" }
+
+    /** Tras volver de segundo plano: rehace el mapa de sombras si Android destruyó el contexto GL. */
+    fun revive() = sun.revive()
 
     override fun dispose() {
+        synchronized(painting) {
+            disposed = true
+            deliveries.forEach { it.discard() }
+            deliveries.clear()
+        }
         sky.dispose()
         batch.dispose()
         shadowBatch.dispose()
         sun.dispose()
-        overlay.dispose()
+        glaze.dispose()
         outline.dispose()
-        vfx.dispose()
         court?.dispose()
-        home.forEach { it.dispose() }
-        rivals.forEach { it.dispose() }
+        cast.forEach { it?.dispose() }
         ballModel.dispose()
         textures.dispose()
     }
 
     private companion object {
-        const val SHADOW_SIZE = 2048
+        const val SHADOW_SIZE = 1024
+        const val CLOSE_UP = 5f
         val HOME_NUMBERS = intArrayOf(23, 7, 34)
         val RIVAL_NUMBERS = intArrayOf(10, 3, 91)
         val SUN_POSITION = Vector3(12f, 16f, 10f)

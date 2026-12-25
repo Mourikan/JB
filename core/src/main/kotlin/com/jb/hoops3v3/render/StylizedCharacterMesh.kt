@@ -30,38 +30,45 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
 
+/** Retrato de un jugador preparado fuera del hilo GL: cuerpo esculpido y textura pintada. */
+class CharacterPaint(val look: StreetLook, private val number: Int) {
+    val shape = BodyLibrary.shape(look)
+    val bind = Skeleton18(shape).also { it.bindPose() }
+    val body = BodyLibrary.load(look, bind)
+    val texture: Pixmap = CharacterAtlas.paint(look, number, CharacterAtlas.SIZE / 2)
+
+    /** La textura a resolución completa, para sustituir a la provisional. */
+    fun refined(): Pixmap = CharacterAtlas.paint(look, number)
+
+    fun dispose() = texture.dispose()
+}
+
+/** Nivel de detalle de un personaje, en el orden en que [StylizedCharacterMesh] los genera. */
+enum class Detail(val triangles: Int) { CLOSE(1500), GAME(900), INK(360), SHADOW(170) }
+
 /** Personaje completo: una sola malla continua deformada por el esqueleto y los mechones colgantes. */
-class StylizedCharacter(private val look: StreetLook, paint: Pixmap) : RenderableProvider, Disposable {
-    private val shape = if (look.gender == Gender.FEMALE) BodyShape(0.178f, 0.096f) else BodyShape(0.216f, 0.100f)
-    val animation = AnimationController(shape)
-    private val chains = StylizedCharacterMesh.chains(look)
-    private val texture = PaintedTexture(paint, Texture.TextureWrap.ClampToEdge, 4f)
-    private val body: Mesh
-    private val fineCount: Int
-    private val inverseBind: Array<Matrix4>
+class StylizedCharacter(paint: CharacterPaint) : Disposable {
+    val animation = AnimationController(paint.shape)
+    private val chains = StylizedCharacterMesh.chains(paint.look)
+    private val texture = PaintedTexture(paint.texture, Texture.TextureWrap.ClampToEdge, 2f)
+    private val levels = paint.body.levels
+    private val body: Mesh = paint.body.upload()
     private val headFrame = Matrix4()
     private val skin = Array(BONES) { Matrix4() }
     private val material = Material(TextureAttribute.createDiffuse(texture.texture), FloatAttribute.createShininess(1f))
-
-    init {
-        val bind = Skeleton18(shape)
-        bind.bindPose()
-        val sculpt = StylizedCharacterMesh(look, shape, bind)
-        body = sculpt.build()
-        fineCount = sculpt.fineCount
-        inverseBind = Array(BONES) { i ->
-            if (i < BODY_BONES) Matrix4(bind.world[i]).inv().let { inv ->
-                // Proporción de cómic: cabeza, manos y zapatillas algo mayores que en la realidad.
-                when (Bone.entries[i]) {
-                    Bone.HEAD -> Matrix4().setToScaling(HEAD_SCALE, HEAD_SCALE, HEAD_SCALE).mul(inv)
-                    Bone.L_HAND, Bone.R_HAND -> Matrix4().setToScaling(1.10f, 1.10f, 1.10f).mul(inv)
-                    Bone.L_FOOT, Bone.R_FOOT -> Matrix4().setToScaling(1.16f, 1f, 1.14f).mul(inv)
-                    else -> inv
-                }
+    private val inverseBind = Array(BONES) { i ->
+        if (i < BODY_BONES) Matrix4(paint.bind.world[i]).inv().let { inv ->
+            // Proporción de cómic: cabeza, manos y zapatillas algo mayores que en la realidad.
+            when (Bone.entries[i]) {
+                Bone.HEAD -> Matrix4().setToScaling(HEAD_SCALE, HEAD_SCALE, HEAD_SCALE).mul(inv)
+                Bone.L_HAND, Bone.R_HAND -> Matrix4().setToScaling(1.10f, 1.10f, 1.10f).mul(inv)
+                Bone.L_FOOT, Bone.R_FOOT -> Matrix4().setToScaling(1.16f, 1f, 1.14f).mul(inv)
+                else -> inv
             }
-            else Matrix4().setToTranslation(0f, -StylizedCharacterMesh.LINK * ((i - BODY_BONES) % HairChain.SEGMENTS), 0f)
         }
+        else Matrix4().setToTranslation(0f, -StylizedCharacterMesh.LINK * ((i - BODY_BONES) % HairChain.SEGMENTS), 0f)
     }
+    private val providers = Detail.entries.map { detail -> RenderableProvider { renderables, pool -> emit(renderables, pool, levels[detail.ordinal]) } }
 
     /** Desfase del balón dibujado respecto al simulado (carga del mate). */
     val ballOffset: Vector3 get() = animation.ballOffset
@@ -80,14 +87,14 @@ class StylizedCharacter(private val look: StreetLook, paint: Pixmap) : Renderabl
         }
     }
 
-    /** Silueta ligera para el mapa de sombras. */
-    val caster = RenderableProvider { renderables, pool -> emit(renderables, pool, fineCount, body.numIndices - fineCount) }
+    fun refine(paint: Pixmap) = texture.replace(paint)
 
-    override fun getRenderables(renderables: GdxArray<Renderable>, pool: Pool<Renderable>) = emit(renderables, pool, 0, fineCount)
+    /** Lo que se entrega al lote de dibujo para el nivel [detail]. */
+    operator fun get(detail: Detail): RenderableProvider = providers[detail.ordinal]
 
-    private fun emit(renderables: GdxArray<Renderable>, pool: Pool<Renderable>, offset: Int, count: Int) {
+    private fun emit(renderables: GdxArray<Renderable>, pool: Pool<Renderable>, range: IndexRange) {
         val r = pool.obtain()
-        r.meshPart.set("cuerpo", body, offset, count, GL20.GL_TRIANGLES)
+        r.meshPart.set("cuerpo", body, range.offset, range.count, GL20.GL_TRIANGLES)
         animation.skeleton.root.getTranslation(r.meshPart.center)
         r.worldTransform.idt()
         r.material = material
@@ -108,12 +115,11 @@ class StylizedCharacter(private val look: StreetLook, paint: Pixmap) : Renderabl
 }
 
 /**
- * Esculpe el cuerpo en la postura de referencia: miembros de doce lados con músculo, esferas en las articulaciones,
+ * Esculpe el cuerpo en la postura de referencia: miembros cónicos con músculo y normales suaves,
  * cabeza modelada, pelo por capas, ropa holgada y zapatillas.
  */
 class StylizedCharacterMesh(private val look: StreetLook, private val shape: BodyShape, bind: Skeleton18) {
     private val out = SkinnedMeshBuilder()
-    val fineCount: Int get() = out.fineCount
     private val female = look.gender == Gender.FEMALE
     private val hips = bind.joint(Bone.PELVIS, Vector3()).y
     private val headY = hips + BodyShape.HEAD_Y
@@ -121,18 +127,24 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
     private val thigh = Array(2) { bind.joint(Bone.THIGHS[it], Vector3()) }
     private val tmp = Vector3()
 
-    fun build(): Mesh {
+    fun sculpt(): SkinnedMeshBuilder {
+        out.importance = 1f
         torso()
         waist()
         for (side in 0..1) {
+            out.importance = 1f
             arm(side)
-            hand(side)
             leg(side)
+            out.importance = 0.6f
+            hand(side)
             shoe(side)
         }
+        out.importance = 3f
         head()
+        out.importance = 1.6f
         hair()
-        return out.build()
+        out.finish(*IntArray(Detail.entries.size) { Detail.entries[it].triangles })
+        return out
     }
 
     private fun at(x: Float, y: Float, z: Float) = Vector3(x, y, z)
@@ -200,7 +212,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             rings.add(section(y))
             y += if (y < 0.42f) 0.042f else 0.022f
         }
-        out.loft(CharacterAtlas.TORSO, 20, rings)
+        out.loft(CharacterAtlas.TORSO, 12, rings)
         if (look.top == Top.HOODIE) hood() else collar()
     }
 
@@ -208,7 +220,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
     private fun hood() {
         val c = CharacterAtlas
         ringAround(0.492f, 0.088f, 0.027f, 0.030f, c.ACCENT, 0.022f)
-        out.ellipsoid(at(0f, hips + 0.425f, -0.122f), at(0.112f, 0.092f, 0.052f), Bone.CHEST.ordinal, 12, 8, solid(c.MAIN))
+        out.ellipsoid(at(0f, hips + 0.425f, -0.122f), at(0.112f, 0.092f, 0.052f), Bone.CHEST.ordinal, 8, 4, solid(c.MAIN))
         for (s in -1..1 step 2) strand(
             listOf(at(s * 0.036f, hips + 0.470f, 0.108f), at(s * 0.040f, hips + 0.415f, 0.137f), at(s * 0.042f, hips + 0.340f, 0.166f)),
             floatArrayOf(0.005f, 0.005f, 0.007f), Bone.CHEST.ordinal, c.IVORY
@@ -225,8 +237,8 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
         val u = CharacterAtlas.solidU(color)
         val v = CharacterAtlas.solidV(color)
         out.piece()
-        val sides = 16
-        val around = 7
+        val sides = 10
+        val around = 4
         val inside = Vector3()
         fun center(i: Int, to: Vector3): Vector3 {
             val a = MathUtils.PI2 * i / sides
@@ -252,7 +264,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
     private fun waist() {
         val loose = if (look.bottom == Bottom.SHORTS) 0.012f else 0.007f
         val wide = if (female) 1.03f else 1f
-        out.loft(CharacterAtlas.HIPS, 20, listOf(0.085f, 0.075f, 0.035f, 0.0f, -0.04f, -0.08f, -0.115f, -0.135f, -0.150f, -0.165f).mapIndexed { i, y ->
+        out.loft(CharacterAtlas.HIPS, 12, listOf(0.085f, 0.075f, 0.035f, 0.0f, -0.04f, -0.08f, -0.115f, -0.135f, -0.150f, -0.165f).mapIndexed { i, y ->
             val w = curve(y, -0.165f, 0.010f, -0.150f, 0.150f, -0.115f, 0.194f, -0.06f, 0.190f, 0.0f, 0.168f, 0.085f, if (female) 0.128f else 0.154f) * wide + loose
             val d = curve(y, -0.165f, 0.010f, -0.150f, 0.085f, -0.115f, 0.117f, -0.05f, 0.120f, 0.02f, 0.108f, 0.085f, 0.098f) + loose
             val shrink = if (i == 0) 0.025f else 0f
@@ -273,7 +285,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             0.27f, 0.044f, 0.32f, 0.043f, 0.385f, 0.048f, 0.45f, 0.042f, 0.54f, 0.031f, 0.60f, 0.0285f, 0.64f, 0.028f
         )
         val stops = floatArrayOf(-0.046f, -0.041f, -0.026f, -0.005f, 0.022f, 0.055f, 0.09f, 0.13f, 0.17f, 0.21f, 0.25f, 0.28f, 0.30f, 0.32f, 0.34f, 0.36f, 0.39f, 0.43f, 0.48f, 0.53f, 0.58f, 0.605f, 0.63f)
-        out.loft(CharacterAtlas.ARM, 12, stops.map { s ->
+        out.loft(CharacterAtlas.ARM, 6, stops.map { s ->
             val r = radius(s)
             // Bíceps delante, tríceps detrás.
             val biceps = 0.006f * k * exp(-((s - 0.18f) / 0.06f).let { it * it })
@@ -282,18 +294,14 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             if (s < 0.50f) Section(center, r, r + biceps, r + biceps * 0.7f, length, upper, fore, smooth(0.265f, 0.375f, s))
             else Section(center, r * 1.08f, r * 0.92f, r * 0.92f, length, fore, hand, smooth(0.575f, 0.635f, s))
         })
-        joint(at(o.x, o.y - BodyShape.UPPER_ARM, o.z), 0.0435f * k, fore, CharacterAtlas.ARM, (0.32f - CharacterAtlas.ARM_START) / CharacterAtlas.ARM_SPAN)
         if (look.top == Top.TEE) sleeve(o, upper, k)
     }
 
     /** Rótula interior: rellena el pliegue cuando la articulación se dobla. */
-    private fun joint(center: Vector3, r: Float, bone: Int, region: AtlasRegion, length: Float) =
-        out.ellipsoid(center, at(r, r, r), bone, 12, 8) { a, _ -> region.u(a, length) to region.v(a, length) }
-
     /** Manga ancha hasta medio brazo con el borde vuelto. */
     private fun sleeve(o: Vector3, bone: Int, k: Float) {
         val stops = floatArrayOf(-0.058f, -0.052f, -0.034f, -0.005f, 0.04f, 0.09f, 0.14f, 0.185f, 0.187f, 0.165f)
-        out.loft(CharacterAtlas.SLEEVE, 14, stops.mapIndexed { i, s ->
+        out.loft(CharacterAtlas.SLEEVE, 8, stops.mapIndexed { i, s ->
             val r = curve(s, -0.058f, 0.002f, -0.052f, 0.027f, -0.034f, 0.052f, 0.004f, 0.072f, 0.06f, 0.081f, 0.187f, 0.090f) * (0.35f + 0.65f * k) - if (i == 9) 0.030f else if (i == 8) 0.006f else 0f
             Section(at(o.x, o.y - s, o.z), r, r, r, (s + 0.076f) / 0.263f, bone)
         })
@@ -307,27 +315,26 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
         val wrist = o.y - BodyShape.UPPER_ARM - BodyShape.FOREARM
         val inner = if (side == 0) -1f else 1f
         val rows = arrayOf(floatArrayOf(-0.012f, 0.024f, 0.020f), floatArrayOf(0.02f, 0.030f, 0.020f), floatArrayOf(0.05f, 0.040f, 0.019f), floatArrayOf(0.082f, 0.043f, 0.017f), floatArrayOf(0.100f, 0.038f, 0.013f), floatArrayOf(0.106f, 0.010f, 0.004f))
-        out.loft(CharacterAtlas.HAND, 12, rows.map { (s, w, d) ->
+        out.loft(CharacterAtlas.HAND, 8, rows.map { (s, w, d) ->
             Section(at(o.x, wrist - s * k, o.z - 0.004f * smooth(0.02f, 0.1f, s)), w * k, d * k, d * k, MathUtils.clamp(s / 0.2f, 0f, 1f), bone, bone, 0f, 2.4f)
         })
-        val lengths = floatArrayOf(0.070f, 0.080f, 0.076f, 0.060f)
-        for (i in 0..3) {
-            // El índice queda del lado del pulgar.
-            val x = inner * (0.031f - i * 0.0205f) * k
-            val l = lengths[i] * k
-            finger(at(o.x + x, wrist - 0.092f * k, o.z - 0.003f), at(x * 0.25f, -1f, -0.10f), at(x * 0.1f, -1f, -0.62f), l, 0.0108f * k, bone)
+        // Dedos juntos en dos pares: de lejos se leen igual y cuestan la mitad.
+        for (i in 0..1) {
+            val x = inner * (0.0205f - i * 0.041f) * k
+            val l = (0.080f - i * 0.010f) * k
+            finger(at(o.x + x, wrist - 0.092f * k, o.z - 0.003f), at(x * 0.25f, -1f, -0.10f), at(x * 0.1f, -1f, -0.62f), l, 0.0135f * k, bone, 1.45f)
         }
         finger(at(o.x + inner * 0.028f * k, wrist - 0.028f * k, o.z - 0.004f), at(inner * 0.85f, -0.75f, -0.18f), at(inner * 0.30f, -1f, -0.30f), 0.068f * k, 0.0128f * k, bone)
     }
 
-    private fun finger(from: Vector3, first: Vector3, second: Vector3, length: Float, r: Float, bone: Int) {
+    private fun finger(from: Vector3, first: Vector3, second: Vector3, length: Float, r: Float, bone: Int, wide: Float = 1f) {
         first.nor()
         second.nor()
         val knuckle = Vector3(from).mulAdd(first, length * 0.52f)
         val tip = Vector3(knuckle).mulAdd(second, length * 0.48f)
         val points = listOf(Vector3(from).mulAdd(first, -0.012f), from, knuckle, Vector3(knuckle).lerp(tip, 0.72f), tip)
         val radii = floatArrayOf(r * 0.8f, r, r * 0.96f, r * 0.82f, r * 0.10f)
-        out.loft(CharacterAtlas.HAND, 7, points.mapIndexed { i, p -> Section(p, radii[i], radii[i], radii[i], 0.5f + 0.125f * i, bone) })
+        out.loft(CharacterAtlas.HAND, 4, points.mapIndexed { i, p -> Section(p, radii[i] * wide, radii[i], radii[i], 0.5f + 0.125f * i, bone) })
     }
 
     private fun leg(side: Int) {
@@ -348,7 +355,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             -0.075f, -0.066f, -0.04f, 0.0f, 0.05f, 0.12f, 0.20f, 0.28f, 0.35f, 0.40f, 0.43f, 0.46f, 0.49f, 0.52f, 0.56f, 0.62f, 0.68f, 0.74f,
             0.79f, 0.815f, 0.832f, 0.842f, 0.872f, 0.90f, 0.93f
         )
-        out.loft(CharacterAtlas.LEG, 12, stops.map { s ->
+        out.loft(CharacterAtlas.LEG, 8, stops.map { s ->
             val r = radius(s)
             val calf = (if (joggers) 0.004f else 0.014f) * k * exp(-((s - 0.60f) / 0.085f).let { it * it })
             val quad = 0.010f * k * exp(-((s - 0.18f) / 0.12f).let { it * it })
@@ -359,7 +366,6 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             else if (s < 0.70f) Section(center, r, r + quad + cap, r + calf + quad * 0.5f, length, upper, shin, smooth(0.395f, 0.525f, s))
             else Section(center, r, r, r + calf, length, shin, foot, smooth(0.88f, 0.94f, s))
         })
-        joint(at(o.x, o.y - BodyShape.THIGH, o.z), (if (joggers) 0.070f else 0.0555f) * k, shin, CharacterAtlas.LEG, (0.46f - CharacterAtlas.LEG_START) / CharacterAtlas.LEG_SPAN)
         if (!joggers) shorts(o, upper, side)
     }
 
@@ -367,7 +373,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
     private fun shorts(o: Vector3, bone: Int, side: Int) {
         val out0 = if (side == 0) 1f else -1f
         val stops = floatArrayOf(-0.088f, -0.080f, -0.055f, -0.015f, 0.04f, 0.10f, 0.17f, 0.24f, 0.31f, 0.375f, 0.385f, 0.370f, 0.33f)
-        this.out.loft(CharacterAtlas.SHORT, 16, stops.mapIndexed { i, s ->
+        this.out.loft(CharacterAtlas.SHORT, 10, stops.mapIndexed { i, s ->
             val r = curve(s, -0.088f, 0.004f, -0.080f, 0.044f, -0.055f, 0.080f, 0.0f, 0.103f, 0.08f, 0.109f, 0.24f, 0.114f, 0.385f, 0.121f) -
                 when (i) {
                     10 -> 0.003f
@@ -394,20 +400,20 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             floatArrayOf(0.065f, 0.0490f, -0.077f, 0.010f), floatArrayOf(0.100f, 0.0520f, -0.077f, -0.010f), floatArrayOf(0.135f, 0.0525f, -0.077f, -0.024f),
             floatArrayOf(0.165f, 0.0470f, -0.075f, -0.032f), floatArrayOf(0.187f, 0.0330f, -0.071f, -0.040f), floatArrayOf(0.198f, 0.0060f, -0.062f, -0.052f)
         )
-        out.loft(CharacterAtlas.SHOE, 14, rows.map { (z, w, low, high) ->
+        out.loft(CharacterAtlas.SHOE, 8, rows.map { (z, w, low, high) ->
             val mid = low * 0.55f + high * 0.45f
             Section(at(o.x, y + mid, o.z + z * k), w * k, mid - low, high - mid, (z - heel) / (toe - heel), bone, bone, 0f, 2.35f)
         }, Vector3.X, down)
         // Suela: labio ancho con puntera levantada.
         val u = AtlasPatch(CharacterAtlas.SOLE)
-        out.loft(u.region, 14, listOf(-0.100f, -0.092f, -0.070f, -0.02f, 0.03f, 0.075f, 0.12f, 0.158f, 0.188f, 0.205f, 0.210f).map { z ->
+        out.loft(u.region, 8, listOf(-0.100f, -0.092f, -0.070f, -0.02f, 0.03f, 0.075f, 0.12f, 0.158f, 0.188f, 0.205f, 0.210f).map { z ->
             val w = curve(z, -0.100f, 0.004f, -0.092f, 0.030f, -0.06f, 0.047f, 0.02f, 0.050f, 0.12f, 0.0585f, 0.165f, 0.052f, 0.200f, 0.026f, 0.210f, 0.003f)
             val lift = 0.012f * smooth(0.13f, 0.21f, z)
             Section(at(o.x, y - 0.0665f + lift, o.z + z * k), w * k, 0.0135f, 0.0135f, 0.5f, bone, bone, 0f, 3.4f)
         }, Vector3.X, down)
         // Cuello acolchado y lengüeta.
         val collar = AtlasPatch(CharacterAtlas.INK)
-        out.loft(collar.region, 14, listOf(0.018f to 0.040f, 0.045f to 0.0465f, 0.062f to 0.0475f, 0.072f to 0.043f, 0.066f to 0.034f).map { (h, r) ->
+        out.loft(collar.region, 8, listOf(0.018f to 0.040f, 0.045f to 0.0465f, 0.062f to 0.0475f, 0.072f to 0.043f, 0.066f to 0.034f).map { (h, r) ->
             Section(at(o.x, y + h, o.z - 0.012f), r * k, r * k, r * k * 1.05f, 0.5f, bone)
         })
         strand(
@@ -423,7 +429,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
 
     /** Tubo liso por varios puntos; [flat] aplana el fondo. */
     private fun strand(points: List<Vector3>, radii: kotlin.FloatArray, bone: Int, color: Int, flat: Float = 1f) =
-        out.loft(AtlasPatch(color).region, 8, points.mapIndexed { i, p -> Section(p, radii[i], radii[i] * flat, radii[i] * flat, 0.5f, bone) })
+        out.loft(AtlasPatch(color).region, 4, points.mapIndexed { i, p -> Section(p, radii[i], radii[i] * flat, radii[i] * flat, 0.5f, bone) })
 
     // ---------------------------------------------------------------- cabeza
 
@@ -468,9 +474,8 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             u to MathUtils.clamp((CharacterAtlas.HEAD_TOP - y) / CharacterAtlas.HEAD_SPAN, 0f, 1f)
         }
         for (s in -1..1 step 2) {
-            out.ellipsoid(at(s * 0.090f * (if (female) 0.95f else 1f), headY + 0.116f, -0.006f), at(0.011f, 0.029f, 0.018f), Bone.HEAD.ordinal, 8, 6, solid(CharacterAtlas.SKIN))
-            out.ellipsoid(at(s * 0.0985f * (if (female) 0.95f else 1f), headY + 0.117f, -0.003f), at(0.0045f, 0.017f, 0.010f), Bone.HEAD.ordinal, 6, 4, solid(CharacterAtlas.SHADE))
-            if (female) out.ellipsoid(at(s * 0.092f, headY + 0.080f, -0.002f), at(0.007f, 0.007f, 0.007f), Bone.HEAD.ordinal, 6, 4, solid(CharacterAtlas.DETAIL))
+            out.ellipsoid(at(s * 0.090f * (if (female) 0.95f else 1f), headY + 0.116f, -0.006f), at(0.011f, 0.029f, 0.018f), Bone.HEAD.ordinal, 6, 4, solid(CharacterAtlas.SKIN))
+            if (female) out.ellipsoid(at(s * 0.092f, headY + 0.080f, -0.002f), at(0.007f, 0.007f, 0.007f), Bone.HEAD.ordinal, 4, 3, solid(CharacterAtlas.DETAIL))
         }
     }
 
@@ -489,10 +494,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
             }
         }
         val inside = Vector3()
-        for (j in 0 until rows.size - 1) {
-            inside.set(0f, headY + MathUtils.clamp((rows[j] + rows[j + 1]) / 2f, 0.02f, 0.17f), 0f)
-            for (i in 0 until sides) out.quad(lines[j][i], lines[j][i + 1], lines[j + 1][i + 1], lines[j + 1][i], inside)
-        }
+        out.surface(lines) { j -> inside.set(0f, headY + MathUtils.clamp((rows[j] + rows[j + 1]) / 2f, 0.02f, 0.17f), 0f) }
     }
 
     // ---------------------------------------------------------------- pelo
@@ -508,7 +510,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
         out.piece()
         val rows = kotlin.FloatArray(17) { j -> 0.03f + 0.234f * sin(MathUtils.HALF_PI * j / 16f) }
         val normal = Vector3()
-        grid(rows, 30, Bone.HEAD.ordinal, region, { turn, y, to ->
+        grid(rows, 16, Bone.HEAD.ordinal, region, { turn, y, to ->
             skull(turn, y, to)
             normal.set(to.x, (to.y - 0.12f) * 0.85f, to.z + 0.004f).nor()
             val above = smooth(-feather * 0.2f, feather, y - edge(turn))
@@ -529,7 +531,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
                     lock(s * 0.030f, 0.226f, 0.082f, s * 0.080f, 0.196f, 0.080f, s * 0.099f, 0.120f, 0.044f, s * 0.090f, 0.060f, 0.050f, 0.017f)
                     lock(s * 0.012f, 0.236f, 0.074f, s * 0.052f, 0.216f, 0.098f, s * 0.086f, 0.172f, 0.074f, s * 0.097f, 0.130f, 0.052f, 0.014f)
                 }
-                out.ellipsoid(at(0f, headY + 0.192f, -0.118f), at(0.034f, 0.034f, 0.026f), head, 12, 8) { a, b -> CharacterAtlas.HAIR.u(a, b) to CharacterAtlas.HAIR.v(a, b) }
+                out.ellipsoid(at(0f, headY + 0.192f, -0.118f), at(0.034f, 0.034f, 0.026f), head, 6, 4) { a, b -> CharacterAtlas.HAIR.u(a, b) to CharacterAtlas.HAIR.v(a, b) }
                 band(at(0f, headY + 0.186f, -0.138f), 0.026f, head)
                 tail(0, floatArrayOf(0f, 0.022f, 0.07f, 0.044f, 0.20f, 0.046f, 0.32f, 0.032f, 0.42f, 0.004f), CharacterAtlas.HAIR)
             }
@@ -560,14 +562,14 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
                     0.015f + 0.010f * smooth(0.20f, 0.25f, y)
                 })
                 visor(rim)
-                out.ellipsoid(at(0f, headY + 0.291f, 0f), at(0.012f, 0.007f, 0.012f), head, 8, 5, solid(CharacterAtlas.DETAIL))
+                out.ellipsoid(at(0f, headY + 0.291f, 0f), at(0.012f, 0.007f, 0.012f), head, 4, 3, solid(CharacterAtlas.DETAIL))
             }
             HairStyle.BANDANA -> {
                 shell(CharacterAtlas.HAIR, ::hairline, 0.010f, hairUv, { _, _ -> 0.005f })
                 shell(CharacterAtlas.HAT, { 0.172f - 0.055f * smooth(0.12f, 0.48f, abs(it)) }, 0.005f, { u, y -> u to MathUtils.clamp((y - 0.115f) / 0.149f, 0f, 1f) }, { turn, _ ->
                     0.0135f + 0.0022f * sin(turn * 60f)
                 })
-                out.ellipsoid(at(0f, headY + 0.128f, -0.126f), at(0.026f, 0.020f, 0.018f), head, 10, 6, solid(CharacterAtlas.ACCENT))
+                out.ellipsoid(at(0f, headY + 0.128f, -0.126f), at(0.026f, 0.020f, 0.018f), head, 6, 4, solid(CharacterAtlas.ACCENT))
                 for (k in 0..1) tail(k, floatArrayOf(0f, 0.010f, 0.05f, 0.026f, 0.20f, 0.034f, 0.32f, 0.036f, 0.42f, 0.003f), CharacterAtlas.HAT, 0.20f)
             }
         }
@@ -576,7 +578,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
     /** Mechón fijo de cuatro puntos con punta afilada. */
     private fun lock(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, x2: Float, y2: Float, z2: Float, x3: Float, y3: Float, z3: Float, r: Float) {
         val p = arrayOf(at(x0, y0, z0), at(x1, y1, z1), at(x2, y2, z2), at(x3, y3, z3))
-        out.loft(CharacterAtlas.HAIR, 8, List(9) { i ->
+        out.loft(CharacterAtlas.HAIR, 4, List(9) { i ->
             val t = i / 8f
             val s = 1f - t
             val q = Vector3().mulAdd(p[0], s * s * s).mulAdd(p[1], 3f * s * s * t).mulAdd(p[2], 3f * s * t * t).mulAdd(p[3], t * t * t)
@@ -587,14 +589,14 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
 
     /** Goma del pelo. */
     private fun band(center: Vector3, r: Float, bone: Int) =
-        out.ellipsoid(center, at(r * 1.05f, r * 1.05f, r * 0.55f), bone, 12, 6, solid(CharacterAtlas.DETAIL))
+        out.ellipsoid(center, at(r * 1.05f, r * 1.05f, r * 0.55f), bone, 6, 4, solid(CharacterAtlas.DETAIL))
 
     /** Tubo que cuelga de la cadena [chain]; [profile] da el radio según la distancia a la raíz. */
     private fun tail(chain: Int, profile: kotlin.FloatArray, region: AtlasRegion, flat: Float = 0.86f) {
         val first = StylizedCharacter.BODY_BONES + chain * HairChain.SEGMENTS
         val total = LINK * HairChain.SEGMENTS
         val steps = 21
-        out.loft(region, 10, List(steps + 1) { i ->
+        out.loft(region, 6, List(steps + 1) { i ->
             val s = total * i / steps
             val r = curve(s / total * 0.42f, *profile)
             // Mezcla centrada en cada unión de eslabones.
@@ -610,8 +612,8 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
         val u = CharacterAtlas.solidU(CharacterAtlas.ACCENT)
         val v = CharacterAtlas.solidV(CharacterAtlas.ACCENT)
         out.piece()
-        val across = 10
-        val deep = 4
+        val across = 6
+        val deep = 2
         val inside = Vector3()
         val layers = Array(2) { layer ->
             Array(deep + 1) { j ->
@@ -641,7 +643,7 @@ class StylizedCharacterMesh(private val look: StreetLook, private val shape: Bod
     companion object {
         /** Longitud de cada eslabón colgante. */
         const val LINK = 0.092f
-        private const val HEAD_SIDES = 34
+        private const val HEAD_SIDES = 18
 
         /** Cadenas colgantes de cada peinado, en el marco de la cabeza. */
         fun chains(look: StreetLook): List<HairChain> = when (look.hair) {
