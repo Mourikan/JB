@@ -43,7 +43,7 @@ class FoulSystem(private val session: GameSession) {
         call(defender, shooter)
     }
 
-    fun call(offender: Player, victim: Player) {
+    fun call(offender: Player, victim: Player, label: String = "FALTA") {
         if (session.match.phase != Phase.LIVE_PLAY) return
         offender.fouls++
         if (offender.move == Move.FOUL) offender.begin(Move.NONE)
@@ -52,7 +52,7 @@ class FoulSystem(private val session: GameSession) {
             offender.ejected = true
             session.feedback.show("EXPULSADO", tone)
         } else {
-            session.feedback.show("FALTA", tone)
+            session.feedback.show(label, tone)
         }
         session.feedback.shake(0.8f)
         session.stopPlay(victim.team)

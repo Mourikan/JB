@@ -12,7 +12,8 @@ import kotlin.math.min
 
 /**
  * Joystick flotante en la mitad izquierda y botones en arco alrededor del pulgar derecho, apoyado en el ancla. En ataque:
- * PASE (ancla), TIRO, FINTA y TABLERO; sin balón: MARCA (ancla), SALTO y ROBO. Quién se maneja lo decide el juego solo.
+ * PASE (ancla), TIRO, FINTA y TABLERO; sin balón: MARCA (ancla), SALTO y ROBO, que también salen deslizando el dedo desde
+ * MARCA ([DefenseSwipeController]). Quién se maneja lo decide el juego solo.
  * Los tamaños siguen la densidad física de la pantalla y ninguna zona táctil pisa a otra.
  * Coordenadas virtuales con y hacia arriba.
  */
@@ -59,14 +60,22 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     private var boardPointer = NONE
     private var actionDownNanos = 0L
 
-    /** El ancla se pulsó como MARCA; un PASE mantenido nunca se convierte en marca. */
-    private var guarding = false
+    /** El ancla pulsada como MARCA; un PASE mantenido nunca se convierte en marca. */
+    val defense = DefenseSwipeController()
+
+    /** Jugador al que pertenece la pulsación de TIRO / SALTO en curso y la del deslizamiento. */
+    private var actionOwner: Player? = null
+    private var swipeOwner: Player? = null
+    private var swipeNanos = 0L
+
+    private var wasAttacking = false
+    private var wasLive = false
 
     /** TIRO pulsado con el pase aún en el aire: se arma en cuanto el balón llega a las manos. */
     private var catchAndShoot = false
 
     val stickActive: Boolean get() = stickPointer != NONE
-    val anchorPressed: Boolean get() = anchorPointer != NONE
+    val anchorPressed: Boolean get() = anchorPointer != NONE || defense.active
     val actionPressed: Boolean get() = actionPointer != NONE
     val feintPressed: Boolean get() = feintPointer != NONE
     val boardPressed: Boolean get() = boardPointer != NONE
@@ -75,7 +84,7 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     val attacking: Boolean get() = session.controlled?.let { session.attacking(it.team) } ?: false
 
     /** MARCA mantenida. */
-    val guardHeld: Boolean get() = anchorPressed && guarding && !attacking
+    val guardHeld: Boolean get() = defense.guarding && !attacking
 
     val boardVisible: Boolean get() = session.controlled?.let { session.aerial.canLob(it) } ?: false
 
@@ -99,25 +108,32 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
 
     /** Suelta todo sin disparar (pausa, cambio de superficie). */
     fun releaseAll() {
-        if (actionPressed && !catchAndShoot) session.controlled?.let { session.cancelPress(it) }
+        if (actionPressed && !catchAndShoot) actionOwner?.let { session.cancelPress(it) }
+        dropSwipe()
+        actionOwner = null
+        wasAttacking = false
+        wasLive = false
         stickPointer = NONE
         anchorPointer = NONE
         actionPointer = NONE
         feintPointer = NONE
         boardPointer = NONE
-        guarding = false
         catchAndShoot = false
         stick.setZero()
     }
 
     override fun touchDown(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (session.match.phase == Phase.OVER) return true
+        // Un identificador que se repite sin haberse levantado: la suelta anterior se perdió.
+        if (owns(pointer)) touchCancelled(screenX, screenY, pointer, button)
         val x = screenX * pixelsToVirtual
         val y = HEIGHT - screenY * pixelsToVirtual
         if (pauseCenter.dst(x, y) < pauseRadius * 1.6f) {
             onPause()
             return true
         }
+        // Al día antes de leer el toque: si no, el primer MARCA tras un cambio de posesión se perdería.
+        watchPossession()
         val me = session.controlled ?: return true
         if (x < width * 0.5f) {
             if (stickPointer == NONE) {
@@ -129,15 +145,17 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
             return true
         }
         when {
-            hits(anchorCenter, anchorRadius, x, y) -> if (anchorPointer == NONE) {
-                anchorPointer = pointer
-                guarding = !attacking
-                if (session.hasBall(me)) session.pressPass(me)
+            hits(anchorCenter, anchorRadius, x, y) -> if (!anchorPressed) {
+                if (attacking) {
+                    anchorPointer = pointer
+                    if (session.hasBall(me)) session.pressPass(me)
+                } else defense.begin(pointer, x, y, anchorCenter, anchorRadius, actionCenter, feintCenter)
             }
             hits(actionCenter, actionRadius, x, y) -> if (actionPointer == NONE) {
                 actionPointer = pointer
                 actionDownNanos = Gdx.input.currentEventTime
                 catchAndShoot = attacking && !session.hasBall(me)
+                actionOwner = me
                 if (!catchAndShoot) session.pressPrimary(me)
             }
             hits(feintCenter, satelliteRadius, x, y) -> if (feintPointer == NONE) {
@@ -156,6 +174,7 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
 
     /** Cada cuadro, antes de simular: traslada lo que sigue pulsado al jugador que se maneja ahora. */
     fun apply(me: Player) {
+        watchPossession()
         val guard = guardHeld
         // Botando casi parado con un rival encima, el cuerpo protege el balón sin necesidad de otro botón.
         val shielding = session.hasBall(me) && me.hasDribbled && stick.len2() < SHIELD_STICK * SHIELD_STICK &&
@@ -166,8 +185,62 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
         if (session.hasBall(me) && me.balanced) {
             catchAndShoot = false
             actionDownNanos = TimeUtils.nanoTime()
+            actionOwner = me
             session.pressPrimary(me)
         } else if (!attacking) catchAndShoot = false
+    }
+
+    private fun owns(pointer: Int) = pointer == stickPointer || pointer == anchorPointer || pointer == defense.pointer ||
+        pointer == actionPointer || pointer == feintPointer || pointer == boardPointer
+
+    /** Robo, saque, canasta o falta: el gesto a medias pertenecía a la jugada anterior. */
+    private fun watchPossession() {
+        val now = attacking
+        val live = session.match.phase == Phase.LIVE_PLAY
+        if (now && !wasAttacking || wasLive && !live) dropSwipe()
+        wasAttacking = now
+        wasLive = live
+    }
+
+    private fun swipe(pointer: Int, x: Float, y: Float) {
+        val before = defense.fired
+        val gesture = defense.drag(pointer, x, y)
+        // De vuelta en MARCA antes de tiempo: ni salto ni falta.
+        if (before == DefenseSwipeController.Gesture.BLOCK && defense.fired == DefenseSwipeController.Gesture.NONE) {
+            swipeOwner?.guardPress = -1f
+        }
+        val me = session.controlled ?: return
+        if (attacking) return
+        when (gesture) {
+            DefenseSwipeController.Gesture.BLOCK -> {
+                swipeOwner = me
+                swipeNanos = Gdx.input.currentEventTime
+                me.input.lock = false
+                me.input.body = false
+                session.pressPrimary(me)
+            }
+            DefenseSwipeController.Gesture.STEAL -> {
+                me.input.lock = false
+                me.input.body = false
+                session.pressSecondary(me)
+            }
+            DefenseSwipeController.Gesture.NONE -> Unit
+        }
+    }
+
+    private fun endSwipe() {
+        val owner = swipeOwner
+        if (owner != null && defense.fired == DefenseSwipeController.Gesture.BLOCK && owner.guardPress >= 0f) {
+            session.releasePrimary(owner, (Gdx.input.currentEventTime - swipeNanos) * 1e-9f)
+        }
+        swipeOwner = null
+        defense.reset()
+    }
+
+    private fun dropSwipe() {
+        swipeOwner?.guardPress = -1f
+        swipeOwner = null
+        defense.reset()
     }
 
     override fun keyDown(keycode: Int): Boolean {
@@ -177,7 +250,10 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
     }
 
     override fun touchDragged(screenX: Int, screenY: Int, pointer: Int): Boolean {
-        if (pointer == stickPointer) steer(screenX * pixelsToVirtual, HEIGHT - screenY * pixelsToVirtual)
+        val x = screenX * pixelsToVirtual
+        val y = HEIGHT - screenY * pixelsToVirtual
+        if (pointer == stickPointer) steer(x, y)
+        else if (pointer == defense.pointer) swipe(pointer, x, y)
         return true
     }
 
@@ -199,7 +275,7 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
 
     override fun touchUp(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         if (pointer == actionPointer && !catchAndShoot) {
-            session.controlled?.let { session.releasePrimary(it, (Gdx.input.currentEventTime - actionDownNanos) * 1e-9f) }
+            actionOwner?.let { session.releasePrimary(it, (Gdx.input.currentEventTime - actionDownNanos) * 1e-9f) }
         }
         lift(pointer)
         return true
@@ -207,7 +283,8 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
 
     override fun touchCancelled(screenX: Int, screenY: Int, pointer: Int, button: Int): Boolean {
         // El sistema se quedó con el dedo: no hubo suelta, así que el tiro no puede quedarse cargando.
-        if (pointer == actionPointer && !catchAndShoot) session.controlled?.let { session.cancelPress(it) }
+        if (pointer == actionPointer && !catchAndShoot) actionOwner?.let { session.cancelPress(it) }
+        if (pointer == defense.pointer) dropSwipe()
         lift(pointer)
         return true
     }
@@ -218,12 +295,11 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
                 stickPointer = NONE
                 stick.setZero()
             }
-            anchorPointer -> {
-                anchorPointer = NONE
-                guarding = false
-            }
+            anchorPointer -> anchorPointer = NONE
+            defense.pointer -> endSwipe()
             actionPointer -> {
                 actionPointer = NONE
+                actionOwner = null
                 catchAndShoot = false
             }
             feintPointer -> feintPointer = NONE

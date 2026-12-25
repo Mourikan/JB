@@ -49,6 +49,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val knockdown = KnockdownSystem(this)
     val hustle = HustleDive(this)
     val fouls = FoulSystem(this)
+    val steals = StealPhysicsSystem(this)
     val autoSwitch = AutoSwitchController(this)
     val meter = ShotMeter()
     private val detector = ScoreDetector()
@@ -241,7 +242,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
                 aerial.tryOop(p) -> Unit
                 hustle.available(p) -> hustle.start(p)
                 // Cerca del atacante la duración decide: toque = salto, mantener = falta dura.
-                victim != null && victim.grounded && match.phase == Phase.LIVE_PLAY -> p.guardPress = 0f
+                // Si ya está armando el tiro no hay nada que decidir: se salta en el acto.
+                victim != null && victim.grounded && victim.move != Move.GATHER && victim.move != Move.PUMP_FAKE -> p.guardPress = 0f
                 else -> p.jump(Move.BLOCK)
             }
         }
@@ -314,7 +316,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         }
         if (!playing || !p.balanced || p.move != Move.NONE) return
         if (!hasBall(p)) {
-            p.begin(Move.STEAL)
+            steals.start(p)
             return
         }
         if (p.feintCooldown > 0f) return
@@ -421,6 +423,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         if (!p.input.lock || match.phase != Phase.LIVE_PLAY || handler.owner?.team == p.team) return
         val boxingOut = handler.state == BallState.LOOSE && world.ball.pos.y > 1.6f && aerial.lob == null && passes.active == null
         val foe = handler.owner ?: if (boxingOut) foeOf(p) else return
+        // Vendido por un manotazo al aire: ni marca ni carrera hasta recuperar el equilibrio.
+        if (p.recovery > 0f) return
         if (p.lockLost > 0f) {
             p.wishX *= 0.4f
             p.wishZ *= 0.4f
@@ -474,6 +478,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         aerial.step(dt)
         passes.step(dt)
         if (inbounding && passes.active == null) inbounding = false
+        steals.tick(dt)
         meter.step(dt, this)
         detector.tick(dt)
         world.step(dt, handler.ballFree)
@@ -484,7 +489,13 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     private fun stepMove(p: Player, dt: Float) {
         if (p.guardPress >= 0f) {
             p.guardPress += dt
+            val victim = fouls.victimFor(p)
             if (!p.balanced || p.move != Move.NONE) p.guardPress = -1f
+            // El rival tira, pasa o se escapa mientras se decidía: ya solo cabe saltar, y la pulsación nunca se pierde.
+            else if (victim == null || victim.move == Move.GATHER || victim.shooting) {
+                p.guardPress = -1f
+                p.jump(Move.BLOCK)
+            }
             else if (p.guardPress >= FoulSystem.HOLD_TIME) {
                 p.guardPress = -1f
                 fouls.startHard(p)
@@ -511,7 +522,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             Move.HESI, Move.SPIN -> if (p.moveTime > p.dribble.time) p.begin(Move.NONE)
             Move.STEP_BACK -> if (p.moveTime > 0.32f) p.begin(Move.NONE)
             Move.JAB -> if (p.moveTime > 0.28f) p.begin(Move.NONE)
-            Move.STEAL -> stepSteal(p)
+            Move.STEAL -> steals.step(p, dt)
             Move.PASS -> if (!hasBall(p)) p.begin(Move.NONE)
             else -> Unit
         }
@@ -781,53 +792,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     // ---------------------------------------------------------------- defensa
 
-    /** Mano del robo: del hombro hacia el balón, hasta donde llega el brazo. */
-    fun stealHand(p: Player, out: Vector3): Vector3 {
-        shoulder.set(p.pos).mulAdd(p.forward, 0.18f).add(0f, 1.15f, 0f)
-        out.set(world.ball.pos).sub(shoulder)
-        val length = out.len()
-        if (length > STEAL_REACH) out.scl(STEAL_REACH / length)
-        return out.add(shoulder)
-    }
-
-    private fun stepSteal(p: Player) {
-        val victim = handler.owner
-        if (p.moveTime in STEAL_START..STEAL_END && victim != null && stealConnects(p, victim)) {
-            val ball = world.ball
-            releaseBall(victim)
-            touched(p)
-            push.set(p.pos).sub(ball.pos)
-            push.y = 0f
-            push.nor()
-            ball.vel.set(push).scl(2.6f).mulAdd(p.vel, 0.6f).add(0f, 1.2f, 0f)
-            victim.pickupLock = 0.55f
-            if (victim.move == Move.HANDOFF || victim.move == Move.PASS) victim.begin(Move.NONE)
-            p.begin(Move.NONE)
-            feedback.show("ROBO", toneFor(p.team))
-        } else if (p.moveTime > STEAL_DURATION) {
-            p.begin(Move.NONE)
-            p.recovery = STEAL_RECOVERY
-        }
-    }
-
-    private fun stealConnects(p: Player, victim: Player): Boolean {
-        val open = handler.exposed || victim.move == Move.HANDOFF
-        if (victim.team == p.team || !open) return false
-        val ball = world.ball.pos
-        val toX = ball.x - p.pos.x
-        val toZ = ball.z - p.pos.z
-        if (toX * p.forward.x + toZ * p.forward.z < 0f) return false
-        if (stealHand(p, hand).dst(ball) > Player.HAND_RADIUS + Court.R_BALL) return false
-        if (!victim.input.body) return true
-        // Protegido: si el cuerpo queda entre la mano y el balón, el manotazo rebota en él.
-        val length2 = toX * toX + toZ * toZ
-        if (length2 < 1e-4f) return false
-        val vx = victim.pos.x - p.pos.x
-        val vz = victim.pos.z - p.pos.z
-        val t = MathUtils.clamp((vx * toX + vz * toZ) / length2, 0f, 1f)
-        val cx = toX * t - vx
-        val cz = toZ * t - vz
-        return cx * cx + cz * cz > SHIELD_RADIUS * SHIELD_RADIUS
+    /** Balón tocado por un manotazo: queda vivo y lo pelean todos. */
+    internal fun onPoke(p: Player) {
+        feedback.show("¡DESVÍO!", toneFor(p.team))
+        if (p === controlled) autoSwitch.hold()
     }
 
     private fun tryBlock(p: Player) {
@@ -841,7 +809,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             Court.distanceToHoop(ball.pos.x, ball.pos.z) < GOALTEND_RADIUS && shotMove != Move.DUNK
         ) return
 
-        val reach = Player.HAND_RADIUS + Court.R_BALL
+        // Palma de verdad: el radio amplio de atrapar no vale para taponar.
+        val reach = BLOCK_PALM + Court.R_BALL
         if (p.raisedHand(1f, hand).dst2(ball.pos) > reach * reach &&
             p.raisedHand(-1f, hand).dst2(ball.pos) > reach * reach
         ) return
@@ -1001,7 +970,9 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             stopPlay(1 - p.team)
             return
         }
-        if (rebound) feedback.show("REBOTE", toneFor(p.team))
+        val robbed = steals.onSecured(p)
+        if (robbed) feedback.show("¡ROBO!", toneFor(p.team))
+        else if (rebound) feedback.show("REBOTE", toneFor(p.team))
         else if (stolenPass) feedback.show("INTERCEPCIÓN", toneFor(p.team))
     }
 
@@ -1118,6 +1089,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         clearShot()
         passes.reset()
         aerial.reset()
+        steals.reset()
         inbounding = false
         scorer = null
         meter.clear()
@@ -1139,7 +1111,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val INBOUND_WALK_DELAY = 2.5f
         private const val PUMP_COOLDOWN = 0.35f
         private const val FEINT_COOLDOWN = 0.5f
-        private const val CONTEST_RANGE = 1.3f
+        private const val BLOCK_PALM = 0.16f
+        private const val CONTEST_RANGE = 1.6f
         private const val DUNK_FRONT_COS = 0.6f
         private const val WALL_WIDTH = 0.42f
         private const val SPIN_RANGE = 1.8f
@@ -1159,12 +1132,6 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private const val FAST_BALL = 6.5f
         private const val CLEAN_STEAL = 0.26f
 
-        private const val STEAL_START = 0.07f
-        private const val STEAL_END = 0.15f
-        private const val STEAL_DURATION = 0.22f
-        private const val STEAL_RECOVERY = 0.45f
-        private const val STEAL_REACH = 0.64f
-        private const val SHIELD_RADIUS = 0.42f
         private const val SEPARATION_RATE = 0.20f
         private const val MAX_SEPARATION_STEP = 0.012f
         private const val SHOVE_SPEED = 0.8f

@@ -20,6 +20,7 @@ import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.input.DefenseSwipeController
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.ui.MenuScreen
 import java.lang.reflect.InvocationTargetException
@@ -40,6 +41,11 @@ object PhoneTest {
     private const val MAX_DRAWS = 40
     private const val MAX_TRIANGLES = 15_000
 
+    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3. Vacío = todos. */
+    private var only = emptySet<String>()
+
+    private fun wants(part: String) = only.isEmpty() || part in only
+
     private val failures = ArrayList<String>()
     private lateinit var game: HoopsGame
     private lateinit var guard: CrashGuard
@@ -49,8 +55,11 @@ object PhoneTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        MatchAudit.contacts(failures)
-        MatchAudit.matches(6, failures)
+        only = args.toSet()
+        if (wants("partidos")) {
+            MatchAudit.contacts(failures)
+            MatchAudit.matches(6, failures)
+        }
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)
@@ -75,7 +84,8 @@ object PhoneTest {
                 if (played) return
                 played = true
                 try {
-                    RulesTest(failures).run()
+                    if (wants("reglas")) RulesTest(failures).run()
+                    if (wants("defensa")) DefenseTest(failures).run()
                     journey()
                 } catch (t: Throwable) {
                     failures.add("La prueba se interrumpió: ${t.stackTraceToString()}")
@@ -165,6 +175,12 @@ object PhoneTest {
         expect("touchUp")
     }
 
+    private fun cancel(at: Vector2, finger: Int) {
+        val scale = HEIGHT / 720f
+        Gdx.input.inputProcessor.touchCancelled((at.x * scale).toInt(), ((720f - at.y) * scale).toInt(), finger, 0)
+        expect("touchCancelled")
+    }
+
     private fun tap(x: Float, y: Float) {
         val at = Vector2(x, y)
         down(at, 0)
@@ -175,10 +191,28 @@ object PhoneTest {
 
     private fun journey() {
         profiler = GLProfiler(Gdx.graphics).apply { enable() }
-        val left = CUTOUT * 720f / HEIGHT + 64f
         // No hay cancha hasta que llega la primera entrega del pintor.
         until("arranque", 20_000) { Thread.sleep(2); profiler.drawCalls > 8 }
         mark("arranque")
+        if (wants("menus")) menus()
+        if (wants("gestos") || wants("3v3")) simulateTouchClock()
+        if (wants("gestos")) {
+            swipes()
+            mark("deslizamientos")
+        }
+        if (wants("3v3")) {
+            streetMatch()
+            mark("3v3 de 600 cuadros")
+        }
+
+        val error = Gdx.gl.glGetError()
+        if (error != GL20.GL_NO_ERROR) failures.add("Error GL $error")
+        if (worstDraws >= MAX_DRAWS) failures.add("$worstDraws llamadas de dibujo (límite $MAX_DRAWS)")
+        if (worstTriangles >= MAX_TRIANGLES) failures.add("$worstTriangles triángulos (límite $MAX_TRIANGLES)")
+    }
+
+    private fun menus() {
+        val left = CUTOUT * 720f / HEIGHT + 64f
         frames(120, "menú")
         mark("menú, 120 cuadros")
         tap(left + 100f, 370f)
@@ -211,13 +245,6 @@ object PhoneTest {
         frames(10, "menú final")
         mark("resto de canchas")
         layout()
-        streetMatch()
-        mark("3v3 de 500 cuadros")
-
-        val error = Gdx.gl.glGetError()
-        if (error != GL20.GL_NO_ERROR) failures.add("Error GL $error")
-        if (worstDraws >= MAX_DRAWS) failures.add("$worstDraws llamadas de dibujo (límite $MAX_DRAWS)")
-        if (worstTriangles >= MAX_TRIANGLES) failures.add("$worstTriangles triángulos (límite $MAX_TRIANGLES)")
     }
 
     private fun live(step: String) = until("$step: saque", 20_000) {
@@ -319,9 +346,166 @@ object PhoneTest {
         } as Input
     }
 
-    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 300 defendiendo, cada uno auditado. */
+    /** Cuadro con el reloj de los toques en marcha. */
+    private fun tick(step: String) {
+        frame(step)
+        simulated += 16_666_667L
+    }
+
+    /** El usuario marca a un rival con balón y nadie más estorba. */
+    private fun duel(gap: Float): Player {
+        val session = game.session
+        game.controls.releaseAll()
+        live("duelo")
+        session.handler.owner?.let { session.dropBall(it) }
+        session.passes.reset()
+        tick("duelo")
+        val rival = session.players[GameSession.TEAM]
+        for (p in session.players) if (p !== rival) p.place(-6f + 2f * p.index, 10.4f)
+        // Posesión ya limpia: si no, su única idea sería sacar el balón del arco con un pase.
+        rival.place(0f, 9f)
+        session.match.onSecured(rival)
+        attack(session, rival, 0f, 6f)
+        val me = session.players[0]
+        me.place(0f, 6f - gap)
+        session.takeControl(me)
+        return me
+    }
+
+    /** MARCA y deslizar, siempre con el joystick en uso con otro dedo. */
+    private fun swipes() {
+        game.onQuickMatch(21)
+        val pad = game.controls
+        val reach = pad.anchorRadius * DefenseSwipeController.DEAD_ZONE
+        val toBlock = Vector2(pad.actionCenter).sub(pad.anchorCenter).nor()
+        val toSteal = Vector2(pad.feintCenter).sub(pad.anchorCenter).nor()
+        var exact = 0
+        var accidents = 0
+        var stolen = 0
+
+        fun sticky(step: String) {
+            if (!pad.stickActive || pad.stick.len() < 0.5f) {
+                stolen++
+                println("  joystick perdido: $step")
+            }
+        }
+
+        // Dentro de la zona muerta el pulgar puede moverse a gusto.
+        for (i in 0 until 16) {
+            val me = duel(1.4f)
+            val finger = i % 5 + 1
+            down(pad.stickHome, 0, 70f, 0f)
+            down(pad.anchorCenter, finger)
+            val a = i * 0.3927f
+            for (k in 1..6) {
+                val d = reach * 0.93f * k / 6f
+                drag(pad.anchorCenter, finger, kotlin.math.cos(a) * d, kotlin.math.sin(a) * d)
+                drag(pad.stickHome, 0, 70f, 10f * k)
+                tick("zona muerta $i")
+                if (me.move == Move.STEAL || me.move == Move.BLOCK || me.guardPress >= 0f) accidents++
+                if (game.session.match.phase == Phase.LIVE_PLAY && game.session.handler.owner?.team == 1 && !pad.guardHeld) accidents++
+                sticky("zona muerta")
+            }
+            up(pad.anchorCenter, finger)
+            check(!pad.anchorPressed && !pad.defense.active) { "MARCA pegada tras levantar" }
+            up(pad.stickHome, 0)
+        }
+
+        // Hacia ROBO, hacia SALTO y hacia SALTO mantenido junto al rival.
+        for (i in 0 until 24) {
+            // Otro partido: a la quinta falta el usuario se iría expulsado.
+            if (i == 12) game.onQuickMatch(21)
+            val hold = i % 3 == 2
+            val steal = i % 3 == 0
+            val me = duel(if (hold) 1.0f else if (steal) 1.3f else 2.0f)
+            val dir = if (steal) toSteal else toBlock
+            val target = if (steal) pad.feintCenter else pad.actionCenter
+            down(pad.stickHome, 0, if (hold) 0f else 70f, if (hold) -70f else 0f)
+            down(pad.anchorCenter, 1)
+            tick("marca")
+            check(pad.guardHeld && me.input.lock) { "MARCA no marca" }
+            val fouls = me.fouls
+            var fired = Move.NONE
+            for (k in 1..10) {
+                val d = pad.anchorCenter.dst(target) * k / 10f
+                drag(pad.anchorCenter, 1, dir.x * d, dir.y * d)
+                drag(pad.stickHome, 0, if (hold) 0f else 70f, if (hold) -70f else 0f)
+                if (fired == Move.NONE) fired = me.move
+                check(d <= reach == pad.guardHeld || game.session.attacking(0) || game.session.match.phase != Phase.LIVE_PLAY) { "A ${d / pad.anchorRadius} R, MARCA=${pad.guardHeld}" }
+            }
+            tick("deslizar")
+            if (!hold) sticky("deslizar")
+            if (hold) repeat(26) {
+                tick("mantener")
+                if (me.move == Move.FOUL) fired = Move.FOUL
+            }
+            val wanted = if (hold) Move.FOUL else if (steal) Move.STEAL else Move.BLOCK
+            if (fired == wanted || hold && me.fouls > fouls) exact++ else println("  gesto $i: $fired en vez de $wanted")
+            when (i % 4) {
+                0 -> up(target, 1)
+                1 -> cancel(target, 1)
+                2 -> {
+                    guard.pause()
+                    check(!pad.defense.active && !pad.stickActive && game.menu.page == MenuScreen.Page.PAUSE) { "La pausa no suelta los dedos" }
+                    guard.resume()
+                    game.onResume()
+                }
+                else -> {
+                    game.session.handler.owner?.let { game.session.dropBall(it) }
+                    game.session.handler.give(game.session.players[0])
+                    game.session.match.onSecured(game.session.players[0])
+                    tick("cambio de posesión")
+                }
+            }
+            check(!pad.defense.active && pad.defense.fired == DefenseSwipeController.Gesture.NONE) { "Deslizamiento pegado, caso ${i % 4}" }
+            up(target, 1)
+            up(pad.stickHome, 0)
+            check(!pad.anchorPressed && !pad.stickActive) { "Dedo pegado" }
+        }
+
+        // Cada dedo es de su control: cruzar la pantalla no se lo quita a nadie.
+        duel(1.4f)
+        down(pad.stickHome, 0, 70f, 0f)
+        down(pad.anchorCenter, 1)
+        val before = Vector2(pad.stick)
+        drag(pad.stickHome, 1, -40f, 60f)
+        if (pad.stick != before) stolen++
+        up(pad.stickHome, 1)
+        down(pad.anchorCenter, 2)
+        drag(pad.feintCenter, 0, 0f, 0f)
+        if (!pad.stickActive || !pad.guardHeld || pad.defense.pointer != 2) stolen++
+        up(pad.feintCenter, 0)
+        if (!pad.guardHeld || pad.stickActive) stolen++
+        up(pad.anchorCenter, 2)
+
+        // Manos torpes: seis dedos al azar durante un partido.
+        val random = java.util.Random(7)
+        val spots = listOf(pad.stickHome, pad.anchorCenter, pad.actionCenter, pad.feintCenter, pad.boardCenter)
+        live("manos torpes")
+        repeat(1500) {
+            val at = spots[random.nextInt(spots.size)]
+            val finger = random.nextInt(6)
+            when (random.nextInt(4)) {
+                0 -> down(at, finger)
+                1 -> drag(at, finger, random.nextFloat() * 120f - 60f, random.nextFloat() * 120f - 60f)
+                2 -> up(at, finger)
+                else -> cancel(at, finger)
+            }
+            if (it % 8 == 0) tick("manos torpes")
+        }
+        for (finger in 0 until 6) up(pad.stickHome, finger)
+        check(!pad.stickActive && !pad.anchorPressed && !pad.actionPressed && !pad.feintPressed && !pad.boardPressed) { "Botón pegado tras soltar todos los dedos" }
+
+        println("Deslizamientos: $exact/24 exactos, $accidents disparos en 96 cuadros de zona muerta, $stolen robos de dedo, 1500 toques al azar sin botones pegados")
+        if (exact != 24) failures.add("Solo $exact de 24 deslizamientos dieron su acción")
+        if (accidents > 0) failures.add("$accidents disparos accidentales en la zona muerta")
+        if (stolen > 0) failures.add("$stolen veces un dedo le quitó el control a otro")
+        game.onQuit()
+        frames(3, "menú")
+    }
+
+    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 400 defendiendo, con pausas de Android, cada uno auditado. */
     private fun streetMatch() {
-        simulateTouchClock()
         game.onCareerMatch(2)
         live("3v3")
         val session = game.session
@@ -384,8 +568,9 @@ object PhoneTest {
         do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE_PLAY)
         val served = scripted(session, ::advance)
         down(pad.anchorCenter, 1)
+        var hidden = 0
         // Sigue hasta ver al menos un pase rival: es el cambio defensivo sin espera.
-        while (live < attackFrames + 300 || rivalPasses == 0 && live < 1500) {
+        while (live < attackFrames + 400 || rivalPasses == 0 && live < 1500) {
             drag(pad.stickHome, 0, if (beat / 45 % 2 == 0) 60f else -60f, if (beat / 30 % 2 == 0) 50f else -30f)
             serve()
             // Medio partido marcando y medio suelto, con algún salto.
@@ -400,10 +585,22 @@ object PhoneTest {
                 session.stopPlay(1)
                 do advance("3v3, saque rival") while (session.match.phase != Phase.LIVE_PLAY)
             }
+            // Una llamada a mitad de partido: minimizar, perder el contexto GL y volver.
+            if (beat == 130 || beat == 260) {
+                hide()
+                hidden++
+                down(pad.stickHome, 0, 60f, 30f)
+                down(pad.anchorCenter, 1)
+            }
             beat++
         }
+        val offender = session.players[1]
+        session.fouls.call(offender, session.players[GameSession.TEAM + 1])
+        repeat(20) { advance("falta") }
+        check(offender.fouls > 0 || session.match.phase != Phase.LIVE_PLAY) { "La falta no se anotó" }
         game.controls.releaseAll()
 
+        println("Pausas con pérdida de contexto: $hidden, faltas pitadas ${session.players.sumOf { it.fouls }}")
         println("Saques táctiles tras canasta: $served/4, control siempre en el receptor")
         println(
             "3v3 táctil: $live cuadros en juego, ${session.passes.completed} pases, $rivalPasses pases rivales, ${moves[Move.CROSSOVER.ordinal]} crossovers, " +

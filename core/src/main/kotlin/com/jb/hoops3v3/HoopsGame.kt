@@ -143,7 +143,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     private fun startQuick() = startMatch(
         MatchConfig(
             target = target, hero = Attributes(5, 5, 5, 5), mates = Attributes(4, 4, 4, 4), rivals = Attributes(4, 4, 4, 4),
-            rivalSkill = AiSkill(shotSpread = 0.125f), seed = seed()
+            rivalSkill = AiSkill(), seed = seed()
         ),
         CourtTheme.ALL[quickCourt]
     )

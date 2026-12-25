@@ -169,6 +169,18 @@ class UiCanvas : Disposable {
         quad(x + cos(a) * r, y + sin(a) * r, x + cos(b) * r, y + sin(b) * r, x + cos(b) * q, y + sin(b) * q, x + cos(a) * q, y + sin(a) * q)
     }
 
+    /** Trazo recto que puede afinarse de [w0] a [w1]. */
+    fun line(x0: Float, y0: Float, x1: Float, y1: Float, w0: Float, w1: Float, color: Color, alpha: Float) {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val length = kotlin.math.sqrt(dx * dx + dy * dy)
+        if (length < 1e-3f) return
+        val nx = -dy / length * 0.5f
+        val ny = dx / length * 0.5f
+        shape(color, alpha)
+        quad(x0 + nx * w0, y0 + ny * w0, x1 + nx * w1, y1 + ny * w1, x1 - nx * w1, y1 - ny * w1, x0 - nx * w0, y0 - ny * w0)
+    }
+
     fun rect(x: Float, y: Float, w: Float, h: Float, color: Color, alpha: Float = 1f) {
         shape(color, alpha)
         box(x, y, w, h)

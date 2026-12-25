@@ -853,7 +853,7 @@ class ClipLibrary(private val skeleton: Skeleton18) {
     /** Zarpazo con giro de hombro y zancada corta. */
     private fun steal() {
         val time = c.player.moveTime
-        val strike = Pose.curve(time, 0f, 0f, 0.07f, 0.9f, 0.13f, 1f, 0.24f, 0.45f)
+        val strike = Pose.curve(time, 0f, 0f, 0.05f, 0.9f, 0.10f, 1f, 0.20f, 1f, 0.26f, 0.7f)
         locomotion(60f + 12f * strike, 0.5f)
         o.bend(Pose.PELVIS, 13f + 6f * strike, 12f * strike)
         o.bend(Pose.SPINE, 11f + 6f * strike, 12f * strike)
@@ -862,7 +862,7 @@ class ClipLibrary(private val skeleton: Skeleton18) {
         o.shrug(1, -4f, 16f * strike)
         o.foot(1, 0.15f, BodyShape.ANKLE + 0.02f, 0.12f + 0.24f * strike, 0f, 0.2f)
         torso()
-        c.session.stealHand(c.player, t).sub(c.player.pos)
+        c.session.steals.palm(c.player, t).sub(c.player.pos)
         reach(1, 0.10f, -0.30f, 0.24f)
         val a = Pose.ARMS + Pose.ARM
         o.wrist(

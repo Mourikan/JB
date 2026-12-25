@@ -30,6 +30,12 @@ class AutoSwitchController(private val session: GameSession) {
         scramble = true
     }
 
+    /** El usuario acaba de tocar el balón: la pelea por él es suya salvo que otro llegue mucho antes. */
+    internal fun hold() {
+        scramble = false
+        sinceSwitch = 0f
+    }
+
     internal fun onSwitched() {
         sinceSwitch = 0f
         switches++
@@ -85,7 +91,7 @@ class AutoSwitchController(private val session: GameSession) {
     }
 
     /** Gesto que no se puede abandonar a medias. */
-    private fun busy(me: Player) = me.active && (!me.grounded || me.guardPress >= 0f ||
+    private fun busy(me: Player) = me.active && (!me.grounded || me.guardPress >= 0f || me.recovery > 0f ||
         me.move == Move.FOUL || me.move == Move.STEAL || me.move == Move.BLOCK || me.move == Move.DIVE)
 
     /** Tras un pase: el defensor asignado al receptor si está tan cerca como el que más; si no, el más cercano. */

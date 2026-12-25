@@ -12,6 +12,7 @@ import com.jb.hoops3v3.gameplay.PassSystem
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.gameplay.Tone
+import com.jb.hoops3v3.input.DefenseSwipeController
 import com.jb.hoops3v3.input.TouchControls
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.render.Palette
@@ -155,10 +156,47 @@ class StreetHud(private val ui: UiCanvas) {
             )
         }
         if (attacking) button(c.anchorCenter, c.anchorRadius, "PASE", passDetail(session, me, mine), 38f * k, Palette.SUN_YELLOW, Palette.INK, c.anchorPressed, !mine)
-        else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.anchorPressed, me.prone)
+        else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.guardHeld, me.prone)
+        if (c.defense.active && !attacking) guides(c)
         val small = c.satelliteRadius
         button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed, busy || attacking && !mine)
         if (c.boardVisible || c.boardPressed) button(c.boardCenter, small, "TABLERO", "", 20f * k, Palette.IVORY, Palette.INK, c.boardPressed, false)
+    }
+
+    /** Con MARCA mantenida: dos arcos hacia SALTO y ROBO y una goma que sigue al pulgar. */
+    private fun guides(c: TouchControls) {
+        val d = c.defense
+        guide(c, c.actionCenter, c.actionRadius, 0.16f, Palette.CORAL, DefenseSwipeController.Gesture.BLOCK)
+        guide(c, c.feintCenter, c.satelliteRadius, -0.16f, Palette.SUN_YELLOW, DefenseSwipeController.Gesture.STEAL)
+        val k = c.size
+        val glow = if (d.fired != DefenseSwipeController.Gesture.NONE) 1f else d.progress
+        ui.line(d.origin.x, d.origin.y, d.finger.x, d.finger.y, 20f * k, 9f * k, Palette.IVORY, 0.25f + 0.45f * glow)
+        ui.circle(d.finger.x, d.finger.y, (30f + 16f * glow) * k, Palette.IVORY, 0.12f + 0.16f * glow)
+        ui.ring(d.finger.x, d.finger.y, (36f + 14f * glow) * k, 4f * k, Palette.IVORY, 0.35f + 0.55f * glow)
+    }
+
+    private fun guide(c: TouchControls, to: Vector2, radius: Float, bow: Float, color: Color, gesture: DefenseSwipeController.Gesture) {
+        val d = c.defense
+        val chosen = d.fired == gesture
+        val lit = if (chosen) 1f else if (d.leaning == gesture && d.fired == DefenseSwipeController.Gesture.NONE) d.progress else 0f
+        val from = c.anchorCenter
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        val length = kotlin.math.sqrt(dx * dx + dy * dy)
+        val start = c.anchorRadius * 0.62f / length
+        val end = 1f - (radius + 12f * c.size) / length
+        // Arco cuadrático de borde a borde, un punto más ancho cuanto más se acerca el pulgar.
+        fun x(t: Float) = from.x + dx * t - dy * bow * 4f * t * (1f - t)
+        fun y(t: Float) = from.y + dy * t + dx * bow * 4f * t * (1f - t)
+        val width = (5f + 7f * lit) * c.size
+        val alpha = 0.45f + 0.55f * lit
+        for (i in 0 until GUIDE_STEPS) {
+            val a = start + (end - start) * i / GUIDE_STEPS
+            val b = start + (end - start) * (i + 1) / GUIDE_STEPS
+            ui.line(x(a), y(a), x(b), y(b), width, width, if (lit > 0f) color else Palette.IVORY, alpha)
+        }
+        val back = end - 26f * c.size / length
+        ui.line(x(back), y(back), x(end) + (x(end) - x(back)) * 0.35f, y(end) + (y(end) - y(back)) * 0.35f, (26f + 12f * lit) * c.size, 0f, if (lit > 0f) color else Palette.IVORY, alpha)
     }
 
     private fun passDetail(session: GameSession, me: Player, mine: Boolean): String {
@@ -198,6 +236,7 @@ class StreetHud(private val ui: UiCanvas) {
     }
 
     private companion object {
+        const val GUIDE_STEPS = 6
         val GUARD_BLUE = Color(0.16f, 0.42f, 0.78f, 1f)
     }
 }

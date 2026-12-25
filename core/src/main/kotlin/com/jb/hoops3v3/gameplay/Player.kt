@@ -112,7 +112,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     val input = PlayerInput()
 
     var yaw = MathUtils.PI
-        private set
+        internal set
     var grounded = true
         private set
     var airTime = 0f
