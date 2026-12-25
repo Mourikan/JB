@@ -74,7 +74,7 @@ class MatchManager(val target: Int) {
     }
 
     val clockExpired: Boolean get() = phase == Phase.LIVE_PLAY && shotClock <= 0f
-    val celebrationOver: Boolean get() = phase == Phase.SCORE_CELEBRATION && phaseTime >= CELEBRATION_TIME
+    val celebrationOver: Boolean get() = phase == Phase.SCORE_CELEBRATION && phaseTime >= CelebrationDirector.DURATION
     val deadOver: Boolean get() = phase == Phase.DEAD && phaseTime > DEAD_TIME
 
     /** Alguien aseguró el balón. Devuelve verdadero si cambia la posesión. */
@@ -130,7 +130,6 @@ class MatchManager(val target: Int) {
         const val SHOT_CLOCK = 14f
         const val EXACT_TARGET = 21
         const val BUST_SCORE = 15
-        const val CELEBRATION_TIME = 0.85f
         private const val DEAD_TIME = 1.5f
     }
 }

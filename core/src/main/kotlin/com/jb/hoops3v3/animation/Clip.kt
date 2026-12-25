@@ -3,7 +3,7 @@ package com.jb.hoops3v3.animation
 import com.jb.hoops3v3.animation.clips.*
 
 /**
- * Catálogo de callejero: 46 clips numerados. El 34 y el 45 llevan además su reacción (robo al aire y derribo).
+ * Catálogo de callejero: 58 clips numerados. El 34 y el 45 llevan además su reacción (robo al aire y derribo).
  * [fade] es la duración del fundido de entrada en segundos.
  */
 enum class Clip(val number: Int, val motion: Motion, val fade: Float) {
@@ -58,5 +58,20 @@ enum class Clip(val number: Int, val motion: Motion, val fade: Float) {
     CATCH_ABSORB(44, CatchAbsorb, 0.16f),
     ANKLE_BREAKER_STUMBLE(45, AnkleBreakerStumble, 0.14f),
     KNOCKDOWN_NATURAL(45, KnockdownNatural, 0.12f),
-    CELEBRATION_STREET(46, CelebrationStreet, 0.18f)
+    CELEBRATION_STREET(46, CelebrationStreet, 0.18f),
+
+    HIGH_FIVE_DAP(47, HighFiveDap, 0.16f),
+    CHEST_BUMP(48, ChestBump, 0.14f),
+    CELEB_THREE_POINTER(49, CelebThreePointer, 0.18f),
+    CELEB_DUNK_ROAR(50, CelebDunkRoar, 0.16f),
+    CELEB_POINT_ASSIST(51, CelebPointAssist, 0.16f),
+    REACT_CONCEDED(52, ReactConceded, 0.24f),
+
+    PIVOT_PROTECT_HOLD(53, PivotProtectHold, 0.18f),
+    CATCH_PREPARE(54, CatchPrepare, 0.12f),
+
+    CALL_FOR_PASS(55, CallForPass, 0.20f),
+    OFFBALL_V_CUT(56, OffballVCut, 0.14f),
+    OFFBALL_REPOSITION_JOG(57, OffballRepositionJog, 0.20f),
+    OFFBALL_DENY_STANCE(58, OffballDenyStance, 0.20f)
 }

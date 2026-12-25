@@ -108,9 +108,6 @@ class SkinnedMeshBuilder {
         }
     }
 
-    private fun shape(t: Float, square: Float): Float =
-        if (square == 2f) t else abs(t).pow(2f / square) * if (t < 0f) -1f else 1f
-
     fun quad(i: Int, j: Int, k: Int, l: Int, inside: Vector3) {
         triangle(i, j, k, inside)
         triangle(i, k, l, inside)
@@ -132,8 +129,35 @@ class SkinnedMeshBuilder {
         surface(grid) { center }
     }
 
+    private val marks = ArrayList<IntRange>()
+    private var marked = 0
+
+    /** Cierra un nivel de detalle modelado a propósito: lo escrito desde el anterior. */
+    fun level() {
+        marks.add(marked until indices.size)
+        marked = indices.size
+    }
+
+    /** Suaviza cada pieza, conserva los niveles de [level] tal como se modelaron y añade el último reducido a [shadow] triángulos. */
+    fun finishLevels(shadow: Int) {
+        val owner = weld()
+        smooth(owner)
+        val stages = marks.map { r -> ShortArray(r.count()) { indices[r.first + it] } }
+        val simplifier = MeshSimplifier(owner, stages.last(), { v, k -> data[v * STRIDE + k] }, ::bend) { weights[it] }
+        compact(stages + simplifier.reduce(shadow))
+    }
+
     /** Calcula las normales y reduce la malla a cada número de triángulos de [targets], de mayor a menor. */
     fun finish(vararg targets: Int) {
+        val owner = weld()
+        smooth(owner)
+        val simplifier = MeshSimplifier(owner, indices.toArray(), { v, k -> data[v * STRIDE + k] }, ::bend) { weights[it] }
+        val stages = targets.map { simplifier.reduce(it) }
+        compact(stages)
+    }
+
+    /** Primer vértice de cada posición dentro de su pieza: los que coinciden comparten normal. */
+    private fun weld(): IntArray {
         val count = groups.size
         check(count < Short.MAX_VALUE) { "Malla de $count vértices" }
         val owner = IntArray(count)
@@ -143,10 +167,7 @@ class SkinnedMeshBuilder {
             val key = listOf(groups[i].toInt(), MathUtils.round(a.x * 20000f), MathUtils.round(a.y * 20000f), MathUtils.round(a.z * 20000f))
             owner[i] = known.getOrPut(key) { i }
         }
-        smooth(owner)
-        val simplifier = MeshSimplifier(owner, indices.toArray(), { v, k -> data[v * STRIDE + k] }, ::bend) { weights[it] }
-        val stages = targets.map { simplifier.reduce(it) }
-        compact(stages)
+        return owner
     }
 
     private fun smooth(owner: IntArray) {
@@ -187,7 +208,7 @@ class SkinnedMeshBuilder {
     /** Descarta los vértices que ningún nivel usa y encadena los índices de todos. */
     private fun compact(stages: List<ShortArray>) {
         val place = IntArray(groups.size) { -1 }
-        val kept = GdxFloatArray(stages.first().size * STRIDE)
+        val kept = GdxFloatArray(groups.size * STRIDE)
         val ranges = ArrayList<IndexRange>()
         indices.clear()
         for (stage in stages) {
@@ -257,7 +278,11 @@ class SkinnedMeshBuilder {
         }
     }
 
-    private companion object {
-        const val STRIDE = 12
+    companion object {
+        private const val STRIDE = 12
+
+        /** Seno o coseno de una elipse que con [square] mayor que 2 se vuelve cuadrada. */
+        fun shape(t: Float, square: Float): Float =
+            if (square == 2f) t else abs(t).pow(2f / square) * if (t < 0f) -1f else 1f
     }
 }

@@ -67,7 +67,8 @@ class CameraRig {
 
     fun update(dt: Float, session: GameSession, positions: Array<Vector3>, ballPos: Vector3) {
         val owner = session.handler.owner
-        val me = session.controlled ?: owner ?: session.players[0]
+        // Durante el festejo la cámara es para quien la metió.
+        val me = session.celebration.scorer ?: session.controlled ?: owner ?: session.players[0]
         // Sin balón el encuadre se reparte con la jugada.
         val attached = owner === me
         follow += ((if (attached) 0f else 0.38f) - follow) * (1f - exp(-3f * dt))

@@ -9,7 +9,7 @@ import kotlin.math.tanh
 import kotlin.random.Random
 
 /** Efectos del juego, sintetizados muestra a muestra. */
-enum class Sfx { BOUNCE, SWISH, RIM, BOARD, SQUEAK, WHISTLE, CHEER, FENCE, THUD }
+enum class Sfx { BOUNCE, SWISH, RIM, BOARD, SQUEAK, WHISTLE, CHEER, FENCE, THUD, CLAP }
 
 /** Genera cada efecto en memoria como un `.wav` PCM de 16 bits mono. */
 object StreetAudioSynth {
@@ -29,6 +29,7 @@ object StreetAudioSynth {
             Sfx.CHEER -> cheer()
             Sfx.FENCE -> fence()
             Sfx.THUD -> thud()
+            Sfx.CLAP -> clap()
         }
         val peak = wave.maxOf { abs(it) }.coerceAtLeast(1e-4f)
         val attack = RATE / 1000
@@ -83,6 +84,16 @@ object StreetAudioSynth {
             val low = body.next(78f + 95f * exp(-t * 55f)) * exp(-t * 17f)
             val air = ring.next(410f - 90f * min(t * 8f, 1f)) * exp(-t * 34f) * 0.20f
             tanh((low + air) * 1.6f) + slap.band(1700f, 0.9f) * exp(-t * 120f) * 0.55f
+        }
+    }
+
+    /** Palmada: chasquido seco de dos palmas con el aire que escapa detrás. */
+    private fun clap(): FloatArray {
+        val skin = Noise(17)
+        val air = Noise(23)
+        val cup = Oscillator()
+        return synth(0.16f) { t ->
+            tanh((skin.band(1450f, 1.4f) * exp(-t * 62f) * 2.2f + air.band(2900f, 0.8f) * exp(-t * 110f) * 0.8f + cup.next(330f) * exp(-t * 70f) * 0.35f) * 1.4f)
         }
     }
 

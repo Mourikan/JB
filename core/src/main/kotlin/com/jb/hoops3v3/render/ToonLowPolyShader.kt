@@ -4,6 +4,7 @@ import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.g3d.Renderable
 import com.badlogic.gdx.graphics.g3d.Shader
+import com.badlogic.gdx.graphics.g3d.attributes.FloatAttribute
 import com.badlogic.gdx.graphics.g3d.shaders.DefaultShader
 import com.badlogic.gdx.graphics.g3d.utils.DefaultShaderProvider
 import com.badlogic.gdx.graphics.g3d.utils.RenderContext
@@ -14,32 +15,28 @@ class ToonLight {
     val shade = Color(0.40f, 0.37f, 0.66f, 1f)
     val middle = Color(0.80f, 0.70f, 0.78f, 1f)
     val lit = Color(1.10f, 0.98f, 0.82f, 1f)
-    val rim = Color(1f, 0.80f, 0.58f, 1f)
 
-    /** Contraluz del lado de la sombra: neón o cielo de cada cancha. */
-    val neon = Color(0.35f, 0.45f, 1f, 1f)
+    /** Dos tonos de los jugadores y del balón: sombra azul lavanda limpia y sol cálido. */
+    val ambient = Color(0.64f, 0.64f, 0.84f, 1f)
+    val sun = Color(1.08f, 1.01f, 0.92f, 1f)
 }
 
 /**
- * Cel-shading universal: N·L (con la sombra proyectada dentro) cuantizado en tres bandas suaves, sol cálido contra
- * sombra violeta. Los personajes y el balón (brillo definido en el material) añaden destello estilizado y contraluz;
- * el suelo, un reflejo rasante del sol. Admite mallas con huesos.
+ * Cel-shading del escenario: N·L (con la sombra proyectada dentro) cuantizado en tres bandas suaves, sol cálido contra
+ * sombra violeta; el suelo añade un reflejo rasante del sol. Admite mallas con huesos. Lo que lleva brillo en el
+ * material, jugadores y balón, va con [CleanStylizedCharacterShader].
  */
 class ToonLowPolyShader(renderable: Renderable, config: Config, private val light: ToonLight, program: ShaderProgram) :
     DefaultShader(renderable, config, program) {
     private val shade = register(Uniform("u_shade"))
     private val middle = register(Uniform("u_middle"))
     private val lit = register(Uniform("u_lit"))
-    private val rim = register(Uniform("u_rim"))
-    private val neon = register(Uniform("u_neon"))
 
     override fun begin(camera: Camera, context: RenderContext) {
         super.begin(camera, context)
         set(shade, light.shade.r, light.shade.g, light.shade.b)
         set(middle, light.middle.r, light.middle.g, light.middle.b)
         set(lit, light.lit.r, light.lit.g, light.lit.b)
-        set(rim, light.rim.r, light.rim.g, light.rim.b)
-        set(neon, light.neon.r, light.neon.g, light.neon.b)
     }
 
     class Provider(private val light: ToonLight) : DefaultShaderProvider(
@@ -61,8 +58,11 @@ class ToonLowPolyShader(renderable: Renderable, config: Config, private val ligh
 
         /** Si el controlador rechaza el shader propio se sigue jugando con el de libGDX. */
         override fun createShader(renderable: Renderable): Shader {
-            val program = ShaderProgram(createPrefix(renderable, config) + VERTEX, createPrefix(renderable, config) + FRAGMENT).takeIfCompiled("toon")
-            return if (program != null) ToonLowPolyShader(renderable, config, light, program) else DefaultShader(renderable, fallback)
+            val prefix = createPrefix(renderable, config)
+            val character = renderable.material.has(FloatAttribute.Shininess)
+            val program = ShaderProgram(prefix + VERTEX, prefix + if (character) CleanStylizedCharacterShader.FRAGMENT else FRAGMENT)
+                .takeIfCompiled(if (character) "jugadores" else "toon") ?: return DefaultShader(renderable, fallback)
+            return if (character) CleanStylizedCharacterShader(renderable, config, light, program) else ToonLowPolyShader(renderable, config, light, program)
         }
     }
 
@@ -144,11 +144,6 @@ uniform HIGH vec4 u_cameraPosition;
 uniform vec3 u_shade;
 uniform vec3 u_middle;
 uniform vec3 u_lit;
-uniform vec3 u_rim;
-uniform vec3 u_neon;
-#ifdef shininessFlag
-uniform float u_shininess;
-#endif
 #ifdef specularColorFlag
 uniform vec4 u_specularColor;
 #endif
@@ -204,7 +199,6 @@ void main() {
     vec4 diffuse = vec4(1.0);
 #ifdef diffuseTextureFlag
     diffuse *= texture2D(u_diffuseTexture, v_uv);
-    float gloss = diffuse.a;
 #endif
 #ifdef diffuseColorFlag
     diffuse *= u_diffuseColor;
@@ -241,22 +235,6 @@ void main() {
 
     vec3 view = vec3(toEye / range);
     #ifdef lightingFlag
-    #ifdef shininessFlag
-        #ifndef diffuseTextureFlag
-            float gloss = 1.0;
-        #endif
-        gloss *= u_shininess;
-        float facing = max(dot(normal, view), 0.0);
-        // Destello de borde neto: solo en zapatillas, pelo, balón y piel en su justa medida.
-        float spot = max(dot(normal, normalize(view - u_dirLights[0].direction)), 0.0);
-        float sharp = smoothstep(0.945, 0.965, spot) * smoothstep(0.30, 0.55, gloss) * 0.55;
-        float broad = smoothstep(0.80, 0.98, spot) * gloss * 0.22;
-        color += u_lit * (sharp + broad) * low;
-        // Contraluz: cálido hacia el sol, neón en la sombra.
-        float edge = 1.0 - facing;
-        float rim = smoothstep(0.58, 0.82, edge) * (0.35 + 0.65 * max(normal.y * 0.5 + 0.5, 0.0));
-        color += mix(u_neon * 0.34, u_rim * 0.50, low) * rim;
-    #endif
     #ifdef specularColorFlag
         // Sol rasante sobre el asfalto pintado, roto por el grano de la textura.
         vec3 bounce = reflect(u_dirLights[0].direction, normal);

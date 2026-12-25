@@ -62,6 +62,7 @@ object PhoneTest {
             MatchAudit.matches(6, failures)
         }
         if (wants("animacion")) AnimationTest.all(failures)
+        if (wants("vivo")) LiveMotionTest.all(failures)
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)
@@ -641,7 +642,7 @@ object PhoneTest {
             while (session.baskets == before && left-- > 0) advance("canasta $round")
             check(session.baskets == before + 1) { "La canasta forzada $round no cuenta: fase ${session.match.phase}, sacar=${session.match.mustClear}, balón ${session.world.ball.pos}, dueño ${session.handler.owner?.index}, aviso ${session.feedback.text}" }
             check(session.match.phase == Phase.SCORE_CELEBRATION) { "Sin festejo tras la canasta: ${session.match.phase}" }
-            left = 80
+            left = 100
             while (session.match.phase == Phase.SCORE_CELEBRATION && left-- > 0) advance("festejo $round")
             check(session.match.phase == Phase.INBOUND_CHECK && session.match.possession == 1 - team) { "No saca el equipo que encajó" }
             if (team == 1) {
@@ -790,9 +791,9 @@ object PhoneTest {
 
     /** Cantidad de tonos distintos en pantalla: una textura o una malla perdida deja el cuadro casi liso. */
     private fun shades(name: String): Int {
-        val shot = Pixmap.createFromFrameBuffer(0, 0, WIDTH / 5, HEIGHT / 5)
+        val shot = Pixmap.createFromFrameBuffer(0, 0, WIDTH, HEIGHT)
         val seen = HashSet<Int>()
-        for (y in 0 until shot.height) for (x in 0 until shot.width) seen.add(shot.getPixel(x, y) ushr 11)
+        for (y in 0 until shot.height step 3) for (x in 0 until shot.width step 3) seen.add(shot.getPixel(x, y) ushr 11)
         PixmapIO.writePNG(Gdx.files.absolute("${System.getProperty("shots")}/$name.png"), shot, 6, true)
         shot.dispose()
         return seen.size

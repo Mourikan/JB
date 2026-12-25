@@ -11,6 +11,9 @@ import com.jb.hoops3v3.physics.Court
 enum class CueKind {
     /** Tapón limpio. */
     BLOCK,
+
+    /** Choque de manos o de pechos entre compañeros. */
+    CLAP,
     BOUNCE, RIM, BOARD, FENCE, SWISH, DUNK, TRIPLE, BASKET, PERFECT, WHISTLE,
 
     /** Arrancada, frenada o cambio de dirección brusco. */
@@ -58,6 +61,7 @@ class GameWatcher {
     private var fence = 0
     private var score = 0
     private var fouls = 0
+    private var claps = 0
     private var messageAge = 0f
     private var blockAge = 9f
     private var ballSpeed = 0f
@@ -82,6 +86,8 @@ class GameWatcher {
         if (w.fenceHits != fence) add(CueKind.FENCE, MathUtils.clamp(ballSpeed / 8f, 0.2f, 1f), b.x, b.y, b.z)
 
         if (now.blockAge < blockAge) now.blockPoint.let { add(CueKind.BLOCK, 1f, it.x, it.y, it.z) }
+
+        if (now.celebration.claps != claps) now.celebration.clapPoint.let { add(CueKind.CLAP, 1f, it.x, it.y, it.z) }
 
         val text = now.feedback.text
         val fresh = now.feedback.age < messageAge
@@ -152,6 +158,7 @@ class GameWatcher {
         fence = w.fenceHits
         score = total
         fouls = fouled
+        claps = now.celebration.claps
         messageAge = now.feedback.age
         blockAge = now.blockAge
         ballSpeed = w.ball.vel.len()

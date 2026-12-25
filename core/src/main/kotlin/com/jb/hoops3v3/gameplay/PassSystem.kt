@@ -167,6 +167,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
             from.begin(Move.NONE)
             from.pickupLock = 0.5f
             session.handler.handTo(to)
+            session.onFed(from, to)
             session.onTeamReceived(to)
             session.feedback.show("HAND-OFF", session.toneFor(to.team))
         } else if (event.time > HAND_OFF_TIME) {

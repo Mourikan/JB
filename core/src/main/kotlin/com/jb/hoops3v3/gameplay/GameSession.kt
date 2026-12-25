@@ -51,6 +51,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val fouls = FoulSystem(this)
     val steals = StealPhysicsSystem(this)
     val autoSwitch = AutoSwitchController(this)
+    val celebration = CelebrationDirector(this)
     val meter = ShotMeter()
     private val detector = ScoreDetector()
     private val solver = ShotSolver()
@@ -98,6 +99,15 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     /** Gesto que la metió limpia; [Move.OOP] si fue alley-oop. */
     var basketMove = Move.NONE
+        private set
+
+    /** Quién dio el último pase bueno, a quién y hace cuánto. */
+    private var feeder: Player? = null
+    private var fed: Player? = null
+    private var fedAge = 9f
+
+    /** Asistente del tiro en curso o de la última canasta. */
+    var assister: Player? = null
         private set
 
     /** Pase de saque en vuelo: solo puede cogerlo su destinatario. */
@@ -200,6 +210,15 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     internal fun touched(p: Player) {
         lastTouch = p.team
     }
+
+    /** [to] recibió de [from]: si anota pronto, es asistencia. */
+    internal fun onFed(from: Player, to: Player) {
+        feeder = from
+        fed = to
+        fedAge = 0f
+    }
+
+    private fun feederOf(p: Player): Player? = feeder?.takeIf { fed === p && it.team == p.team && it !== p && fedAge < ASSIST_TIME }
 
     internal fun releaseBall(p: Player) {
         touched(p)
@@ -475,6 +494,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         ai.step(dt)
         if (match.phase == Phase.INBOUND_CHECK) stepInbound()
         if (!playing) for (p in players) p.input.clear()
+        celebration.step(dt)
+        fedAge += dt
 
         val loose = handler.state == BallState.LOOSE
         for (p in players) {
@@ -577,6 +598,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         touched(p)
         match.onSecured(p)
         handler.secure(p)
+        aerial.lob?.let { if (it.throwerId != p.index) onFed(players[it.throwerId], p) }
         onTeamReceived(p)
         takeoffDistance = p.hoopDistance
         p.catchToDunk(TAP_TIME)
@@ -742,6 +764,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     private fun startShot(p: Player, kind: Move) {
         releaseBall(p)
         shooter = p
+        assister = feederOf(p)
         shotMove = kind
         shotIsOop = false
         shotValue = ScoreDetector.valueFrom(takeoffDistance)
@@ -754,7 +777,8 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     // ---------------------------------------------------------------- cuerpos
 
     private fun bodyRadius(p: Player) =
-        if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else Player.BODY_RADIUS
+        if (p.move == Move.BUMP) 0.5f * CelebrationDirector.BUMP_GAP
+        else if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else Player.BODY_RADIUS
 
     private fun bodyWeight(p: Player) = when {
         p.move == Move.DUNK && !p.grounded -> 3f
@@ -925,6 +949,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             basketValue = points
             basketMove = if (clean && shotIsOop) Move.OOP else if (clean) shotMove else Move.NONE
             scorer = shooter?.takeIf { it.team == team }
+            celebration.begin(scorer, assister, basketMove, points, team, match.busted)
         }
         shotLive = false
         shotPending = false
@@ -993,12 +1018,14 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val rebound = !touchedFloor && match.phase == Phase.LIVE_PLAY && shooter != null && !shotLive &&
             world.hoopHits != hoopHitsSeen
         val stolenPass = pass != null && players[pass.from].team != p.team
-        if (pass != null && pass.to == p.index) passes.completed++
+        val received = pass != null && pass.to == p.index
+        if (received) passes.completed++
+        if (pass != null && !stolenPass) onFed(players[pass.from], p)
         touched(p)
         val before = match.possession
         val changed = match.onSecured(p)
         if (rebound && !changed) match.renewClock()
-        handler.secure(p)
+        handler.secure(p, received)
         clearShot()
         onTeamReceived(p)
         if (before != match.possession) ai.onPossessionChanged()
@@ -1104,6 +1131,22 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         setupCheck(match.nextAttack)
     }
 
+    /** Sitio que ocupará [p] en el próximo saque de [team], en [out]. */
+    fun checkSpot(p: Player, team: Int, out: Vector3): Boolean {
+        var i = 0
+        for (q in players) {
+            if (q === p) break
+            if (q.team == p.team && q.active) i++
+        }
+        if (!p.active || i >= CHECK_X.size) return false
+        out.set(CHECK_X[i], 0f, CHECK_Z[i])
+        if (p.team != team) {
+            val d = Court.distanceToHoop(out.x, out.z)
+            out.set(MathUtils.lerp(out.x, Court.HOOP_X, CHECK_GAP / d), 0f, MathUtils.lerp(out.z, Court.HOOP_Z, CHECK_GAP / d))
+        }
+        return true
+    }
+
     /** Saque arriba: atacantes abiertos fuera del arco y cada defensor entre su par y el aro. */
     private fun setupCheck(team: Int) {
         match.startCheck(team)
@@ -1116,7 +1159,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         for ((i, p) in defenders.withIndex()) {
             val target = attackers[min(i, attackers.size - 1)]
             val d = max(target.hoopDistance, 0.1f)
-            val k = 1.9f / d
+            val k = CHECK_GAP / d
             p.place(
                 MathUtils.lerp(target.pos.x, Court.HOOP_X, k) + if (i >= attackers.size) 1.2f * i else 0f,
                 MathUtils.lerp(target.pos.z, Court.HOOP_Z, k)
@@ -1129,6 +1172,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         steals.reset()
         inbounding = false
         scorer = null
+        assister = null
+        feeder = null
+        fed = null
+        celebration.reset()
         meter.clear()
         handler.give(attackers[0])
         touched(attackers[0])
@@ -1146,8 +1193,12 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         /** El sacador, a 7.4 m del aro: detrás del arco. Los otros dos, abiertos en las alas. */
         private val CHECK_X = floatArrayOf(0f, -5.4f, 5.4f)
         private val CHECK_Z = floatArrayOf(Court.HOOP_Z + 7.4f, 6.6f, 6.6f)
+        private const val CHECK_GAP = 1.9f
+
+        /** Entre recibir y tirar para que cuente como asistencia. */
+        private const val ASSIST_TIME = 4f
         private const val BUST_NOTICE = 2.6f
-        private const val INBOUND_AI_DELAY = 0.75f
+        private const val INBOUND_AI_DELAY = 0.40f
         private const val INBOUND_WALK_DELAY = 2.5f
         private const val PUMP_COOLDOWN = 0.35f
         private const val FEINT_COOLDOWN = 0.5f

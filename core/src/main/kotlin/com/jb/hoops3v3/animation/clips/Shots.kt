@@ -21,14 +21,14 @@ object PumpFakeSell : Motion() {
     private val RISE = KeyframeCurve(Ease.OVERSHOOT, 0f, 0f, 0.11f, 1f, 0.18f, 1f, 0.32f, 0f)
 
     override fun ClipRig.lower() {
-        val up = RISE.at(p.moveTime)
-        o.pelvis(0f, height(FLEX.at(p.moveTime)), 0f)
+        val up = RISE.at(moveClock)
+        o.pelvis(0f, height(FLEX.at(moveClock)), 0f)
         o.turn(Pose.PELVIS, 11f - 10f * up, 4f)
         plant(0.17f, 0.045f)
     }
 
     override fun ClipRig.torso() {
-        val up = RISE.at(p.moveTime)
+        val up = RISE.at(moveClock)
         o.turn(Pose.SPINE, 8f - 11f * up)
         o.turn(Pose.CHEST, -2f - 6f * up)
         o.turn(Pose.NECK, -8f - 6f * up)
@@ -47,7 +47,7 @@ open class Jumper(private val fade: Float) : Motion() {
 
     override fun ClipRig.lower() {
         if (p.grounded) {
-            val k = dip.at(p.moveTime)
+            val k = dip.at(moveClock)
             o.pelvis(0f, height(44f) - 0.16f * k, -0.05f * k)
             o.turn(Pose.PELVIS, 7f + 13f * k, 5f)
             plant(0.17f, 0.045f, 0.15f * k)
@@ -68,7 +68,7 @@ open class Jumper(private val fade: Float) : Motion() {
 
     override fun ClipRig.torso() {
         if (p.grounded && hasBall) {
-            val k = dip.at(p.moveTime)
+            val k = dip.at(moveClock)
             o.turn(Pose.SPINE, 6f + 7f * k)
             o.turn(Pose.CHEST, -2f, -3f)
             o.turn(Pose.NECK, -11f - 9f * k)

@@ -7,6 +7,7 @@ import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -41,7 +42,8 @@ class ClipRig(private val skeleton: Skeleton18) {
     /** Tiempo desde que se soltó el tiro o el pase. */
     var follow = 9f
 
-    /** El último balón soltado fue un pase picado. */
+    /** Segundos del gesto en curso: sigue corriendo si la acción ya acabó pero el gesto aún se está viendo. */
+    var moveClock = 0f
 
     /** Segundos que lleva sonando el clip de cada capa. */
     var lowerClock = 0f
@@ -161,6 +163,16 @@ class ClipRig(private val skeleton: Skeleton18) {
         o.foot(side, width * sign(side), BodyShape.ANKLE + raise, front, pitch, knee)
 
     // ---------------------------------------------------------------- brazos
+
+    /** Grados que hay que girar el tronco para encarar el balón: con el signo de los canales de giro. */
+    fun toBall(limit: Float) = MathUtils.clamp(-atan2(ball.x, max(ball.z, 0.05f)) * MathUtils.radiansToDegrees, -limit, limit)
+
+    /** Punto del mundo en el marco del jugador, en [t]. */
+    fun local(x: Float, y: Float, z: Float): Vector3 {
+        val dx = x - p.pos.x
+        val dz = z - p.pos.z
+        return t.set(dx * p.right.x + dz * p.right.z, y - p.pos.y, dx * p.forward.x + dz * p.forward.z)
+    }
 
     /** Guarda dónde han quedado los hombros en el marco del jugador, con el tronco ya resuelto. */
     fun readShoulders() {

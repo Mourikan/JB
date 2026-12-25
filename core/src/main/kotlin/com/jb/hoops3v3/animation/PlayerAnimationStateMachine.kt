@@ -1,21 +1,33 @@
 package com.jb.hoops3v3.animation
 
+import com.jb.hoops3v3.gameplay.Celebration
 import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
-import com.jb.hoops3v3.gameplay.Phase
+import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/** Elige qué clip suena en las piernas y cuál en el tronco y los brazos a partir de lo que ocurre en el partido. */
-class ClipSelector {
+/**
+ * Estado visible de un jugador: qué clip suena en las piernas y cuál en el tronco y los brazos.
+ *
+ * Prioridad de la capa superior: acción en curso, festejo, gesto aún bloqueado por [actionLockTimer], balón en las manos,
+ * recepción, acompañamiento del tiro, intención sin balón y, por último, la marcha. Un gesto transitorio (pase, recepción,
+ * finta, manotazo, festejo) no lo pisa la marcha hasta que se ha visto entero, mientras las piernas siguen a lo suyo.
+ */
+class PlayerAnimationStateMachine {
     var lower = Clip.IDLE_ATHLETIC_BREATHE
         private set
     var upper = Clip.IDLE_ATHLETIC_BREATHE
         private set
 
+    /** Segundos que el gesto de arriba sigue siendo intocable para la marcha y las esperas. */
+    var actionLockTimer = 0f
+        private set
+
+    private var hadBall = false
     private var move = Move.NONE
     private var moveTime = 0f
     private var grounded = true
@@ -34,9 +46,13 @@ class ClipSelector {
         sinceLanding = 9f
         sinceBrake = 9f
         sinceCut = 9f
+        actionLockTimer = 0f
+        hadBall = false
+        lower = Clip.IDLE_ATHLETIC_BREATHE
+        upper = Clip.IDLE_ATHLETIC_BREATHE
     }
 
-    fun select(dt: Float, rig: ClipRig) {
+    fun update(dt: Float, rig: ClipRig) {
         val s = rig.session
         val p = rig.p
         if (p.move != move || p.moveTime < moveTime) {
@@ -46,9 +62,15 @@ class ClipSelector {
         moveTime = p.moveTime
         observe(dt, rig)
 
+        actionLockTimer = max(actionLockTimer - dt, 0f)
+
         val whole = gesture(rig)
+        // Al soltar el pase empieza a contar el acompañamiento.
+        if (hadBall && !rig.hasBall && passing(upper)) actionLockTimer = PASS_LOCK
+        hadBall = rig.hasBall
         if (whole != null) {
-            upper = whole
+            rig.moveClock = p.moveTime
+            raise(whole)
             lower = when {
                 // El tiro ya salió y los pies tocaron suelo: las piernas quedan libres.
                 whole == Clip.PASS_CHEST_SNAP || whole == Clip.PASS_BOUNCE_LOW -> if (p.grounded) whole else Clip.JUMPER_CLEAN
@@ -56,11 +78,64 @@ class ClipSelector {
                 p.move == Move.GATHER && whole == Clip.LAYUP_FINGER_ROLL -> Clip.SPRINT_LEAN
                 else -> whole
             }
-            if (whole.number in 20..29 || whole.number in 40..42) released = whole
+            if (whole.number in 20..29) released = whole
+            return
+        }
+        rig.moveClock += dt
+        val party = if (p.grounded) celebration(rig) else null
+        if (party != null) {
+            raise(party)
+            lower = party
             return
         }
         lower = if (p.grounded) stride(rig) else Clip.JUMPER_CLEAN
-        upper = carry(rig)
+        val next = carry(rig)
+        if (next != upper && !(actionLockTimer > 0f && holds(rig, next))) raise(next)
+    }
+
+    /** Cambia el gesto de arriba y lo protege el tiempo que necesita para leerse. */
+    private fun raise(next: Clip) {
+        if (next == upper) return
+        upper = next
+        actionLockTimer = when (next) {
+            Clip.PASS_CHEST_SNAP, Clip.PASS_BOUNCE_LOW, Clip.PASS_OVERHEAD_LOB, Clip.HANDOFF_PITCH -> PASS_LOCK
+            Clip.CATCH_ABSORB -> CATCH_TIME
+            Clip.STEAL_POKE_LUNGE, Clip.ANKLE_BREAKER_STUMBLE, Clip.STEAL_WHIFF_RECOIL -> 0.30f
+            Clip.JAB_STEP_FAKE, Clip.PUMP_FAKE_SELL, Clip.CROSSOVER_KILLER, Clip.BETWEEN_THE_LEGS, Clip.BEHIND_THE_BACK,
+            Clip.SHAMMGOD, Clip.HESI_STUTTER, Clip.SPIN_MOVE_360, Clip.STEP_BACK_SNATCH, Clip.CATCH_PREPARE -> 0.26f
+            Clip.CALL_FOR_PASS, Clip.OFFBALL_V_CUT, Clip.OFFBALL_REPOSITION_JOG, Clip.OFFBALL_DENY_STANCE -> 0.34f
+            else -> if (next.number in 46..52) 0.45f else 0f
+        }
+    }
+
+    private fun passing(clip: Clip) = clip.number in 40..43
+
+    /** El gesto protegido sigue teniendo sentido frente a [next]: el balón cambió de manos o llega un pase y ya no. */
+    private fun holds(rig: ClipRig, next: Clip): Boolean = when (upper) {
+        Clip.PASS_CHEST_SNAP, Clip.PASS_BOUNCE_LOW, Clip.PASS_OVERHEAD_LOB, Clip.HANDOFF_PITCH, Clip.STEAL_POKE_LUNGE -> !rig.hasBall
+        Clip.CATCH_ABSORB -> rig.hasBall && !rig.session.handler.dribbling
+        Clip.JAB_STEP_FAKE, Clip.PUMP_FAKE_SELL -> rig.hasBall && !rig.session.handler.dribbling
+        Clip.CROSSOVER_KILLER, Clip.BETWEEN_THE_LEGS, Clip.BEHIND_THE_BACK, Clip.SHAMMGOD, Clip.HESI_STUTTER, Clip.SPIN_MOVE_360,
+        Clip.STEP_BACK_SNATCH -> rig.hasBall
+        Clip.CATCH_PREPARE -> !rig.hasBall
+        Clip.CALL_FOR_PASS, Clip.OFFBALL_V_CUT, Clip.OFFBALL_REPOSITION_JOG, Clip.OFFBALL_DENY_STANCE -> !rig.hasBall && next != Clip.CATCH_PREPARE
+        // Terminado el festejo empieza otra jugada.
+        else -> upper.number !in 46..52
+    }
+
+    private fun celebration(rig: ClipRig): Clip? {
+        val party = rig.session.celebration
+        return when (party.roleOf(rig.p)) {
+            Celebration.NONE -> null
+            // Si el partido acabó con esa canasta, el choque da paso al puño en alto.
+            Celebration.HIGH_FIVE -> if (party.contactTime > MEET_TIME) Clip.CELEBRATION_STREET else Clip.HIGH_FIVE_DAP
+            Celebration.CHEST_BUMP -> if (party.contactTime > MEET_TIME) Clip.CELEBRATION_STREET else Clip.CHEST_BUMP
+            Celebration.THREE -> Clip.CELEB_THREE_POINTER
+            Celebration.ROAR -> Clip.CELEB_DUNK_ROAR
+            Celebration.POINT -> Clip.CELEB_POINT_ASSIST
+            Celebration.CHEER -> Clip.CELEBRATION_STREET
+            Celebration.CONCEDED -> Clip.REACT_CONCEDED
+        }
     }
 
     /** Gestos de cuerpo entero dictados por la acción en curso. */
@@ -97,10 +172,10 @@ class ClipSelector {
             Move.JAB -> Clip.JAB_STEP_FAKE
             Move.STEAL -> Clip.STEAL_POKE_LUNGE
             Move.FOUL -> Clip.HARD_FOUL_WRAP
+            Move.BUMP -> Clip.CHEST_BUMP
             Move.NONE -> when {
                 p.slip > 0f -> Clip.ANKLE_BREAKER_STUMBLE
                 p.recovery > 0f -> Clip.STEAL_WHIFF_RECOIL
-                p.grounded && s.match.phase == Phase.SCORE_CELEBRATION && s.scorer === p -> Clip.CELEBRATION_STREET
                 else -> null
             }
         }
@@ -162,12 +237,16 @@ class ClipSelector {
             sinceLanding < 0.30f || p.guardPress >= 0f -> Clip.LANDING_SQUASH
             sinceCut < 0.26f -> Clip.CUT_EXPLOSIVE
             sinceBrake < 0.28f -> Clip.HARD_BRAKE_PLANT
-            rig.hasBall && !dribbling -> if (catching(rig)) Clip.CATCH_ABSORB else Clip.TRIPLE_THREAT_STANCE
+            rig.hasBall && !dribbling -> held(rig)
             dribbling && attackingLow(p) -> Clip.DRIBBLE_LOW_ATTACK
+            p.offBall == OffBall.V_CUT && p.speed < 4.2f -> Clip.OFFBALL_V_CUT
             p.speed > (if (lower == Clip.SPRINT_LEAN) 3.6f else 4.2f) -> Clip.SPRINT_LEAN
             dribbling -> if (p.speed > (if (lower == Clip.SIZE_UP_BOUNCE) 0.7f else 0.4f)) Clip.DRIBBLE_CRUISE else Clip.SIZE_UP_BOUNCE
             boxingOut(s, p) -> Clip.BOX_OUT_SEAL
             contesting(s, p) -> Clip.CLOSEOUT_CONTEST
+            p.offBall == OffBall.DENY -> Clip.OFFBALL_DENY_STANCE
+            p.offBall == OffBall.CALL && p.speed < 2.6f -> Clip.CALL_FOR_PASS
+            p.offBall == OffBall.REPOSITION && p.speed > 0.35f -> Clip.OFFBALL_REPOSITION_JOG
             guarding(rig) -> Clip.DEFENSE_STANCE_SLIDE
             p.speed > (if (lower == Clip.JOG_OFFBALL) 0.3f else 0.5f) -> Clip.JOG_OFFBALL
             else -> Clip.IDLE_ATHLETIC_BREATHE
@@ -179,19 +258,43 @@ class ClipSelector {
         val s = rig.session
         val p = rig.p
         if (rig.hasBall) return when {
-            !s.handler.dribbling -> if (catching(rig)) Clip.CATCH_ABSORB else Clip.TRIPLE_THREAT_STANCE
+            !s.handler.dribbling -> held(rig)
             attackingLow(p) -> Clip.DRIBBLE_LOW_ATTACK
             p.speed > (if (upper == Clip.SIZE_UP_BOUNCE) 0.7f else 0.4f) -> Clip.DRIBBLE_CRUISE
             else -> Clip.SIZE_UP_BOUNCE
         }
-        if (s.passes.active?.to == p.index) return Clip.CATCH_ABSORB
+        val coming = s.passes.active?.to == p.index
+        if (coming && incoming(rig) < CATCH_RANGE) return Clip.CATCH_PREPARE
         if (rig.follow < ClipRig.FOLLOW_TIME) return released
+        // El pase aún está lejos: sigue con lo que hacía hasta abrir las manos.
+        if (coming) return if (upper.number in 55..58 || upper == Clip.CATCH_PREPARE) upper else Clip.CALL_FOR_PASS
+        when (p.offBall) {
+            OffBall.CALL -> return Clip.CALL_FOR_PASS
+            OffBall.V_CUT -> return Clip.OFFBALL_V_CUT
+            OffBall.REPOSITION -> if (p.speed > 0.35f) return Clip.OFFBALL_REPOSITION_JOG
+            OffBall.DENY -> return Clip.OFFBALL_DENY_STANCE
+            OffBall.NONE -> Unit
+        }
         val legs = lower
         // Los brazos acompañan a las piernas salvo que estén esperando un pase o acabando un tiro.
         return if (legs == Clip.JUMPER_CLEAN) Clip.LANDING_SQUASH else legs
     }
 
-    private fun catching(rig: ClipRig) = rig.session.handler.heldClock < 0.28f && rig.p.grounded && rig.p.move == Move.NONE
+    /** Balón agarrado: recién recibido, con el bote por gastar o ya gastado. */
+    private fun held(rig: ClipRig): Clip = when {
+        catching(rig) -> Clip.CATCH_ABSORB
+        rig.p.hasDribbled -> Clip.PIVOT_PROTECT_HOLD
+        else -> Clip.TRIPLE_THREAT_STANCE
+    }
+
+    /** Metros del balón que llega al pecho del receptor. */
+    private fun incoming(rig: ClipRig): Float {
+        val b = rig.ball
+        val y = b.y - 1.25f
+        return sqrt(b.x * b.x + y * y + b.z * b.z)
+    }
+
+    private fun catching(rig: ClipRig) = rig.session.handler.heldClock < CATCH_TIME && rig.p.grounded && rig.p.move == Move.NONE
 
     /** Balón protegido o entrando en la pintura. */
     private fun attackingLow(p: Player): Boolean =
@@ -207,6 +310,10 @@ class ClipSelector {
     }
 
     private companion object {
+        const val PASS_LOCK = 0.34f
+        const val CATCH_TIME = 0.28f
+        const val CATCH_RANGE = 2.5f
+        const val MEET_TIME = 0.95f
         const val WINDMILL_FROM = 1.92f
         const val PIN_RANGE = 1.9f
         const val CUT_ACCEL = 8.5f

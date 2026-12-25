@@ -13,7 +13,7 @@ import java.io.IOException
  */
 object BodyLibrary {
     private const val ROOT = "bodies"
-    private const val VERSION = 1
+    private const val VERSION = 6
 
     fun shape(look: StreetLook) = if (look.gender == Gender.FEMALE) BodyShape(0.178f, 0.096f) else BodyShape(0.216f, 0.100f)
 

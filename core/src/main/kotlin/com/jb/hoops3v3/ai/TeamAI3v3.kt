@@ -5,6 +5,7 @@ import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.PassSystem
 import com.jb.hoops3v3.gameplay.Player
@@ -56,6 +57,10 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         var role = Role.SPACE
         var roleClock = 0f
         var cutCooldown = 2f
+
+        /** Lado al que amaga antes de cortar. */
+        var fakeSide = 1f
+        var guardedClock = 0f
         var slot = me.index % GameSession.TEAM
         var wander = 0f
 
@@ -126,8 +131,13 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         clock += dt
         observe(dt)
         val phase = session.match.phase
+        for (p in players) {
+            p.offBall = OffBall.NONE
+            p.face.setZero()
+        }
         if (phase != Phase.LIVE_PLAY) {
             for (b in brains) b.pressing = false
+            if (phase == Phase.INBOUND_CHECK) checkStance()
             return
         }
         if (planTick++ % PLAN_STEPS == 0) {
@@ -136,6 +146,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         }
         for (b in brains) {
             val p = b.me
+            if (p.active && p === session.controlled) userStance(p)
             if (!p.active || p === session.controlled) continue
             p.input.body = false
             p.input.lock = false
@@ -150,6 +161,44 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             stepPress(b)
             think(b, dt)
         }
+    }
+
+    /** Saque: los abiertos lo piden y sus defensores tapan la línea. */
+    private fun checkStance() {
+        val owner = session.handler.owner ?: return
+        for (p in players) if (p.active && p !== owner) {
+            if (p.team == owner.team) call(p, owner) else p.mark?.let { if (it !== owner) deny(p, it, owner) }
+        }
+    }
+
+    /** El usuario marca a otro que no lleva el balón: su cuerpo lo cuenta igual que el de la IA. */
+    private fun userStance(p: Player) {
+        val owner = session.handler.owner ?: return
+        if (owner.team == p.team || p.input.moveX * p.input.moveX + p.input.moveZ * p.input.moveZ > 0.01f) return
+        val mark = p.mark ?: return
+        if (mark !== owner && p.distanceTo(owner) > 3f && !p.input.lock) deny(p, mark, owner)
+    }
+
+    private fun call(p: Player, owner: Player) {
+        p.offBall = OffBall.CALL
+        look(p, owner.pos.x, owner.pos.z)
+    }
+
+    /** Balón, tú y hombre: el cuerpo se abre para ver a los dos a la vez. */
+    private fun deny(p: Player, mark: Player, owner: Player) {
+        p.offBall = OffBall.DENY
+        val mx = mark.pos.x - p.pos.x
+        val mz = mark.pos.z - p.pos.z
+        val bx = owner.pos.x - p.pos.x
+        val bz = owner.pos.z - p.pos.z
+        val m = max(sqrt(mx * mx + mz * mz), 0.1f)
+        val b = max(sqrt(bx * bx + bz * bz), 0.1f)
+        p.face.set(mx / m + bx / b * 1.15f, 0f, mz / m + bz / b * 1.15f)
+        if (p.face.len2() < 0.05f) p.face.set(bx, 0f, bz)
+    }
+
+    private fun look(p: Player, x: Float, z: Float) {
+        p.face.set(x - p.pos.x, 0f, z - p.pos.z)
     }
 
     private fun think(b: Brain, dt: Float) {
@@ -493,6 +542,8 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             session.pressSecondary(me)
             return
         }
+        // Tras la finta con el bote gastado protege el balón y lee al defensor antes de arrancar.
+        if (session.handler.pivoting && b.planClock < PIVOT_HOLD) return
         val range = d < shotRange(me)
         // Debajo del aro y solo no hay nada que pensar.
         if (d < HumanizedAI.INSIDE && gap > 1.5f && b.ownClock > 0.25f) {
@@ -690,7 +741,11 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         when (b.role) {
             Role.SPACE -> {
                 if (wantsHandOff(b, owner, gap, dt)) enter(b, Role.HANDOFF)
-                else if (wantsCut(b, owner, dt)) enter(b, Role.CUT)
+                else if (wantsCut(b, owner, dt)) {
+                    enter(b, Role.CUT)
+                    // Amaga hacia fuera o hacia el balón, siempre al lado contrario del corte.
+                    b.fakeSide = if (me.pos.x >= 0f) 1f else -1f
+                }
             }
             Role.CUT -> if (b.roleClock > CUT_TIME || (me.hoopDistance < 1.5f && b.roleClock > 0.5f)) {
                 // No llegó el pase: de vuelta al perímetro.
@@ -703,14 +758,43 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             }
         }
         when (b.role) {
-            Role.CUT -> steer(b, MathUtils.clamp(me.pos.x * 0.2f, -0.7f, 0.7f), 2.6f, 0f, 0f, owner)
+            Role.CUT -> if (b.roleClock < FAKE_TIME) {
+                me.offBall = OffBall.V_CUT
+                go(me, b.fakeSide * 0.8f, 0.6f)
+                look(me, owner.pos.x, owner.pos.z)
+            } else {
+                me.offBall = OffBall.V_CUT
+                steer(b, MathUtils.clamp(me.pos.x * 0.2f, -0.7f, 0.7f), 2.6f, 0f, 0f, owner)
+            }
             Role.HANDOFF -> go(me, owner.pos.x + owner.vel.x * 0.2f - me.pos.x, owner.pos.z + owner.vel.z * 0.2f - me.pos.z)
             Role.SPACE -> {
                 // Pequeño vaivén para mantener ocupada a su marca.
                 b.wander += dt
                 val sway = MathUtils.sin(b.wander * 0.9f + me.index) * 0.35f
                 steer(b, SLOT_X[b.slot] * (1f - 0.02f * abs(sway)), SLOT_Z[b.slot] + sway, 0f, 0f, owner)
+                stance(b, owner, dt)
             }
+        }
+    }
+
+    /** En su puesto y solo, pide el balón; tapado, amaga y sale; lejos de él, recoloca sin perder de vista la jugada. */
+    private fun stance(b: Brain, owner: Player, dt: Float) {
+        val me = b.me
+        val away = flat(me, SLOT_X[b.slot], SLOT_Z[b.slot])
+        val open = session.passes.laneClearance(owner, me) > CALL_LANE && session.openness(me) > CALL_SPACE
+        b.guardedClock = if (open || away > 1.6f) 0f else b.guardedClock + dt
+        when {
+            open && (me.speed < 2.2f || away < 1.1f) -> call(me, owner)
+            away > 0.9f || me.speed > 1.2f -> me.offBall = OffBall.REPOSITION
+            b.guardedClock > V_CUT_WAIT -> {
+                // Paso seco hacia el aro y vuelta: gana el metro que le faltaba.
+                val t = b.guardedClock - V_CUT_WAIT
+                me.offBall = OffBall.V_CUT
+                val k = if (t < V_CUT_IN) 1f else -1f
+                go(me, (Court.HOOP_X - me.pos.x) * k, (Court.HOOP_Z - me.pos.z) * k)
+                if (t > V_CUT_IN + V_CUT_OUT) b.guardedClock = -1.2f * next()
+            }
+            else -> look(me, owner.pos.x, owner.pos.z)
         }
     }
 
@@ -770,6 +854,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             steer(b, owner.pos.x + owner.vel.x * 0.15f + hx * 0.4f, owner.pos.z + owner.vel.z * 0.15f + hz * 0.4f, owner.vel.x * 0.5f, owner.vel.z * 0.5f, null)
         } else {
             offBall(b, mark, owner)
+            if (me.speed < DENY_SPEED) deny(me, mark, owner)
         }
     }
 
@@ -987,6 +1072,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         b.role = Role.SPACE
         steer(b, SLOT_X[b.slot], SLOT_Z[b.slot], 0f, 0f, null)
         separate(b.me)
+        if (b.me.speed > 0.6f) b.me.offBall = OffBall.REPOSITION
     }
 
     private fun flat(p: Player, x: Float, z: Float): Float {
@@ -1091,5 +1177,17 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val PASS_PERIOD = 0.22f
         private const val CUT_TIME = 1.5f
         private const val DIVE_RATE = 4f
+
+        /** Desde que empieza la finta hasta que decide con el balón protegido. */
+        private const val PIVOT_HOLD = 0.95f
+
+        /** Amago antes de cortar. */
+        private const val FAKE_TIME = 0.26f
+        private const val CALL_LANE = 0.75f
+        private const val CALL_SPACE = 1.35f
+        private const val V_CUT_WAIT = 0.9f
+        private const val V_CUT_IN = 0.32f
+        private const val V_CUT_OUT = 0.50f
+        private const val DENY_SPEED = 3.4f
     }
 }

@@ -15,7 +15,7 @@ import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 
-// Pases y reacciones: 40 a 46.
+// Pases, recepción y reacciones: 40 a 45 y 54.
 
 /** Paso al frente, brazos estirados y pulgares hacia abajo. [low] manda el pase al suelo. */
 open class PassSnap(private val low: Boolean) : Motion() {
@@ -24,7 +24,7 @@ open class PassSnap(private val low: Boolean) : Motion() {
     private fun ClipRig.back() = smooth(0.16f, 0.46f, follow)
 
     override fun ClipRig.lower() {
-        val k = windup.at(p.moveTime)
+        val k = windup.at(lowerClock)
         locomotion((if (low) 66f else 52f) - 6f * run, 0.4f)
         o.bend(Pose.PELVIS, (if (low) 13f else 7f) * (1f - 0.4f * k))
         if (run > 0.5f) return
@@ -34,7 +34,7 @@ open class PassSnap(private val low: Boolean) : Motion() {
     }
 
     override fun ClipRig.torso() {
-        val k = if (hasBall) windup.at(p.moveTime) else 0f
+        val k = if (hasBall) windup.at(moveClock) else 0f
         val out = 1f - back()
         o.turn(Pose.SPINE, ((if (low) 17f else 11f) - 10f * k) * out)
         o.turn(Pose.CHEST, (6f - 10f * k) * out)
@@ -72,9 +72,9 @@ object PassOverheadLob : Motion() {
     private val FLEX = KeyframeCurve(0f, 52f, 0.09f, 76f, 0.20f, 18f)
 
     override fun ClipRig.lower() {
-        o.pelvis(0f, height(FLEX.at(p.moveTime)), 0f)
+        o.pelvis(0f, height(FLEX.at(moveClock)), 0f)
         o.turn(Pose.PELVIS, 8f)
-        plant(0.17f, 0.10f, 0.8f * smooth(0.10f, 0.18f, p.moveTime))
+        plant(0.17f, 0.10f, 0.8f * smooth(0.10f, 0.18f, moveClock))
     }
 
     override fun ClipRig.torso() {
@@ -113,7 +113,7 @@ object PassOverheadLob : Motion() {
 
 /** Ofrece el balón bajo y al costado, con el cuerpo de pantalla. */
 object HandoffPitch : Motion() {
-    private fun ClipRig.offer() = smooth(0f, 0.16f, p.moveTime)
+    private fun ClipRig.offer() = smooth(0f, 0.16f, moveClock)
 
     override fun ClipRig.lower() {
         val s = sign(hand)
@@ -133,6 +133,18 @@ object HandoffPitch : Motion() {
 
     override fun ClipRig.arms() {
         val s = sign(hand)
+        if (!hasBall) {
+            // Entregado: las manos acompañan y se recogen.
+            val back = smooth(0.12f, 0.40f, follow)
+            reach(hand, 0.12f, -0.36f - 0.10f * back, 0.42f - 0.24f * back)
+            o.fingers(hand, 0.2f * s, 0.10f - 0.5f * back, 1f)
+            o.palm(hand, 180f * (1f - back))
+            o.elbow(hand, 0.6f * s, -0.8f, -0.4f)
+            reach(free, 0.06f, -0.26f - 0.14f * back, 0.36f - 0.18f * back)
+            o.fingers(free, 0.3f * s, -0.2f, 1f)
+            o.elbow(free, -0.9f * s, -0.4f, -0.2f)
+            return
+        }
         o.wrist(hand, ball.x - 0.03f * s, ball.y - 0.13f, ball.z - 0.13f)
         o.fingers(hand, 0.2f * s, 0.10f, 1f)
         o.palm(hand, 180f)
@@ -143,6 +155,38 @@ object HandoffPitch : Motion() {
         grip[0] = true
         grip[1] = true
     }
+
+    override fun ClipRig.upperBranch() = if (hasBall) hand else 2 + hand
+}
+
+/** El pase ya llega: tronco hacia el balón y las dos manos abiertas saliendo a buscarlo. */
+object CatchPrepare : Motion() {
+    override fun ClipRig.lower() {
+        locomotion(50f, 0.5f)
+        o.bend(Pose.PELVIS, 9f)
+    }
+
+    override fun ClipRig.torso() {
+        val yaw = toBall(60f)
+        o.turn(Pose.SPINE, 8f, yaw * 0.40f)
+        o.turn(Pose.CHEST, 3f, yaw * 0.45f)
+        o.turn(Pose.NECK, -9f, yaw * 0.10f)
+        shrugBoth(5f, 17f)
+    }
+
+    override fun ClipRig.arms() {
+        val up = smooth(0f, 0.12f, upperClock)
+        for (side in 0..1) {
+            val s = sign(side)
+            reach(side, 0.02f, -0.10f, 0.40f)
+            point(side, ball.x + 0.13f * s, ball.y, ball.z, 0.08f, 0.85f * up)
+            o.fingers(side, -0.15f * s, 0.9f, 0.45f)
+            o.palm(side, 0f)
+            o.elbow(side, 0.9f * s, -0.6f, -0.2f)
+        }
+    }
+
+    override fun ClipRig.upperBranch() = 0
 }
 
 /** Las manos salen a por el pase, lo amortiguan contra el pecho y acaba en triple amenaza. */
@@ -235,7 +279,7 @@ object KnockdownNatural : Motion() {
     private val KNEEL_PITCH = KeyframeCurve(0f, 0f, 0.22f, -12f, 0.36f, -10f, 0.70f, 0f, 0.90f, 62f, END, 0f)
     private val PLANT_PITCH = KeyframeCurve(0f, 0f, 0.22f, -12f, 0.36f, -10f, 0.70f, 0f, END, 0f)
 
-    private fun ClipRig.time() = if (p.grounded) p.moveTime else min(p.moveTime, 0.16f)
+    private fun ClipRig.time() = if (p.grounded) moveClock else min(moveClock, 0.16f)
     private fun ClipRig.fallRight() = p.fallX * p.right.x + p.fallZ * p.right.z
     private fun ClipRig.fallFront() = p.fallX * p.forward.x + p.fallZ * p.forward.z
 
@@ -327,95 +371,4 @@ object KnockdownNatural : Motion() {
 
     override fun ClipRig.lowerBranch() = prop()
     override fun ClipRig.upperBranch() = prop()
-}
-
-/** Tres versiones automáticas: brazos y dedos al cielo tras un triple, golpes en el pecho tras un mate y puño en alto con el resto. */
-object CelebrationStreet : Motion() {
-    private val PUMP = KeyframeCurve(0f, 0f, 0.16f, 1f, 0.32f, 0.2f, 0.48f, 1f, 0.66f, 0.3f, 0.85f, 1f, 1.05f, 0.5f)
-
-    const val TRIPLE = 0
-    const val DUNK = 1
-    const val FIST = 2
-
-    fun ClipRig.kind() = when {
-        session.basketMove == Move.DUNK || session.basketMove == Move.OOP -> DUNK
-        session.basketValue == 2 -> TRIPLE
-        else -> FIST
-    }
-
-    private fun ClipRig.pump() = PUMP.at(session.match.phaseTime)
-    private fun ClipRig.up() = smooth(0.02f, 0.22f, session.match.phaseTime)
-
-    override fun ClipRig.lower() {
-        val pump = pump()
-        val kind = kind()
-        locomotion((if (kind == DUNK) 48f else 30f) + 16f * pump, if (kind == DUNK) 0.9f else 0.4f)
-        o.bend(Pose.PELVIS, if (kind == DUNK) 9f else 2f + 5f * pump, if (kind == FIST) -8f * pump else 0f)
-    }
-
-    override fun ClipRig.torso() {
-        val up = up()
-        val pump = pump()
-        when (kind()) {
-            TRIPLE -> {
-                o.turn(Pose.SPINE, -8f * up)
-                o.turn(Pose.CHEST, -7f * up, 0f, 4f * wave(5f))
-                o.turn(Pose.NECK, -8f * up)
-                o.turn(Pose.HEAD, -8f * up + 6f * pump)
-                shrugBoth(16f * up, 4f)
-            }
-            DUNK -> {
-                o.turn(Pose.SPINE, 6f * pump)
-                o.turn(Pose.CHEST, -9f * up + 9f * pump, 6f * (pump - 0.5f))
-                o.turn(Pose.NECK, 3f + 6f * pump)
-                o.turn(Pose.HEAD, -12f * up + 8f * pump)
-                shrugBoth(10f * up, -8f + 10f * pump)
-            }
-            else -> {
-                o.turn(Pose.SPINE, -3f + 5f * pump, 10f * up)
-                o.turn(Pose.CHEST, -4f * up, 9f * up, -6f * up)
-                o.turn(Pose.NECK, -7f * up, -12f * up)
-                o.turn(Pose.HEAD, -9f * up)
-                o.shrug(1, 20f * up, 4f)
-            }
-        }
-    }
-
-    override fun ClipRig.arms() {
-        val up = up()
-        val pump = pump()
-        val kind = kind()
-        for (side in 0..1) {
-            val s = sign(side)
-            when {
-                kind == TRIPLE -> {
-                    reach(side, 0.12f + 0.12f * up, -0.45f + (0.88f + 0.07f * pump) * up, 0.16f)
-                    o.fingers(side, 0.1f * s, 1f, 0.1f)
-                    o.elbow(side, 0.9f * s, -0.5f, 0.1f)
-                }
-                kind == DUNK -> {
-                    // Alterna los puños contra el pecho.
-                    val hit = if (side == 1) pump else 1f - pump
-                    reach(side, 0.18f - 0.30f * hit * up, -0.30f + 0.12f * hit * up, 0.40f - 0.20f * hit * up)
-                    o.fingers(side, -1f * s, 0.2f, 0.1f)
-                    o.palm(side, 90f)
-                    o.elbow(side, 1f * s, -0.1f, 0.1f)
-                }
-                side == 1 -> {
-                    reach(1, 0.10f, -0.30f + (0.78f + 0.08f * pump) * up, 0.16f)
-                    o.fingers(1, 0f, 1f, -0.1f)
-                    o.elbow(1, 0.9f, -0.5f, 0.2f)
-                    o.palm(1, 60f)
-                }
-                else -> {
-                    reach(0, 0.26f, -0.36f, 0.04f - 0.06f * pump)
-                    o.fingers(0, -0.2f, -0.6f, 0.7f)
-                    relaxedElbow(0, 0.9f)
-                }
-            }
-        }
-    }
-
-    override fun ClipRig.lowerBranch() = kind()
-    override fun ClipRig.upperBranch() = kind()
 }

@@ -83,6 +83,10 @@ class VfxRenderer(private val batch: GlazeBatch) {
                 sparks(cue.pos, 34, 5.2f, Palette.SUN_YELLOW)
                 sparks(cue.pos, 14, 3.6f, Color.WHITE)
             }
+            CueKind.CLAP -> {
+                sparks(cue.pos, 6, 1.7f, Palette.SUN_YELLOW)
+                sparks(cue.pos, 4, 1.2f, Color.WHITE)
+            }
             CueKind.TRIPLE -> sparks(cue.pos, 16, 2.6f, theme.paintC)
             CueKind.PERFECT -> {
                 sparks(cue.pos, 8, 1.9f, Palette.GOOD)
@@ -168,8 +172,7 @@ class VfxRenderer(private val batch: GlazeBatch) {
             Shape.SPARK -> Unit
         }
         if (trailCount > 1) {
-            // Dos capas de tinta: contorno de cómic y color de la cancha, más el brillo del balón.
-            ribbonTrail(camera, ballPos, trail, trailCount, 1.12f, CelOutlineRenderer.INK, CelOutlineRenderer.INK, 0.42f)
+            // Color de la cancha más el brillo del balón.
             ribbonTrail(camera, ballPos, trail, trailCount, 0.92f, if (perfect) Palette.GOOD else Palette.SUN_YELLOW, if (perfect) Palette.SUN_YELLOW else theme.paintC, 0.92f)
         }
         if (swipeCount > 1) ribbonTrail(camera, swipe[0], swipe, swipeCount, 0.70f, Color.WHITE, theme.paintC, 0.60f)

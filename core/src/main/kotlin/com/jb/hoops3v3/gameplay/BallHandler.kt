@@ -85,8 +85,12 @@ class BallHandler(private val world: PhysicsWorld) {
         secure(p)
     }
 
-    /** Asegura el balón desde donde esté. */
-    fun secure(p: Player) {
+    /** Segundos que el receptor de un pase tarda en amortiguarlo antes de poder botar. */
+    private var absorb = 0f
+
+    /** Asegura el balón desde donde esté; si llega de un pase, primero lo amortigua. */
+    fun secure(p: Player, passed: Boolean = false) {
+        absorb = if (passed) ABSORB_TIME else 0f
         heldClock = 0f
         owner = p
         p.hasDribbled = false
@@ -107,9 +111,13 @@ class BallHandler(private val world: PhysicsWorld) {
         offset.set(ball.pos).sub(p.pos)
     }
 
-    /** Vuelve del amago a botar o a la triple amenaza. */
+    /** Bote muerto: recogió el balón tras botar y pivota protegiéndolo hasta que arranque de nuevo. */
+    val pivoting: Boolean get() = state == BallState.HELD && owner?.hasDribbled == true
+
+    /** Termina el amago: botando si va en marcha y, si está parado, con el balón protegido entre las manos. */
     fun resume() {
-        if (owner?.hasDribbled == true) enterHand()
+        val p = owner ?: return
+        if (p.hasDribbled && p.speed > PIVOT_SPEED) enterHand()
     }
 
     fun cross() {
@@ -159,7 +167,7 @@ class BallHandler(private val world: PhysicsWorld) {
 
     private fun stepHeld(dt: Float, p: Player) {
         val moving = p.input.moveX * p.input.moveX + p.input.moveZ * p.input.moveZ > 0.01f
-        if (p.move == Move.NONE && p.balanced && (moving || p.input.body)) {
+        if (p.move == Move.NONE && p.balanced && heldClock >= absorb && (moving || p.input.body)) {
             enterHand()
             return
         }
@@ -230,7 +238,21 @@ class BallHandler(private val world: PhysicsWorld) {
                 rate = 22f
             }
             Move.JAB -> side = 0.26f * p.jabSide
-            else -> if (!p.grounded) height = 1.9f
+            else -> when {
+                !p.grounded -> height = 1.9f
+                p.hasDribbled -> {
+                    // Pivota: el balón viaja de cadera a cadera por delante del cuerpo.
+                    side = 0.27f * sin(heldClock * 4.6f)
+                    height = 0.98f + 0.10f * sin(heldClock * 9.2f)
+                    front = 0.38f
+                    rate = 11f
+                }
+                else -> {
+                    // Vivo en la triple amenaza: nunca una estatua.
+                    side += 0.035f * sin(heldClock * 3.4f)
+                    height += 0.035f * sin(heldClock * 5.1f)
+                }
+            }
         }
         ideal.setZero().mulAdd(p.forward, front).mulAdd(p.right, side)
         ideal.y = height
@@ -417,6 +439,8 @@ class BallHandler(private val world: PhysicsWorld) {
         private const val SHAMMGOD_FRONT = 0.58f
         private const val SHAMMGOD_UP = 0.46f
         const val PUMP_TIME = 0.30f
+        const val ABSORB_TIME = 0.28f
+        private const val PIVOT_SPEED = 0.9f
         const val RELEASE_HEIGHT = 2.28f
         private const val DUNK_HEIGHT = 2.44f
         private const val DUNK_ARM_SWING = 3.4f

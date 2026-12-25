@@ -146,7 +146,7 @@ class AnimationTest(private val failures: MutableList<String>) {
             p.recovery = 0f
             p.begin(Move.NONE)
             val ball = when (clip.number) {
-                in 2..2, in 8..29, in 40..44 -> true
+                in 2..2, in 8..29, in 40..44, in 53..53 -> true
                 else -> false
             }
             if (ball && !session.hasBall(p)) session.handler.give(p) else if (!ball && session.hasBall(p)) {
@@ -194,6 +194,8 @@ class AnimationTest(private val failures: MutableList<String>) {
                 Clip.PASS_CHEST_SNAP, Clip.PASS_BOUNCE_LOW -> p.begin(Move.PASS)
                 Clip.PASS_OVERHEAD_LOB -> p.begin(Move.LOB)
                 Clip.HANDOFF_PITCH -> p.begin(Move.HANDOFF)
+                Clip.CHEST_BUMP -> p.hop()
+                Clip.PIVOT_PROTECT_HOLD -> p.hasDribbled = true
                 else -> Unit
             }
         }
@@ -211,6 +213,7 @@ class AnimationTest(private val failures: MutableList<String>) {
             rig.p = p
             rig.clock += FRAME
             rig.hasBall = session.hasBall(p)
+            rig.moveClock = p.moveTime
             rig.follow = if (rig.hasBall) 0f else rig.follow + FRAME
             val ball = session.world.ball
             local(ball.pos.x - p.pos.x, ball.pos.y - p.pos.y, ball.pos.z - p.pos.z, rig.ball)
@@ -248,11 +251,11 @@ class AnimationTest(private val failures: MutableList<String>) {
         }
     }
 
-    /** Los 46 clips enteros y todas las transiciones entre cada par. */
+    /** Los 58 clips enteros y todas las transiciones entre cada par. */
     fun catalogue() {
         GdxNativesLoader.load()
         val numbers = Clip.entries.map { it.number }.toSortedSet()
-        if (numbers.toList() != (1..46).toList()) failures.add("El catálogo no tiene los 46 clips: $numbers")
+        if (numbers.toList() != (1..58).toList()) failures.add("El catálogo no tiene los 58 clips: $numbers")
         val stage = Stage()
         for (clip in Clip.entries) {
             stage.restart()
@@ -487,6 +490,13 @@ class AnimationTest(private val failures: MutableList<String>) {
             stick((Court.HOOP_X - me.pos.x) / d * power, (Court.HOOP_Z - me.pos.z) / d * power)
         }
 
+        /** Compañeros lejos, o el primero a [near] metros. */
+        fun away(near: Float = 0f) {
+            if (s.match.phase != Phase.LIVE_PLAY) return
+            if (near > 0f) s.players[1].place(me.pos.x + near, me.pos.z + 0.3f) else s.players[1].place(-6.6f, 10.8f)
+            s.players[2].place(6.6f, 10.8f)
+        }
+
         fun guard(x: Float, z: Float) = foe.place(x, z)
 
         /** TIRO pulsado en el cuadro [at] y soltado en la franja verde o a los [held] segundos. */
@@ -575,7 +585,18 @@ class AnimationTest(private val failures: MutableList<String>) {
             start(0f, 7f, true, dribbling = true)
             act = { n -> if (n == 10) { guard(0f, 6f); s.players[3].begin(Move.FOUL) } }
         },
-        Clip.CELEBRATION_STREET to { start(0f, 6f, true); act = { n -> shoot(n, 10) } },
+        Clip.PIVOT_PROTECT_HOLD to { start(0f, 6f, true, dribbling = true); act = { n -> shoot(n, 20, 0.06f) } },
+        Clip.CELEB_THREE_POINTER to { start(0f, 8.45f, true); foe.place(-3f, 2.5f); act = { n -> away(); shoot(n, 10) } },
+        Clip.CELEB_POINT_ASSIST to { start(0f, 6f, true); act = { n -> away(); shoot(n, 10) } },
+        Clip.CELEB_DUNK_ROAR to {
+            start(0.4f, 7f, true, dribbling = true)
+            act = { n -> away(); drive(); if (me.hoopDistance < 1.95f - 0.05f * attempt && !me.shooting && me.move != Move.GATHER) s.pressPrimary(me); shoot(n, -1) }
+        },
+        Clip.HIGH_FIVE_DAP to { start(0f, 6f, true); act = { n -> away(1.8f); shoot(n, 10) } },
+        Clip.CHEST_BUMP to {
+            start(0.4f, 7f, true, dribbling = true)
+            act = { n -> if (s.match.phase == Phase.LIVE_PLAY) s.players[1].place(2.2f, 3.4f); drive(); if (me.hoopDistance < 1.95f - 0.05f * attempt && !me.shooting && me.move != Move.GATHER) s.pressPrimary(me); shoot(n, -1) }
+        },
     )
 
     /** Hueco entre la palma y la superficie del balón. */
@@ -588,13 +609,13 @@ class AnimationTest(private val failures: MutableList<String>) {
         private const val FRAME = 1f / 60f
         private const val SPOTS = 20
 
-        /** Todo lo que exige el catálogo: continuidad, tiro y los 48 clips provocados en juego real. */
+        /** Todo lo que exige el catálogo: continuidad, tiro y los 60 clips provocados en juego real. */
         fun all(failures: MutableList<String>) {
             AnimationTest(failures).catalogue()
             AnimationTest(failures).shots()
-            val seen = AnimationTest(failures).scenes() + AnimationTest(failures).matches(1..2, 150f)
+            val seen = AnimationTest(failures).scenes() + AnimationTest(failures).matches(13..14, 200f)
             val missing = Clip.entries.filter { it !in seen }
-            println("Clips vistos en juego real: ${Clip.entries.filter { it in seen }.map { it.number }.toSet().size}/46")
+            println("Clips vistos en juego real: ${Clip.entries.filter { it in seen }.map { it.number }.toSet().size}/58")
             if (missing.isNotEmpty()) failures.add("Clips que no salen en juego: $missing")
         }
 

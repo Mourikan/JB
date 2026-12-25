@@ -79,8 +79,28 @@ enum class Move {
     /** Falta dura: se abraza al rival. */
     FOUL,
 
+    /** Salto corto para chocar los pechos en el festejo. */
+    BUMP,
+
     /** En el asfalto tras perder el equilibrio. */
     FALLEN
+}
+
+/** Lo que hace un jugador sin balón mientras no ejecuta ninguna acción. Lo escribe la IA; la animación lo muestra. */
+enum class OffBall {
+    NONE,
+
+    /** En su puesto con línea limpia: pide el balón. */
+    CALL,
+
+    /** Amaga a un lado y corta explosivo. */
+    V_CUT,
+
+    /** Cambia de puesto sin perder de vista el balón. */
+    REPOSITION,
+
+    /** Defensa lejos del balón: cuerpo entre su marca y el pase, brazo en la línea. */
+    DENY
 }
 
 /** Repertorio del botón FINTA botando. [time]: segundos hasta que el balón vuelve a la mano. */
@@ -103,6 +123,14 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     /** Duración de la pulsación de SALTO pendiente de decidir entre salto y falta; -1 = ninguna. */
     var guardPress = -1f
+
+    var offBall = OffBall.NONE
+
+    /** Arrancada extra al correr a festejar. */
+    var rush = 1f
+
+    /** Hacia dónde quiere mirar sin balón; a cero, decide [stepYaw]. */
+    val face = Vector3()
 
     /** Un defensor ya tocó el balón en este tiro: el contacto posterior es limpio. */
     var contested = false
@@ -290,6 +318,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         clutched = false
         wishX = 0f
         wishZ = 0f
+        offBall = OffBall.NONE
+        rush = 1f
+        face.setZero()
         yaw = atan2(Court.HOOP_X - x, Court.HOOP_Z - z)
         updateAxes()
     }
@@ -318,6 +349,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         begin(next)
         // La carrera que llevaba al despegar se conserva entera hasta el aterrizaje.
         launch(JUMP_SPEED * attributes.spring)
+    }
+
+    /** Salto corto a pies juntos del festejo. */
+    fun hop() {
+        begin(Move.BUMP)
+        launch(HOP_SPEED)
     }
 
     /** Tiro en suspensión; con [awayX], [awayZ] unitario se deja caer hacia ahí. */
@@ -520,6 +557,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
                 agility = STANCE_AGILITY * attributes.stance
             }
         }
+        agility *= rush
         if (slip > 0f) agility = min(agility, SLIP_AGILITY)
 
         accel.setZero()
@@ -612,7 +650,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             pos.y = 0f
             vel.y = 0f
             grounded = true
-            if (move == Move.BLOCK || move == Move.OOP) begin(Move.NONE)
+            if (move == Move.BLOCK || move == Move.OOP || move == Move.BUMP) begin(Move.NONE)
             if (move == Move.FALLEN) moveTime = min(moveTime, 0.16f)
         }
     }
@@ -653,6 +691,11 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             move == Move.JUMP_SHOT || move == Move.HOOK || move == Move.DUNK || move == Move.CLUTCH || move == Move.LOB ||
                 move == Move.OOP || move == Move.GATHER ||
                 move == Move.PUMP_FAKE || move == Move.STEP_BACK -> rate = 14f
+            !hasBall && face.len2() > 0.01f -> {
+                tx = face.x
+                tz = face.z
+                rate = 11f
+            }
             hasBall && input.body -> {
                 // Espalda contra el defensor.
                 tx = pos.x - foe.pos.x
@@ -730,6 +773,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     companion object {
         const val JUMP_SPEED = 4.2f
         const val DUNK_JUMP_SPEED = 4.6f
+        private const val HOP_SPEED = 2.7f
         const val APEX_TIME = JUMP_SPEED / Court.GRAVITY
         const val DUNK_APEX_TIME = DUNK_JUMP_SPEED / Court.GRAVITY
         const val MAX_SPEED = 5.2f

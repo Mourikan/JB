@@ -1,6 +1,7 @@
 package com.jb.hoops3v3.render
 
 import com.badlogic.gdx.Gdx
+import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.graphics.g3d.Environment
 import com.badlogic.gdx.graphics.g3d.ModelBatch
@@ -20,7 +21,7 @@ import java.util.concurrent.Future
 import kotlin.concurrent.thread
 
 /**
- * Dibuja la cancha y los seis jugadores en dos pasadas (tinta y color). Las texturas de cada [CourtTheme] y de sus
+ * Dibuja la cancha y los seis jugadores. Las texturas de cada [CourtTheme] y de sus
  * personajes se pintan en segundo plano antes de montarse.
  */
 class WorldRenderer : Disposable {
@@ -33,7 +34,6 @@ class WorldRenderer : Disposable {
         numBones = StylizedCharacter.BONES
         numBoneWeights = 2
     }))
-    private val outline = CelOutlineRenderer()
     private val glaze = GlazeBatch()
     private val overlay = OverlayRenderer(glaze)
     private val vfx = VfxRenderer(glaze)
@@ -180,8 +180,9 @@ class WorldRenderer : Disposable {
         light.shade.set(theme.shade)
         light.middle.set(theme.mid)
         light.lit.set(theme.lit)
-        light.rim.set(theme.horizon).lerp(Palette.LAMP, 0.35f)
-        light.neon.set(theme.paintC).lerp(theme.zenith, 0.25f)
+        // Los jugadores se ven limpios en todas las canchas: el ambiente solo se tiñe un poco con la de turno.
+        light.ambient.set(LAVENDER).lerp(theme.shade, 0.15f)
+        light.sun.set(SUNLIGHT).lerp(theme.lit, 0.30f)
         fog.color.set(theme.horizon).lerp(theme.middle, 0.35f)
     }
 
@@ -241,17 +242,12 @@ class WorldRenderer : Disposable {
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
         sky.render(dt, rig.camera, scene.theme)
 
-        outline.begin(rig.camera)
-        for (p in session.players) if (p.active) outline.render(model(p.index)[Detail.INK])
-        outline.render(ball)
-        outline.end()
-
         batch.begin(rig.camera)
         scene.renderOpaque(batch, environment)
-        // Solo el jugador más próximo a la cámara, si está encima, lleva la malla de primer plano.
+        // En los menús la cámara se acerca y hay menos que dibujar: el más próximo lleva la malla de primer plano.
         var nearest = -1
         var closest = CLOSE_UP * CLOSE_UP
-        for (p in session.players) if (p.active) {
+        if (orbiting) for (p in session.players) if (p.active) {
             val d = positions[p.index].dst2(rig.camera.position)
             if (d < closest) {
                 closest = d
@@ -292,7 +288,6 @@ class WorldRenderer : Disposable {
         shadowBatch.dispose()
         sun.dispose()
         glaze.dispose()
-        outline.dispose()
         court?.dispose()
         cast.forEach { it?.dispose() }
         ballModel.dispose()
@@ -301,7 +296,9 @@ class WorldRenderer : Disposable {
 
     private companion object {
         const val SHADOW_SIZE = 1024
-        const val CLOSE_UP = 5f
+        const val CLOSE_UP = 9f
+        val LAVENDER: Color = Color(0.74f, 0.69f, 0.88f, 1f)
+        val SUNLIGHT: Color = Color(1.09f, 1.02f, 0.94f, 1f)
         val HOME_NUMBERS = intArrayOf(23, 7, 34)
         val RIVAL_NUMBERS = intArrayOf(10, 3, 91)
         val SUN_POSITION = Vector3(12f, 16f, 10f)

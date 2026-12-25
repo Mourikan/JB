@@ -4,8 +4,10 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.animation.LayeredPoseBlender.Companion.damp
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.Celebration
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
@@ -20,15 +22,17 @@ class AnimationController(shape: BodyShape) {
     val ballOffset = Vector3()
 
     /** Clips que suenan en piernas y en tronco. */
-    val lower: Clip get() = selector.lower
-    val upper: Clip get() = selector.upper
+    val lower: Clip get() = states.lower
+    val upper: Clip get() = states.upper
+
+    val actionLockTimer: Float get() = states.actionLockTimer
 
     /** La mano que remata o tapona va lanzada: deja estela. */
     var streaking = false
         private set
 
     private val rig = ClipRig(skeleton)
-    private val selector = ClipSelector()
+    private val states = PlayerAnimationStateMachine()
     private val blender = LayeredPoseBlender(skeleton, rig)
     private val stride = Vector3(0f, 0f, 1f)
     private val gaze = Vector3()
@@ -49,12 +53,12 @@ class AnimationController(shape: BodyShape) {
             started = true
             cuts++
             blender.reset(player)
-            selector.reset(player)
+            states.reset(player)
             ballOffset.setZero()
         }
-        selector.select(dt, rig)
+        states.update(dt, rig)
         look(session, player, ballPos)
-        blender.play(dt, selector.lower, selector.upper, playerPos, stride, gaze)
+        blender.play(dt, states.lower, states.upper, playerPos, stride, gaze)
         stepBallOffset(dt, session, player)
         val dunking = player.move == Move.DUNK && player.airTime > player.apexTime * 0.35f
         streaking = !player.grounded && (dunking || session.blocker === player && session.blockAge < 0.30f)
@@ -65,7 +69,7 @@ class AnimationController(shape: BodyShape) {
         rig.p = p
         rig.clock += dt
         rig.hasBall = session.hasBall(p)
-        val releasing = p.shooting || p.move == Move.PASS || p.move == Move.LOB
+        val releasing = p.shooting || p.move == Move.PASS || p.move == Move.LOB || p.move == Move.HANDOFF
         if (releasing && rig.hasBall) {
             rig.follow = 0f
             following = true
@@ -113,11 +117,26 @@ class AnimationController(shape: BodyShape) {
 
     private fun look(session: GameSession, p: Player, ballPos: Vector3) {
         val carrier = session.handler.owner
+        val party = session.celebration
         when {
+            party.active -> when (party.roleOf(p)) {
+                Celebration.HIGH_FIVE, Celebration.CHEST_BUMP -> party.mateOf(p)?.let { gaze.set(it.pos.x, it.pos.y + 1.6f, it.pos.z) } ?: ahead(p, 1.7f)
+                Celebration.POINT -> party.assister?.let { gaze.set(it.pos.x, it.pos.y + 1.6f, it.pos.z) } ?: ahead(p, 2.6f)
+                Celebration.CHEER -> party.scorer?.let { gaze.set(it.pos.x, it.pos.y + 1.6f, it.pos.z) } ?: ahead(p, 1.7f)
+                Celebration.CONCEDED -> ahead(p, if (p.index % 3 == 1) 1.9f else 0.7f)
+                else -> ahead(p, 2f)
+            }
+            // La cabeza alterna entre su marca y el balón.
+            p.offBall == OffBall.DENY && MathUtils.sin(rig.clock * 2.7f + p.index * 1.4f) > 0.15f ->
+                p.mark?.let { gaze.set(it.pos.x, it.pos.y + 1.4f, it.pos.z) } ?: gaze.set(ballPos)
             carrier === p -> gaze.set(Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
             carrier != null -> gaze.set(carrier.pos.x, carrier.pos.y + 1.5f, carrier.pos.z)
             else -> gaze.set(ballPos)
         }
+    }
+
+    private fun ahead(p: Player, height: Float) {
+        gaze.set(p.pos).mulAdd(p.forward, 4f).add(0f, height, 0f)
     }
 
     /**

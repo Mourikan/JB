@@ -10,9 +10,10 @@ import com.jb.hoops3v3.animation.Motion
 import com.jb.hoops3v3.animation.Pose
 
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 
-// Locomoción: 1 a 7.
+// Locomoción: 1 a 7, y el pivote con el bote muerto, 53.
 
 object IdleAthleticBreathe : Motion() {
     private fun ClipRig.shift() = wave(0.95f, p.index * 1.7f)
@@ -69,6 +70,30 @@ object TripleThreatStance : Motion() {
     }
 
     override fun ClipRig.arms() = hold(elbows = 0.35f)
+}
+
+/** Bote muerto: un pie clavado, el otro busca sitio y el balón va de cadera a cadera entre dos brazos firmes. */
+object PivotProtectHold : Motion() {
+    override fun ClipRig.lower() {
+        val turn = wave(2.3f)
+        o.pelvis(0f, height(58f), 0f)
+        o.turn(Pose.PELVIS, 15f, -13f * turn)
+        val roam = 1 - free
+        val moving = abs(cos(clock * 2.3f))
+        o.foot(free, 0.20f * sign(free), BodyShape.ANKLE, -0.02f, 0f, 0.4f)
+        o.foot(roam, 0.25f * sign(roam), BodyShape.ANKLE + 0.045f * moving, 0.24f * turn, 14f * moving, 0.4f)
+        contact[free] = true
+    }
+
+    override fun ClipRig.torso() {
+        val side = MathUtils.clamp(ball.x / 0.27f, -1f, 1f)
+        o.turn(Pose.SPINE, 14f, -9f * side, 3f * side)
+        o.turn(Pose.CHEST, 5f, -13f * side)
+        o.turn(Pose.NECK, -16f, 15f * side)
+        shrugBoth(7f, 9f)
+    }
+
+    override fun ClipRig.arms() = hold(spread = 0.14f, elbows = 0.75f)
 }
 
 object JogOffball : Motion() {

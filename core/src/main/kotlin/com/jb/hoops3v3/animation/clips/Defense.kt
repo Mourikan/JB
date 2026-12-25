@@ -9,6 +9,7 @@ import com.jb.hoops3v3.animation.KeyframeCurve.Companion.smooth
 import com.jb.hoops3v3.animation.Motion
 import com.jb.hoops3v3.animation.Pose
 
+import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
 import kotlin.math.atan2
 import kotlin.math.max
@@ -182,7 +183,7 @@ object StealPokeLunge : Motion() {
     private val STRIKE = KeyframeCurve(0f, 0f, 0.05f, 0.9f, 0.10f, 1f, 0.20f, 1f, 0.26f, 0.7f)
 
     override fun ClipRig.lower() {
-        val k = STRIKE.at(p.moveTime)
+        val k = STRIKE.at(moveClock)
         locomotion(62f + 16f * k, 0.5f)
         o.bend(Pose.PELVIS, 14f + 8f * k, 13f * k)
         o.v[Pose.PELVIS_POS + 2] += 0.10f * k
@@ -191,7 +192,7 @@ object StealPokeLunge : Motion() {
     }
 
     override fun ClipRig.torso() {
-        val k = STRIKE.at(p.moveTime)
+        val k = STRIKE.at(moveClock)
         o.turn(Pose.SPINE, 12f + 7f * k, 13f * k)
         o.turn(Pose.CHEST, 3f, 18f * k)
         o.turn(Pose.NECK, -18f, -22f * k)
@@ -199,12 +200,17 @@ object StealPokeLunge : Motion() {
     }
 
     override fun ClipRig.arms() {
-        val k = STRIKE.at(p.moveTime)
-        session.steals.palm(p, t).sub(p.pos)
-        val right = t.dot(p.right)
-        val front = t.dot(p.forward)
-        reach(1, 0.10f, -0.30f, 0.24f)
-        pull(1, right, t.y, front, k)
+        val k = STRIKE.at(moveClock)
+        if (p.move == Move.STEAL) {
+            session.steals.palm(p, t).sub(p.pos)
+            val right = t.dot(p.right)
+            val front = t.dot(p.forward)
+            reach(1, 0.10f, -0.30f, 0.24f)
+            pull(1, right, t.y, front, k)
+        } else {
+            // Ya tocó el balón: la mano sigue de largo hacia fuera.
+            reach(1, 0.10f + 0.22f * k, -0.30f + 0.10f * k, 0.24f + 0.20f * k)
+        }
         o.fingers(1, -0.4f, -0.1f, 1f)
         relaxedElbow(1, 0.9f)
         reach(0, 0.32f, -0.18f, -0.06f)
@@ -212,7 +218,7 @@ object StealPokeLunge : Motion() {
         relaxedElbow(0, 0.9f)
     }
 
-    override fun ClipRig.upperBranch() = 0
+    override fun ClipRig.upperBranch() = if (p.move == Move.STEAL) 0 else 1
 }
 
 /** El zarpazo dio en el aire: el cuerpo se va detrás de la mano y tarda en volver a colocarse. */
@@ -344,12 +350,12 @@ object HustleDiveLayout : Motion() {
     private val ROLL = KeyframeCurve(0.45f, 0f, 0.74f, 38f, Player.DIVE_TIME, 0f)
 
     override fun ClipRig.lower() {
-        val down = DOWN.at(p.moveTime)
+        val down = DOWN.at(moveClock)
         val fallFront = p.fallX * p.forward.x + p.fallZ * p.forward.z
         val fallRight = p.fallX * p.right.x + p.fallZ * p.right.z
         val yaw = atan2(-fallRight, fallFront) * MathUtils.radiansToDegrees * smooth(0f, 0.6f, down)
-        o.pelvis(0f, HIPS.at(p.moveTime), 0f)
-        o.turn(Pose.PELVIS, 80f * down, yaw, ROLL.at(p.moveTime))
+        o.pelvis(0f, HIPS.at(moveClock), 0f)
+        o.turn(Pose.PELVIS, 80f * down, yaw, ROLL.at(moveClock))
         for (side in 0..1) {
             val s = sign(side)
             val along = -0.84f + 0.08f * s
@@ -362,7 +368,7 @@ object HustleDiveLayout : Motion() {
     }
 
     override fun ClipRig.torso() {
-        val down = DOWN.at(p.moveTime)
+        val down = DOWN.at(moveClock)
         o.turn(Pose.SPINE, -8f * down)
         o.turn(Pose.CHEST, -10f * down)
         o.turn(Pose.NECK, -22f * down)
@@ -370,7 +376,7 @@ object HustleDiveLayout : Motion() {
     }
 
     override fun ClipRig.arms() {
-        val time = p.moveTime
+        val time = moveClock
         val front = p.fallX * p.forward.x + p.fallZ * p.forward.z
         val right = p.fallX * p.right.x + p.fallZ * p.right.z
         val getUp = smooth(0.62f, 0.80f, time)
@@ -394,14 +400,14 @@ object HardFoulWrap : Motion() {
     private val WRAP = KeyframeCurve(0f, 0f, 0.10f, 1f, 0.30f, 0.9f, 0.5f, 0.4f)
 
     override fun ClipRig.lower() {
-        val k = WRAP.at(p.moveTime)
+        val k = WRAP.at(moveClock)
         locomotion(46f + 18f * k, 0.5f)
         o.v[Pose.PELVIS_POS + 2] += 0.10f * k
         o.bend(Pose.PELVIS, 9f + 11f * k, 9f * k)
     }
 
     override fun ClipRig.torso() {
-        val k = WRAP.at(p.moveTime)
+        val k = WRAP.at(moveClock)
         o.turn(Pose.SPINE, 8f + 7f * k, 9f * k)
         o.turn(Pose.CHEST, 2f, 7f * k)
         o.turn(Pose.NECK, -13f, -15f * k)
@@ -409,7 +415,7 @@ object HardFoulWrap : Motion() {
     }
 
     override fun ClipRig.arms() {
-        val k = WRAP.at(p.moveTime)
+        val k = WRAP.at(moveClock)
         for (side in 0..1) {
             val s = sign(side)
             reach(side, 0.24f - 0.32f * k, -0.14f, 0.28f + 0.20f * k)

@@ -65,6 +65,7 @@ class StreetAudio : Disposable {
                 play(Sfx.BOARD, 0.9f, 1.25f)
                 play(Sfx.CHEER, 0.45f, wait = 1.5f)
             }
+            CueKind.CLAP -> play(Sfx.CLAP, 0.80f, wait = 0.12f)
             CueKind.LAND -> play(Sfx.THUD, 0.14f * cue.power, 1.35f)
             CueKind.DUNK_LAND -> play(Sfx.THUD, 0.6f)
             CueKind.FALL, CueKind.DIVE -> play(Sfx.THUD, 0.75f)
