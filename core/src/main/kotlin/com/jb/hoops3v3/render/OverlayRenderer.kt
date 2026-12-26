@@ -30,8 +30,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         for (p in session.players) {
             if (!p.active) continue
             val at = positions[p.index]
-            val long = if (p.prone) 0.85f else 0.50f
-            shadow(at.x, at.z, 0.40f, long, if (p.prone) atan2(p.fallX, p.fallZ) else p.yaw, at.y, 0.012f + p.index * 0.0012f)
+            shadow(at.x, at.z, 0.40f, 0.50f, p.yaw, at.y, 0.012f + p.index * 0.0012f)
         }
         shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
         session.controlled?.let { markers(session, it, positions) }

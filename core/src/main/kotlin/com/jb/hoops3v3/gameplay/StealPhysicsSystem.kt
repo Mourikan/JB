@@ -149,6 +149,9 @@ class StealPhysicsSystem(private val session: GameSession) {
     /** Brazo que roba: +1 derecho, -1 izquierdo. */
     fun armOf(p: Player) = swipes[p.index].arm
 
+    /** El brazo está barriendo. */
+    fun sweeping(p: Player) = p.moveTime in ACTIVE_FROM..ACTIVE_TO
+
     /** Palma de [p] en este instante del manotazo. */
     fun palm(p: Player, out: Vector3): Vector3 {
         val s = swipes[p.index]
@@ -270,7 +273,7 @@ class StealPhysicsSystem(private val session: GameSession) {
 
     /** En pleno cambio de mano y cerca del punto medio: el instante que hay que cazar. */
     private fun perfect(victim: Player): Boolean {
-        if (session.handler.state != BallState.CROSS || !session.handler.switching) return false
+        if (!session.handler.switching) return false
         val middle = 0.5f * (Dribble.LOAD + Dribble.EXIT)
         return abs(victim.feint - middle) < PERFECT * (Dribble.EXIT - Dribble.LOAD)
     }

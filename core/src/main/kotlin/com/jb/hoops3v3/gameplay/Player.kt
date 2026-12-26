@@ -64,8 +64,6 @@ enum class Move {
     /** Amago de freno: pecho arriba y a arrancar otra vez. */
     HESI,
 
-    /** Giro completo protegiendo el balón. */
-    SPIN,
     STEP_BACK,
     JAB,
     STEAL,
@@ -73,17 +71,8 @@ enum class Move {
     /** Salto vertical con brazos arriba: tapón o rebote. */
     BLOCK,
 
-    /** Plancha por un balón suelto. */
-    DIVE,
-
     /** Falta dura: se abraza al rival. */
-    FOUL,
-
-    /** Salto corto para chocar los pechos en el festejo. */
-    BUMP,
-
-    /** En el asfalto tras perder el equilibrio. */
-    FALLEN
+    FOUL
 }
 
 /** Lo que hace un jugador sin balón mientras no ejecuta ninguna acción. Lo escribe la IA; la animación lo muestra. */
@@ -108,7 +97,7 @@ enum class OffBall {
  * [LOAD] y quiebre al lado real, con el balón ya en la mano nueva desde [EXIT].
  */
 enum class Dribble(val time: Float) {
-    CROSSOVER_FRONT(0.58f), BETWEEN_THE_LEGS(0.58f), BEHIND_THE_BACK(0.58f), HESI_PULL(0.58f), SPIN_MOVE(0.64f), STEP_BACK(0.58f),
+    CROSSOVER_FRONT(0.58f), BETWEEN_THE_LEGS(0.58f), BEHIND_THE_BACK(0.58f), HESI_PULL(0.58f), STEP_BACK(0.58f),
 
     /** El balón sale empujado hacia fuera como si se perdiera y la otra mano lo arranca al lado contrario. */
     SHAMMGOD(0.62f);
@@ -136,9 +125,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     var guardPress = -1f
 
     var offBall = OffBall.NONE
-
-    /** Arrancada extra al correr a festejar. */
-    var rush = 1f
 
     /** Hacia dónde quiere mirar sin balón; a cero, decide [stepYaw]. */
     val face = Vector3()
@@ -220,6 +206,18 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     /** Vencido por una finta o un paso atrás: hasta que se rehace apenas estorba el tiro. */
     var beaten = 0f
+
+    /** El balón de la finta ya está en la palma: hasta entonces el engaño no pasa al quiebre. */
+    /** Dónde quedará el balón que bota respecto a él, y en cuántos segundos; cero si no hay bote en el aire. */
+    val tether = Vector3()
+    var tetherTime = 0f
+
+    /** Radianes por segundo a los que gira su rumbo. */
+    var turning = 0f
+        private set
+    private var lastWishX = 0f
+    private var lastWishZ = 0f
+    var armed = true
 
     /** La finta en curso descolocó al defensor: al terminar sale el primer paso explosivo. */
     var opened = false
@@ -303,9 +301,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     var leapDistance = 0f
         private set
 
-    /** Sentido del giro: +1 hacia la izquierda del jugador. */
-    private var spinSide = 1f
-
     // Barra de tiro: el llenado es una parábola del tiempo de pulsación, como la subida del salto.
     private var meterStart = 0f
     private var meterSpan = 1f
@@ -353,20 +348,12 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     /** Vendiendo un cambio de ritmo o de dirección con el balón. */
     val feinting: Boolean
-        get() = move == Move.CROSSOVER || move == Move.HESI || move == Move.SPIN || move == Move.STEP_BACK || move == Move.JAB
-    val prone: Boolean get() = move == Move.FALLEN || move == Move.DIVE
-    val balanced: Boolean get() = grounded && recovery <= 0f && !prone
-    val available: Boolean get() = active && !prone
+        get() = move == Move.CROSSOVER || move == Move.HESI || move == Move.STEP_BACK || move == Move.JAB
+    val balanced: Boolean get() = grounded && recovery <= 0f
 
     /** Gesto de tiro con el balón ya en el aire o subiendo. */
     val shooting: Boolean
         get() = move == Move.JUMP_SHOT || move == Move.DUNK || move == Move.LAYUP || move == Move.HOOK || move == Move.CLUTCH
-
-    /** Dirección en la que cae o se lanza. */
-    var fallX = 0f
-        private set
-    var fallZ = 1f
-        private set
 
     fun distanceTo(other: Player): Float {
         val dx = other.pos.x - pos.x
@@ -411,10 +398,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         pressBase = 0f
         lockLost = 0f
         clutched = false
+        armed = true
         wishX = 0f
         wishZ = 0f
         offBall = OffBall.NONE
-        rush = 1f
         face.setZero()
         yaw = atan2(Court.HOOP_X - x, Court.HOOP_Z - z)
         updateAxes()
@@ -437,10 +424,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     }
 
     fun beginDribble(style: Dribble, dirX: Float, dirZ: Float) {
-        beginBurst(if (style == Dribble.SPIN_MOVE) Move.SPIN else if (style == Dribble.HESI_PULL) Move.HESI else Move.CROSSOVER, dirX, dirZ)
+        beginBurst(if (style == Dribble.HESI_PULL) Move.HESI else Move.CROSSOVER, dirX, dirZ)
         dribble = style
-        // Gira dando la espalda al lado que abandona.
-        spinSide = if (burst.x * right.x + burst.z * right.z > 0f) 1f else -1f
     }
 
     fun jump(next: Move) {
@@ -473,12 +458,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         bumped = BodyContactSystem.BUMP_TIME
         bumpX = x
         bumpZ = z
-    }
-
-    /** Salto corto a pies juntos del festejo. */
-    fun hop() {
-        begin(Move.BUMP)
-        launch(HOP_SPEED)
     }
 
     /** Tiro en suspensión; con [awayX], [awayZ] unitario se deja caer hacia ahí. */
@@ -527,27 +506,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         launch(HOOK_JUMP_SPEED * attributes.spring)
     }
 
-    /** Pierde el equilibrio hacia (dirX, dirZ), unitario, con un empujón extra. */
-    fun fall(dirX: Float, dirZ: Float, push: Float) {
-        begin(Move.FALLEN)
-        fallX = dirX
-        fallZ = dirZ
-        vel.x += dirX * push
-        vel.z += dirZ * push
-        resetAction()
-    }
-
-    /** Plancha horizontal con salida explosiva. */
-    fun dive(dx: Float, dz: Float) {
-        val d = max(sqrt(dx * dx + dz * dz), 0.01f)
-        begin(Move.DIVE)
-        fallX = dx / d
-        fallZ = dz / d
-        vel.x = fallX * DIVE_SPEED
-        vel.z = fallZ * DIVE_SPEED
-        resetAction()
-    }
-
     /** Finta terminada: si el defensor picó y el usuario empuja el stick, sale el primer paso. */
     fun finishDribble() {
         if (opened && wishX * wishX + wishZ * wishZ > 0.09f) {
@@ -556,21 +514,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         }
         opened = false
         begin(Move.NONE)
-    }
-
-    private fun resetAction() {
-        opened = false
-        firstStep = 0f
-        bumped = 0f
-        jolted = 0f
-        jostled = 0f
-        boxing = 0f
-        heavy = 0f
-        holdTime = -1f
-        guardPress = -1f
-        slip = 0f
-        recovery = 0f
-        hasDribbled = false
     }
 
     /** Despega en carrera hacia un balón que viene del tablero. */
@@ -641,7 +584,11 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     fun step(dt: Float, hasBall: Boolean, dribbling: Boolean, foe: Player, ball: Vector3, ballLoose: Boolean) {
         prevPos.set(pos)
-        moveTime += dt
+        curve(dt)
+        // El quiebre espera a que el bote llegue a la palma.
+        val waits = !armed && (move == Move.CROSSOVER || move == Move.STEP_BACK) &&
+            (moveTime + dt) * pace >= dribble.time * if (dribble == Dribble.SHAMMGOD) SHAMMGOD_LOAD else Dribble.LOAD
+        if (!waits) moveTime += dt
         comboClock += dt
         shotCooldown = max(0f, shotCooldown - dt)
         feintCooldown = max(0f, feintCooldown - dt)
@@ -662,30 +609,43 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
         when {
             !grounded -> stepAir(dt)
-            prone -> stepSlide(dt)
-            else -> stepGround(dt, hasBall, dribbling)
+            else -> {
+                val x = vel.x
+                val z = vel.z
+                stepGround(dt, hasBall, dribbling)
+                followBall(dt, x, z)
+            }
         }
         stepYaw(dt, hasBall, foe, ball, ballLoose)
         constrain()
     }
 
-    /** Cuerpo contra el asfalto: solo fricción, hasta que se incorpora. */
-    private fun stepSlide(dt: Float) {
-        accel.setZero()
-        val v = speed
-        if (v > 1e-4f) {
-            val k = max(0f, 1f - SLIDE_FRICTION * dt / v)
-            vel.x *= k
-            vel.z *= k
+    /** Recorta el cambio de velocidad que dejaría el bote fuera del alcance del brazo y, si ya se escapa, va a por él. */
+    private fun followBall(dt: Float, fromX: Float, fromZ: Float) {
+        if (tetherTime <= 0f) return
+        var x = tether.x - (vel.x - fromX) * tetherTime
+        var z = tether.z - (vel.z - fromZ) * tetherTime
+        var gap = sqrt(x * x + z * z)
+        val excess = gap - max(TETHER, tether.len())
+        if (excess > 0f) {
+            val k = excess / (gap * tetherTime)
+            vel.x += x * k
+            vel.z += z * k
+            x -= x * k * tetherTime
+            z -= z * k * tetherTime
+            gap -= excess
         }
-        pos.x += vel.x * dt
-        pos.z += vel.z * dt
-        if (moveTime > (if (move == Move.DIVE) DIVE_TIME else FALL_TIME)) begin(Move.NONE)
+        if (gap <= TETHER) return
+        val need = 2f * (gap - TETHER) / (tetherTime * tetherTime)
+        if (need < CHASE_ACCEL) return
+        val pull = min(min(need, 2.5f * CHASE_ACCEL) * dt, (gap - TETHER) / tetherTime)
+        vel.x += x / gap * pull
+        vel.z += z / gap * pull
     }
 
     /** El cuerpo se dispara hacia [burst]: el quiebre de la finta. En el shammgod llega con el tirón, no con el engaño. */
     private val breaking: Boolean
-        get() = (move == Move.CROSSOVER || move == Move.SPIN || move == Move.STEP_BACK) && feint < Dribble.EXIT &&
+        get() = (move == Move.CROSSOVER || move == Move.STEP_BACK) && feint < Dribble.EXIT &&
             moveTime * pace >= if (dribble == Dribble.SHAMMGOD) SHAMMGOD_YANK else Dribble.LOAD * dribble.time
 
     private fun stepGround(dt: Float, hasBall: Boolean, dribbling: Boolean) {
@@ -700,7 +660,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
                 wantX = 0f
                 wantZ = 0f
             }
-            move == Move.JAB || move == Move.STEP_BACK && !breaking -> {
+            move == Move.JAB || move == Move.STEP_BACK && armed && !breaking -> {
                 wantX = 0f
                 wantZ = 0f
                 agility = 1f
@@ -715,7 +675,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             // Clava el freno, se yergue y solo al final arranca.
             move == Move.HESI -> if (feint < Dribble.EXIT) maxSpeed *= 0.22f
             // Mientras carga la finta el cuerpo se sienta sobre el apoyo.
-            move == Move.CROSSOVER || move == Move.SPIN -> if (feint < Dribble.LOAD) {
+            move == Move.CROSSOVER -> if (armed && feint < Dribble.LOAD) {
                 maxSpeed *= LOAD_PACE
                 // Paso amagado de verdad: el cuerpo se va un palmo al lado falso.
                 wantX = MathUtils.lerp(wantX, -burst.x, FALSE_STEP)
@@ -728,7 +688,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
                 agility = attributes.stance
             }
         }
-        agility *= rush
         if (slip > 0f) agility = min(agility, SLIP_AGILITY)
 
         accel.setZero()
@@ -756,15 +715,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
                 agility = FIRST_STEP_DRIVE
             }
             if (wall > 0f && hasBall) {
-                // El pecho del defensor manda: hacia él apenas se avanza y rozándolo no se escurre.
-                val into = wantX * wallX + wantZ * wallZ
-                if (into > 0f) {
-                    val sx = wantX - wallX * into
-                    val sz = wantZ - wallZ * into
-                    wantX = wallX * into * (1f - wall) + sx * WALL_GRIP
-                    wantZ = wallZ * into * (1f - wall) + sz * WALL_GRIP
-                    agility = max(agility, 1f)
-                }
+                held.set(wantX, 0f, wantZ)
+                if (leanOnWall(held)) agility = max(agility, 1f)
+                wantX = held.x
+                wantZ = held.z
             }
             val dx = wantX * maxSpeed - vel.x
             val dz = wantZ * maxSpeed - vel.z
@@ -782,6 +736,56 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         brakeAtBounds(hasBall)
         pos.x += vel.x * dt
         pos.z += vel.z * dt
+    }
+
+    private val held = Vector3()
+
+    /** El pecho del defensor manda: hacia él apenas se avanza y rozándolo no se escurre. */
+    private fun leanOnWall(want: Vector3): Boolean {
+        val into = want.x * wallX + want.z * wallZ
+        if (into <= 0f) return false
+        val sx = want.x - wallX * into
+        val sz = want.z - wallZ * into
+        want.set(wallX * into * (1f - wall) + sx * WALL_GRIP, 0f, wallZ * into * (1f - wall) + sz * WALL_GRIP)
+        return true
+    }
+
+    /**
+     * Lo que el cuerpo se va a apartar de su inercia en los próximos [time] segundos botando, con sus propias leyes de
+     * aceleración: es el adelanto con el que la mano empuja el balón para encontrárselo a la vuelta.
+     */
+    fun predict(time: Float, out: Vector3): Vector3 {
+        if ((move == Move.CROSSOVER || move == Move.STEP_BACK) && feint < Dribble.EXIT) {
+            val start = if (dribble == Dribble.SHAMMGOD) SHAMMGOD_YANK else Dribble.LOAD * dribble.time
+            val gain = max(0f, (if (move == Move.STEP_BACK) STEP_BACK_SPEED else CROSS_SPEED) * pace - vel.dot(burst))
+            return out.set(burst).scl(ramp(gain, BURST_ACCEL * attributes.agility, time - max(0f, start - moveTime * pace) / pace))
+        }
+        val first = firstStep > 0f && move == Move.NONE
+        out.set(wishX, 0f, wishZ).rotateRad(Vector3.Y, turning * time * 0.5f)
+        if (wall > 0f) leanOnWall(out)
+        out.scl(if (first) FIRST_STEP_SPEED else if (input.body) POST_SPEED else if (shield) BALL_SPEED * SHIELD_PACE else BALL_SPEED)
+        out.sub(vel.x, 0f, vel.z)
+        val gain = out.len()
+        if (gain < 1e-3f) return out.setZero()
+        val drive = if (out.x * vel.x + out.z * vel.z >= 0f) DRIVE_ACCEL else SHOE_FRICTION_ACCEL
+        return out.scl(ramp(gain, drive * attributes.agility * if (first) FIRST_STEP_DRIVE else 1f, time) / gain)
+    }
+
+    /** Mide la curva que traza la carrera; un cambio brusco de rumbo no es una curva. */
+    private fun curve(dt: Float) {
+        val sin = wishZ * lastWishX - wishX * lastWishZ
+        val cos = wishX * lastWishX + wishZ * lastWishZ
+        lastWishX = wishX
+        lastWishZ = wishZ
+        val rate = if (cos > 0.05f) -MathUtils.atan2(sin, cos) / dt else 0f
+        turning += ((if (abs(rate) < MAX_TURNING) rate else 0f) - turning) * min(12f * dt, 1f)
+    }
+
+    /** Metros que se ganan en [time] segundos acelerando a [rate] hasta sumar [gain] m/s. */
+    private fun ramp(gain: Float, rate: Float, time: Float): Float {
+        if (time <= 0f) return 0f
+        val full = gain / rate
+        return if (time < full) 0.5f * rate * time * time else gain * (time - 0.5f * full)
     }
 
     /** Avanza hacia el aro, de frente y a ritmo de entrada. */
@@ -849,8 +853,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             if (jostled > 0f) heavy = HEAVY_TIME
             reaching = false
             fooled = false
-            if (move == Move.BLOCK || move == Move.OOP || move == Move.BUMP) begin(Move.NONE)
-            if (move == Move.FALLEN) moveTime = min(moveTime, 0.16f)
+            if (move == Move.BLOCK || move == Move.OOP) begin(Move.NONE)
         }
     }
 
@@ -860,22 +863,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         var tz = Court.HOOP_Z - pos.z
         var rate = 9f
         when {
-            move == Move.SPIN -> {
-                // Vuelta entera con arranque y final suaves.
-                val u = MathUtils.clamp(feint, 0f, 1f)
-                yaw += spinSide * MathUtils.PI2 * 6f * u * (1f - u) * dt * pace / Dribble.SPIN_MOVE.time
-                yaw %= MathUtils.PI2
-                updateAxes()
-                return
-            }
-            move == Move.FALLEN -> {
-                // Busca caer sentado o de costado: se gira hasta dar la espalda al golpe.
-                if (moveTime > TUMBLE_TIME || -(forward.x * fallX + forward.z * fallZ) > 0.55f) return
-                tx = -fallX
-                tz = -fallZ
-                rate = 9f
-            }
-            move == Move.CROSSOVER || move == Move.HANDOFF || prone -> return
+            move == Move.CROSSOVER || move == Move.HANDOFF -> return
             move == Move.LAYUP -> rate = 6f
             move == Move.PASS && aimX * aimX + aimZ * aimZ > 0.01f -> {
                 tx = aimX
@@ -1002,7 +990,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         /** Cuánto del rumbo se va al lado falso mientras se vende la finta. */
         private const val FALSE_STEP = 0.55f
         const val DUNK_JUMP_SPEED = 4.6f
-        private const val HOP_SPEED = 2.7f
         const val APEX_TIME = JUMP_SPEED / Court.GRAVITY
         const val DUNK_APEX_TIME = DUNK_JUMP_SPEED / Court.GRAVITY
         /** Sprint libre, trote sin balón, carrera botando y desplazamiento defensivo, en m/s. */
@@ -1035,14 +1022,9 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         private const val LAYUP_RADIUS = 0.78f
         private const val REVERSE_DEPTH = 0.75f
         private const val HOOK_JUMP_SPEED = 3.5f
-        const val FALL_TIME = 1.15f
-        private const val TUMBLE_TIME = 0.30f
-        const val DIVE_TIME = 1.15f
-        private const val DIVE_SPEED = 5.6f
         const val LAST_STRIDE = 1.2f
         private const val RIM_GRIP = 22f
         private const val MAX_ARM_REACH = 0.72f
-        private const val SLIDE_FRICTION = 5.0f
         private const val LINE_MARGIN = 0.25f
 
         /** Lo que queda del avance: cargando la finta y tapando el balón con el cuerpo. */
@@ -1055,6 +1037,11 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
         /** Instante en que la segunda mano arranca el balón. */
         const val SHAMMGOD_YANK = 0.29f
+        /** Lo que el brazo estira para alcanzar un bote que se va. */
+        private const val TETHER = 0.66f
+        private const val CHASE_ACCEL = 9f
+        private const val MAX_TURNING = 6f
+        const val SHAMMGOD_LOAD = 0.16f
         private const val FADE_SPEED = 1.7f
         private const val BURST_ACCEL = 15f
         private const val CROSS_SPEED = 2.7f

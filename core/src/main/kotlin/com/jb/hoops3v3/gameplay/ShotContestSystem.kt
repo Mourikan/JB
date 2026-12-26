@@ -83,7 +83,7 @@ class ShotContestSystem(private val session: GameSession) {
 
     /** Sube la mano quien marca de verdad: la IA o el usuario con MARCA, cerca, de pie y mirándolo. */
     private fun raises(q: Player, p: Player): Boolean {
-        if (!q.available || !q.grounded || q.move != Move.NONE || beaten(q)) return false
+        if (!q.active || !q.grounded || q.move != Move.NONE || beaten(q)) return false
         if (q === session.controlled && !q.input.body && !q.input.lock) return false
         val d = q.distanceTo(p)
         return d < ARM_RANGE && (p.pos.x - q.pos.x) * q.forward.x + (p.pos.z - q.pos.z) * q.forward.z > 0.4f * d
@@ -93,7 +93,7 @@ class ShotContestSystem(private val session: GameSession) {
 
     private fun measure(p: Player): Float {
         var worst = 0f
-        for (q in session.players) if (q.team != p.team && q.available) worst = max(worst, by(q, p))
+        for (q in session.players) if (q.team != p.team && q.active) worst = max(worst, by(q, p))
         // El gancho mete el cuerpo entre el defensor y el balón.
         if (p.move == Move.HOOK) worst *= HOOK_COVER
         // El golpe en el aire descoloca la muñeca.

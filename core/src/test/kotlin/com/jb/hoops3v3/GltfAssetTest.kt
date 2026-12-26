@@ -7,10 +7,8 @@ import com.badlogic.gdx.graphics.PerspectiveCamera
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.animation.Bone
 import com.jb.hoops3v3.animation.BoneMapper
-import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.MatchConfig
-import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.render.CharacterModel
 import com.jb.hoops3v3.render.CourtTheme
@@ -22,11 +20,8 @@ import com.jb.hoops3v3.render.StreetLook
 import com.jb.hoops3v3.render.SunShadow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
 
-/** Los `.glb` de verdad: archivo, esqueleto, clips, seis instancias dibujadas y un partido entero animado. Necesita GL. */
+/** Los `.glb` de verdad: archivo, esqueleto, clips, seis instancias dibujadas. Necesita GL. */
 class GltfAssetTest(private val failures: MutableList<String>) {
     private fun verify(ok: Boolean, message: () -> String) {
         if (!ok) failures.add(message())
@@ -100,7 +95,6 @@ class GltfAssetTest(private val failures: MutableList<String>) {
         verify(renderer.degraded == !pbr) { "El shader PBR no compiló" }
         verify(error == GL20.GL_NO_ERROR) { "Error GL $error" }
         verify(bright > 2) { "No se dibuja a nadie" }
-        if (pbr) motion(session, cast, at, ball) { frame(false) }
         cast.forEach { it.dispose() }
         renderer.dispose()
         sun.dispose()
@@ -113,101 +107,6 @@ class GltfAssetTest(private val failures: MutableList<String>) {
         val n = p.width * p.height
         p.dispose()
         return (sum * 100 / n).toInt()
-    }
-
-    /** Dos minutos de partido: el balón en la palma, el pie apoyado quieto y ningún hueso a saltos. */
-    private fun motion(session: GameSession, cast: Array<GltfCharacter>, at: Array<Vector3>, ball: Vector3, step: () -> Unit) {
-        val palm = Vector3()
-        val drawn = Vector3()
-        val foot = Vector3()
-        val before = Array(6) { Array(2) { Vector3() } }
-        val hands = Array(6) { Array(2) { Vector3() } }
-        val stood = Array(6) { BooleanArray(2) }
-        var strides = 0
-        var grips = 0
-        var gripSum = 0f
-        var gripWorst = 0f
-        var loose = 0
-        var slideSum = 0f
-        var travel = 0f
-        var steps = 0
-        var skids = 0
-        var snaps = 0
-        var fastest = 0f
-        var dunkReach = 9f
-        var dunks = 0
-        val slides = ArrayList<Float>()
-        val where = HashMap<String, Int>()
-        for (n in 0 until 60 * 120) {
-            step()
-            for (p in session.players) {
-                val c = cast[p.index]
-                val anim = c.animator
-                val state = session.handler.state
-                if (session.hasBall(p) && (state == BallState.HELD || state == BallState.HAND)) {
-                    drawn.set(ball).add(anim.ballOffset)
-                    var near = 9f
-                    for (s in anim.sockets) near = min(near, s.read(c.modelInstance.transform, palm).dst(drawn))
-                    grips++
-                    gripSum += near
-                    gripWorst = max(gripWorst, near)
-                    if (near > 0.12f) {
-                        loose++
-                        where.merge("${state}/${p.move}/${anim.play.upper}", 1, Int::plus)
-                    }
-                    if (p.move == Move.DUNK && !p.grounded && ball.y > Court.HOOP_Y) {
-                        dunks++
-                        dunkReach = min(dunkReach, Court.distanceToHoop(drawn.x, drawn.z))
-                    }
-                }
-                for (side in 0..1) {
-                    anim.joint3d(Bone.FEET[side], foot)
-                    val stands = anim.stands(side)
-                    if (p.grounded && !p.prone && anim.legsWeight < 0.02f && anim.captured && p.speed > 0.5f) {
-                        strides++
-                        if (stands && stood[p.index][side]) {
-                            val dx = foot.x - before[p.index][side].x
-                            val dz = foot.z - before[p.index][side].z
-                            val v = sqrt(dx * dx + dz * dz) / FRAME
-                            slideSum += v
-                            travel += p.speed
-                            steps++
-                            slides.add(v)
-                            if (v > 1.2f) skids++
-                        }
-                    }
-                    stood[p.index][side] = stands
-                    before[p.index][side].set(foot)
-                    // Manos respecto a los pies del jugador: un salto de cuadro a cuadro es un tirón.
-                    anim.joint3d(Bone.HANDS[side], foot).sub(at[p.index])
-                    val v = foot.dst(hands[p.index][side]) / FRAME
-                    if (n > 5 && session.match.phaseTime > 0.1f) {
-                        fastest = max(fastest, v)
-                        if (v > 17f) {
-                            snaps++
-                            where.merge("tirón ${p.move}/${anim.play.upper}", 1, Int::plus)
-                        }
-                    }
-                    hands[p.index][side].set(foot)
-                }
-            }
-        }
-        slides.sort()
-        println(
-            "Agarre en 2 min de partido: palma-balón media %.3f m, peor %.3f m, %.2f %% de cuadros a más de 12 cm; mate: balón a %.2f m del centro del aro (%d cuadros)".format(
-                gripSum / grips, gripWorst, 100f * loose / grips, dunkReach, dunks
-            )
-        )
-        println(
-            "Pie de apoyo: desliza %.2f m/s con el cuerpo a %.2f m/s (mediana %.2f, p90 %.2f), %d de %d cuadros por encima de 1.2 m/s, apoyado el %.0f %% del tiempo".format(
-                slideSum / steps, travel / steps, slides[steps / 2], slides[steps * 9 / 10], skids, steps, 100f * steps / strides
-            )
-        )
-        println("Tirones de mano: $snaps cuadros por encima de 17 m/s, máximo %.1f m/s".format(fastest))
-        where.entries.sortedByDescending { it.value }.take(5).forEach { println("    ${it.key}: ${it.value}") }
-        verify(gripSum / grips < 0.03f && 100f * loose / grips < 3f) { "El balón se separa de la palma en ${100f * loose / grips} % de los cuadros" }
-        verify(slideSum / travel < 0.05f) { "Los pies patinan un ${100 * slideSum / travel} % de la velocidad" }
-        verify(snaps < 30) { "$snaps tirones de mano" }
     }
 
     private companion object {

@@ -216,7 +216,7 @@ class WorldRenderer : Disposable {
             val animator = figure(p.index).animator
             // Tras soltarlo, el balón dibujado vuelve poco a poco a su trayectoria en vez de saltar.
             drawnBall.add(animator.ballOffset)
-            if (animator.play.streaking) hand = animator.joint3d(Bone.R_HAND, handPos)
+            if (animator.streaking) hand = animator.joint3d(Bone.R_HAND, handPos)
         }
         if (bodyTime > 0f) vfx.swing(hand)
         ball.transform.set(drawnBall, body.orientation)

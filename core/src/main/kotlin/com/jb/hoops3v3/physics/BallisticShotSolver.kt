@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  */
 class BallisticShotSolver {
     private val probe = BallBody()
-    private val world = PhysicsWorld()
+    private val world = TrueBallPhysics240Hz()
     private val spin = Vector3()
     private val virtual = Vector3()
     private val velocity = Vector3()

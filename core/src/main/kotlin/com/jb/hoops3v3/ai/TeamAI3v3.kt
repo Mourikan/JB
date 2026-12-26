@@ -157,11 +157,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             b.stealCooldown -= dt
             b.foulCooldown -= dt
             b.cutCooldown -= dt
-            if (p.prone) {
-                b.pressing = false
-                stop(p)
-                continue
-            }
             stepPress(b)
             think(b, dt)
         }
@@ -368,7 +363,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             val gz = a.pos.z + (Court.HOOP_Z - a.pos.z) / hd
             val dx = gx - d.pos.x
             val dz = gz - d.pos.z
-            var c = sqrt(dx * dx + dz * dz) + if (d.prone) 3f else 0f
+            var c = sqrt(dx * dx + dz * dz)
             if (d.mark === a) c -= 1.1f
             pick[i] = k
             pairUp(i + 1, used or (1 shl k), cost + c)
@@ -399,7 +394,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val hoopZ = (Court.HOOP_Z - me.pos.z) / max(d, 0.01f)
         val fx = seen.x - me.pos.x
         val fz = seen.z - me.pos.z
-        val gap = sqrt(fx * fx + fz * fz) + if (foe.prone) 1.5f else 0f
+        val gap = sqrt(fx * fx + fz * fz)
         val inFront = (fx * hoopX + fz * hoopZ) / max(gap, 0.01f)
         val guarded = gap < 1.5f && inFront > 0.45f
 
@@ -424,8 +419,8 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             b.passClock = PASS_PERIOD
             if (considerPass(b, gap, guarded, d)) return
         }
-        // Rival en el aire o en el suelo: es el momento de tirar o entrar.
-        if ((seen.airborne || foe.prone) && gap < 2.6f && d < 7.6f) {
+        // Rival en el aire: es el momento de tirar o entrar.
+        if (seen.airborne && gap < 2.6f && d < 7.6f) {
             if (d < 5f && d > 1.2f && b.plan != Plan.PULL_UP) {
                 if (b.plan != Plan.DRIVE) choose(b, Plan.DRIVE)
             } else if (me.speed < 0.9f) {
@@ -458,7 +453,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         b.passClock = PASS_PERIOD
         val me = b.me
         for (m in players) {
-            if (m === me || m.team != me.team || !m.available || m.hoopDistance < Court.THREE_POINT_RADIUS) continue
+            if (m === me || m.team != me.team || !m.active || m.hoopDistance < Court.THREE_POINT_RADIUS) continue
             if (session.openness(m) > 1.6f && session.passes.laneClearance(me, m) > 0.8f && m.distanceTo(me) > 2f && chance(0.4f)) {
                 return session.passTo(me, m)
             }
@@ -471,7 +466,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         var best: Player? = null
         var bestValue = 0f
         for (m in players) {
-            if (m === me || m.team != me.team || !m.available) continue
+            if (m === me || m.team != me.team || !m.active) continue
             val distance = m.distanceTo(me)
             val open = min(session.openness(m), 3.2f)
             val lane = session.passes.laneClearance(me, m)
@@ -822,7 +817,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             return false
         }
         val guard = players.firstOrNull { it.mark === me && it.active }
-        val distracted = guard == null || guard.prone || guard.distanceTo(me) > 2.1f || run {
+        val distracted = guard == null || guard.distanceTo(me) > 2.1f || run {
             val dx = me.pos.x - guard.pos.x
             val dz = me.pos.z - guard.pos.z
             guard.forward.x * dx + guard.forward.z * dz < 0.25f * guard.distanceTo(me)
@@ -941,10 +936,10 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     private fun isHelper(me: Player, owner: Player): Boolean {
         if (owner.hoopDistance > 5f || session.match.mustClear) return false
         val guard = players.firstOrNull { it.mark === owner && it.active }
-        if (guard != null && guard.available && guard.hoopDistance < owner.hoopDistance - 0.15f && guard.distanceTo(owner) < 1.9f) return false
+        if (guard != null && guard.active && guard.hoopDistance < owner.hoopDistance - 0.15f && guard.distanceTo(owner) < 1.9f) return false
         val mine = helpDistance(me, owner)
         if (mine > 4.2f) return false
-        return players.none { it !== me && it !== guard && it.team == me.team && it.available && helpDistance(it, owner) < mine }
+        return players.none { it !== me && it !== guard && it.team == me.team && it.active && helpDistance(it, owner) < mine }
     }
 
     private fun helpDistance(p: Player, owner: Player): Float {
@@ -1046,10 +1041,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             } else boxOut(b)
             return
         }
-        if (session.hustle.available(me) && session.hustle.leaving() && chance(DIVE_RATE * dt)) {
-            session.pressPrimary(me)
-            return
-        }
         if (!closest(me, landX, landZ)) {
             if (attacking) toSlot(b) else boxOut(b)
             return
@@ -1067,8 +1058,8 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
 
     private fun lobRunner(me: Player, thrower: Player, x: Float, z: Float): Boolean {
         val mine = flat(me, x, z)
-        if (me !== thrower && (mine > 3.6f || !me.available)) return false
-        return players.none { it !== me && it !== session.controlled && it.team == me.team && it.available && flat(it, x, z) < mine }
+        if (me !== thrower && (mine > 3.6f || !me.active)) return false
+        return players.none { it !== me && it !== session.controlled && it.team == me.team && it.active && flat(it, x, z) < mine }
     }
 
     /** Defensor cerca de la línea de un pase en vuelo: se cruza en el punto que alcanza. */
@@ -1129,14 +1120,14 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     /** Al rebote ofensivo va el más cercano, con ventaja para el reboteador. */
     private fun crasher(me: Player): Boolean {
         fun cost(p: Player) = p.hoopDistance - if (Archetype.of(p) == Archetype.BIG) 2f else 0f
-        return players.none { it !== me && it !== session.controlled && it.team == me.team && it.available && cost(it) < cost(me) }
+        return players.none { it !== me && it !== session.controlled && it.team == me.team && it.active && cost(it) < cost(me) }
     }
 
     /** Es quien menos tarda de los suyos en llegar, sin contar al jugador del usuario salvo que ya esté encima. */
     private fun closest(me: Player, x: Float, z: Float): Boolean {
         val mine = flat(me, x, z)
         return players.none {
-            it !== me && it.team == me.team && it.available &&
+            it !== me && it.team == me.team && it.active &&
                 flat(it, x, z) < (if (it === session.controlled) min(mine, 0.9f) else mine)
         }
     }
@@ -1225,7 +1216,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val FAKE_HOLD = 0.10f
         private const val PASS_PERIOD = 0.22f
         private const val CUT_TIME = 1.9f
-        private const val DIVE_RATE = 4f
 
         /** Desde que empieza la finta hasta que decide con el balón protegido. */
         private const val PIVOT_HOLD = 1.0f

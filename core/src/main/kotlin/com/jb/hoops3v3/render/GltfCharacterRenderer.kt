@@ -21,7 +21,7 @@ import com.badlogic.gdx.utils.BufferUtils
 import com.badlogic.gdx.utils.Disposable
 import com.jb.hoops3v3.CrashGuard
 import com.jb.hoops3v3.animation.BakedMoves
-import com.jb.hoops3v3.animation.GltfBasketballAnimator
+import com.jb.hoops3v3.animation.CleanGltfAnimator
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Player
 import net.mgsx.gltf.loaders.glb.GLBLoader
@@ -93,7 +93,7 @@ class CharacterModel(gender: Gender) : Disposable {
 /** Jugador en la cancha: escena propia del `.glb` con sus materiales teñidos, su peinado y su talla. */
 class GltfCharacter(model: CharacterModel, look: StreetLook, kit: Pixmap) : Scene(model.asset.scene), Disposable {
     private val texture = PaintedTexture(kit, TextureWrap.ClampToEdge, 4f)
-    val animator: GltfBasketballAnimator
+    val animator: CleanGltfAnimator
 
     /** Partes que se ven y malla reducida que solo da sombra. */
     private val shown = ArrayList<Node>()
@@ -123,7 +123,7 @@ class GltfCharacter(model: CharacterModel, look: StreetLook, kit: Pixmap) : Scen
         }
         caster = checkNotNull(shade) { "El modelo no trae malla de sombra" }
         // La corpulencia solo ensancha: la estatura es la misma para todos.
-        animator = GltfBasketballAnimator(modelInstance, model.moves, StreetLook.STATURE / StreetLook.MODEL_HEIGHT, look.build)
+        animator = CleanGltfAnimator(modelInstance, model.moves, StreetLook.STATURE / StreetLook.MODEL_HEIGHT, look.build)
     }
 
     /** Tela, piel y pelo mates: sin el brillo del plástico. */

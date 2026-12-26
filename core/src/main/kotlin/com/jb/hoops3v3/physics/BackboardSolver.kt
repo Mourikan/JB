@@ -8,7 +8,7 @@ import kotlin.math.abs
  * Dispara contra el motor real, así que fricción, arrastre y backspin ya están incluidos.
  */
 class BackboardSolver {
-    private val probe = PhysicsWorld()
+    private val probe = TrueBallPhysics240Hz()
     private var hitY = 0f
     private var hitTime = 0f
     private var endX = 0f

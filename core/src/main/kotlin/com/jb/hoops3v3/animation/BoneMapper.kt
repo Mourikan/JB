@@ -3,6 +3,25 @@ package com.jb.hoops3v3.animation
 import com.badlogic.gdx.graphics.g3d.model.Node
 import com.badlogic.gdx.utils.Array as GdxArray
 
+/** Articulaciones que mueve el juego, cada una tras su padre: la pelvis es la raíz. */
+enum class Bone {
+    PELVIS, SPINE, CHEST, NECK, HEAD,
+    L_SHOULDER, L_UPPER_ARM, L_FOREARM, L_HAND,
+    R_SHOULDER, R_UPPER_ARM, R_FOREARM, R_HAND,
+    L_THIGH, L_SHIN, L_FOOT,
+    R_THIGH, R_SHIN, R_FOOT;
+
+    companion object {
+        val SHOULDERS = arrayOf(L_SHOULDER, R_SHOULDER)
+        val UPPER_ARMS = arrayOf(L_UPPER_ARM, R_UPPER_ARM)
+        val FOREARMS = arrayOf(L_FOREARM, R_FOREARM)
+        val HANDS = arrayOf(L_HAND, R_HAND)
+        val THIGHS = arrayOf(L_THIGH, R_THIGH)
+        val SHINS = arrayOf(L_SHIN, R_SHIN)
+        val FEET = arrayOf(L_FOOT, R_FOOT)
+    }
+}
+
 /**
  * Reconoce los huesos de un humanoide por su nombre: Quaternius y Unreal (`upperarm_l`), Mixamo (`mixamorig:LeftArm`),
  * Rigify (`DEF-upper_arm.L`) o KayKit (`upperarm.l`). Así se puede cambiar el `.glb` sin tocar el código.

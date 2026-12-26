@@ -12,7 +12,7 @@ import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.physics.BallisticShotSolver
 import com.jb.hoops3v3.physics.Court
-import com.jb.hoops3v3.physics.PhysicsWorld
+import com.jb.hoops3v3.physics.TrueBallPhysics240Hz
 import com.jb.hoops3v3.physics.ScoreDetector
 import kotlin.math.abs
 import kotlin.math.cos
@@ -45,7 +45,7 @@ class RulesTest(private val failures: MutableList<String>) {
 
     /** Vuela un tiro con ese llenado desde ahí en el mundo completo. [miss]: metros largos (+) o cortos (-) al cruzar el aro. */
     private fun fly(x: Float, z: Float, fill: Float, height: Float = 2.95f): Flight {
-        val world = PhysicsWorld()
+        val world = TrueBallPhysics240Hz()
         val ball = world.ball
         ball.pos.set(x, height, z)
         ShotSolver().launch(ball, fill, 0f, 1f)
@@ -57,7 +57,7 @@ class RulesTest(private val failures: MutableList<String>) {
         var entry = 0f
         for (i in 0 until 1200) {
             ball.prevPos.set(ball.pos)
-            world.step(Court.DT, true)
+            world.step(Court.DT)
             top = maxOf(top, ball.pos.y)
             // Tras tocar aro o tablero el cruce ya no mide la fuerza del tiro.
             if (miss.isNaN() && world.hoopHits == 0 && ball.vel.y < 0f && ball.prevPos.y >= Court.HOOP_Y && ball.pos.y < Court.HOOP_Y) {
@@ -196,13 +196,13 @@ class RulesTest(private val failures: MutableList<String>) {
     private fun backboard() {
         var through = 0
         for (speed in 5..60 step 5) for (row in 0 until 6) for (column in 0 until 7) for (face in -1..1 step 2) {
-            val world = PhysicsWorld()
+            val world = TrueBallPhysics240Hz()
             val x = -0.78f + column * 0.26f
             val y = 3.02f + row * 0.16f
             world.ball.pos.set(x, y, Court.BOARD_Z + face * 0.6f)
             world.ball.vel.set(0f, 0f, -face * speed.toFloat())
             for (i in 0 until 60) {
-                world.step(Court.DT, true)
+                world.step(Court.DT)
                 val p = world.ball.pos
                 if ((p.z - Court.BOARD_Z) * face < 0f && abs(p.x) < 0.9f && p.y in 2.9f..3.95f) {
                     through++
@@ -213,13 +213,13 @@ class RulesTest(private val failures: MutableList<String>) {
         verify(through == 0) { "$through balonazos atraviesan el tablero" }
         var stuck = 0
         for (i in 0 until 120) {
-            val world = PhysicsWorld()
+            val world = TrueBallPhysics240Hz()
             val a = i * 0.0524f
             val r = if (i % 2 == 0) 0.23f else 0.30f
             world.ball.pos.set(sin(a) * r, 3.05f + 0.131f, Court.HOOP_Z + cos(a) * r)
             if (i % 5 == 0) world.ball.pos.set(-0.5f + i * 0.008f, 4.08f, Court.BOARD_Z)
             if (i % 7 == 0) world.ball.pos.set(0f, 3.17f, Court.BOARD_Z + 0.125f)
-            for (k in 0 until 240 * 6) world.step(Court.DT, true)
+            for (k in 0 until 240 * 6) world.step(Court.DT)
             if (world.ball.pos.y > 2f) stuck++
         }
         verify(stuck == 0) { "$stuck balones se quedan encima del aro o el tablero" }
@@ -253,7 +253,7 @@ class RulesTest(private val failures: MutableList<String>) {
         }
         begin(session)
         verify(!session.players[0].active && session.controlled!!.active && session.activeCount(0) == 2) { "La quinta falta no expulsa bien" }
-        for (p in session.players) verify(p.holdTime < 0f && p.guardPress < 0f && !p.prone) { "Estado sucio tras la expulsión en ${p.index}" }
+        for (p in session.players) verify(p.holdTime < 0f && p.guardPress < 0f) { "Estado sucio tras la expulsión en ${p.index}" }
         println("Fuera por las cuatro líneas, 5 faltas y expulsión: saque limpio siempre")
     }
 

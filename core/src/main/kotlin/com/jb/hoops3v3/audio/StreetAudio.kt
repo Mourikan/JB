@@ -70,10 +70,9 @@ class StreetAudio : Disposable {
             }
             CueKind.SLAP -> play(Sfx.CLAP, 0.55f + 0.40f * cue.power, 1.18f, 0.10f)
             CueKind.BODY -> play(Sfx.THUD, 0.28f + 0.40f * cue.power, 1.12f, 0.14f)
-            CueKind.CLAP -> play(Sfx.CLAP, 0.80f, wait = 0.12f)
+            CueKind.THUMP -> play(Sfx.THUD, 0.15f + 0.45f * cue.power, 1.5f, 0.10f)
             CueKind.LAND -> play(Sfx.THUD, 0.14f * cue.power, 1.35f)
             CueKind.DUNK_LAND -> play(Sfx.THUD, 0.6f)
-            CueKind.FALL, CueKind.DIVE -> play(Sfx.THUD, 0.75f)
             CueKind.DUNK -> {
                 rest[Sfx.RIM.ordinal] = 0f
                 play(Sfx.RIM, 1f, 0.86f)
@@ -81,7 +80,7 @@ class StreetAudio : Disposable {
             }
             CueKind.TRIPLE -> play(Sfx.CHEER, 0.70f, 1.06f, 1.5f)
             CueKind.BASKET -> play(Sfx.CHEER, 0.40f, 1f, 1.5f)
-            CueKind.PERFECT, CueKind.SLIDE -> Unit
+            CueKind.PERFECT -> Unit
         }
     }
 

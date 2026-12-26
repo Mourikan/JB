@@ -92,14 +92,14 @@ class AutoSwitchController(private val session: GameSession) {
 
     /** Gesto que no se puede abandonar a medias. */
     private fun busy(me: Player) = me.active && (!me.grounded || me.guardPress >= 0f || me.recovery > 0f ||
-        me.move == Move.FOUL || me.move == Move.STEAL || me.move == Move.BLOCK || me.move == Move.DIVE)
+        me.move == Move.FOUL || me.move == Move.STEAL || me.move == Move.BLOCK)
 
     /** Tras un pase: el defensor asignado al receptor si está tan cerca como el que más; si no, el más cercano. */
     private fun stopper(me: Player, foe: Player): Player {
         var best = me
-        var bestCost = if (me.available) cost(me, foe) else Float.MAX_VALUE
+        var bestCost = if (me.active) cost(me, foe) else Float.MAX_VALUE
         for (p in session.players) {
-            if (p === me || p.team != me.team || !p.available) continue
+            if (p === me || p.team != me.team || !p.active) continue
             val c = cost(p, foe) - if (p.mark === foe) ASSIGNED_BONUS else 0f
             if (c < bestCost) {
                 bestCost = c
@@ -111,11 +111,11 @@ class AutoSwitchController(private val session: GameSession) {
 
     /** Compañero al menos [MARGIN] metros más cerca del portador que [me], mejor cuanto más tape el aro. */
     private fun closer(me: Player, foe: Player): Player? {
-        val limit = if (me.available) me.distanceTo(foe) - MARGIN else Float.MAX_VALUE
+        val limit = if (me.active) me.distanceTo(foe) - MARGIN else Float.MAX_VALUE
         var best: Player? = null
         var bestCost = Float.MAX_VALUE
         for (p in session.players) {
-            if (p === me || p.team != me.team || !p.available || p.distanceTo(foe) > limit) continue
+            if (p === me || p.team != me.team || !p.active || p.distanceTo(foe) > limit) continue
             val c = cost(p, foe)
             if (c < bestCost) {
                 bestCost = c
@@ -141,7 +141,7 @@ class AutoSwitchController(private val session: GameSession) {
         val x = ball.pos.x + ball.vel.x * t
         val z = ball.pos.z + ball.vel.z * t
         val limit = when {
-            !me.available -> Float.MAX_VALUE
+            !me.active -> Float.MAX_VALUE
             scramble -> reach(me, x, z)
             else -> reach(me, x, z) - MARGIN
         }
@@ -149,7 +149,7 @@ class AutoSwitchController(private val session: GameSession) {
         var closest: Player? = null
         var shortest = limit
         for (p in session.players) {
-            if (p === me || p.team != me.team || !p.available) continue
+            if (p === me || p.team != me.team || !p.active) continue
             val d = reach(p, x, z)
             if (d < shortest) {
                 shortest = d

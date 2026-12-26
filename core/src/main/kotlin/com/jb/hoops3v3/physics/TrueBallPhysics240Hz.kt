@@ -8,8 +8,50 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Colisiones del balón contra suelo, tablero, aro y poste, más la red. */
-class PhysicsWorld {
+/** Las dos únicas maneras de existir que tiene el balón. */
+enum class BallMode {
+    /** En la palma: sigue a la mano y hereda su velocidad al soltarse. */
+    HELD_IN_HAND,
+
+    /** Libre: gravedad, arrastre, Magnus, giro y choques. Nadie más escribe su posición. */
+    SIMULATED_240HZ
+}
+
+/** Cuerpo de un jugador para el balón libre: una cápsula vertical y las manos que estén activas. */
+class BodyCapsule {
+    val foot = Vector3()
+    val vel = Vector3()
+    var active = false
+
+    /** Segundos en que el balón que acaba de soltar no choca con él. */
+    var immunity = 0f
+
+    /** Es quien bota: el balón pasa entre sus piernas y por su espalda, que un cilindro macizo no representa. */
+    var dribbler = false
+    val hands = Array(2) { Vector3() }
+    val handVel = Array(2) { Vector3() }
+    val handOn = BooleanArray(2)
+}
+
+/**
+ * Motor único del balón, a paso fijo de 240 Hz: integra la trayectoria y resuelve los choques contra suelo, tablero, aro,
+ * poste, reja, cuerpos y manos, más la red. En [BallMode.SIMULATED_240HZ] es el único que mueve el balón.
+ */
+class TrueBallPhysics240Hz {
+    var mode = BallMode.SIMULATED_240HZ
+
+    /** Una cápsula por jugador; las escribe la sesión antes de cada paso. */
+    val bodies = Array(BODIES) { BodyCapsule() }
+
+    /** Contador monótono de choques contra jugadores y con quién fue el último. */
+    var bodyHits = 0
+        private set
+    var lastBody = -1
+        private set
+
+    /** Pasos dados en cada modo desde el inicio (telemetría de las pruebas). */
+    val steps = LongArray(BallMode.entries.size)
+
     val ball = BallBody()
     val net = NetPhysics()
 
@@ -35,14 +77,13 @@ class PhysicsWorld {
     private val arm = Vector3()
     private val tangent = Vector3()
     private val spinDelta = Vector3()
+    private val surface = Vector3()
 
-    /** Un bote guiado por la mano también suena y levanta polvo. */
-    fun tapFloor() {
-        floorHits++
-    }
-
-    /** Avanza un sub-paso. Con [ballFree] = false el balón es cinemático (en la mano). */
-    fun step(dt: Float, ballFree: Boolean) {
+    /** Avanza un sub-paso en el modo vigente. */
+    fun step(dt: Float) {
+        steps[mode.ordinal]++
+        for (b in bodies) b.immunity = max(0f, b.immunity - dt)
+        val ballFree = mode == BallMode.SIMULATED_240HZ
         if (ballFree) {
             before.set(ball.pos)
             ball.integrate(dt)
@@ -51,6 +92,7 @@ class PhysicsWorld {
             collideRim()
             collidePole()
             collideFence()
+            collideBodies()
             collideFloor(dt)
             freeStuckBall(dt)
         } else {
@@ -98,6 +140,36 @@ class PhysicsWorld {
         }
     }
 
+    /** Piernas, espalda y hombros devuelven el balón; las manos activas lo palmean. */
+    private fun collideBodies() {
+        val p = ball.pos
+        for (i in bodies.indices) {
+            val b = bodies[i]
+            if (!b.active || b.immunity > 0f || b.dribbler) continue
+            var hit = false
+            for (side in 0..1) if (b.handOn[side]) {
+                val h = b.hands[side]
+                hit = strike(h.x, h.y, h.z, HAND_RADIUS, b.handVel[side], HAND_E) || hit
+            }
+            val y = MathUtils.clamp(p.y, b.foot.y + BODY_RADIUS, b.foot.y + BODY_TOP - BODY_RADIUS)
+            hit = strike(b.foot.x, y, b.foot.z, BODY_RADIUS, b.vel, BODY_E) || hit
+            if (!hit) continue
+            bodyHits++
+            lastBody = i
+        }
+    }
+
+    /** Choque contra una esfera que se mueve a [carry]: se resuelve en su propio marco. */
+    private fun strike(x: Float, y: Float, z: Float, radius: Float, carry: Vector3, e: Float): Boolean {
+        val reach = radius + Court.R_BALL
+        if (ball.pos.dst2(x, y, z) >= reach * reach) return false
+        surface.set(carry)
+        ball.vel.sub(surface)
+        collidePoint(x, y, z, reach, e, BODY_MU, most = BODY_PUSH)
+        ball.vel.add(surface)
+        return true
+    }
+
     private fun collideBackboard() {
         val p = ball.pos
         val cx = MathUtils.clamp(p.x, -Court.BOARD_HALF_WIDTH, Court.BOARD_HALF_WIDTH)
@@ -125,7 +197,7 @@ class PhysicsWorld {
     }
 
     /** Las manos tampoco meten el balón en el tablero. */
-    private fun keepOffBackboard() {
+    internal fun keepOffBackboard() {
         val p = ball.pos
         if (p.x !in -Court.BOARD_HALF_WIDTH..Court.BOARD_HALF_WIDTH || p.y !in Court.BOARD_MIN_Y..Court.BOARD_MAX_Y) return
         val depth = p.z - Court.BOARD_Z
@@ -191,7 +263,7 @@ class PhysicsWorld {
 
     private fun collidePole() {
         val cy = MathUtils.clamp(ball.pos.y, 0f, Court.POLE_HEIGHT)
-        collidePoint(0f, cy, Court.POLE_Z, Court.R_BALL + Court.POLE_RADIUS, POLE_E, POLE_MU)
+        collidePoint(0f, cy, Court.POLE_Z, Court.R_BALL + Court.POLE_RADIUS, POLE_E, POLE_MU, most = BODY_PUSH)
     }
 
     /** Relieve del material, de -1 a 1: el mismo punto responde siempre igual y ninguno como su vecino. */
@@ -203,7 +275,7 @@ class PhysicsWorld {
         normal.add(tangent.mulAdd(normal, -tangent.dot(normal))).nor()
     }
 
-    private fun collidePoint(cx: Float, cy: Float, cz: Float, minDist: Float, e: Float, mu: Float, tilt: Float = 0f): Boolean {
+    private fun collidePoint(cx: Float, cy: Float, cz: Float, minDist: Float, e: Float, mu: Float, tilt: Float = 0f, most: Float = 9f): Boolean {
         normal.set(ball.pos).sub(cx, cy, cz)
         val d2 = normal.len2()
         if (d2 >= minDist * minDist) return false
@@ -215,7 +287,7 @@ class PhysicsWorld {
             if (normal.isZero(1e-6f)) normal.set(0f, 0f, 1f) else normal.nor()
         }
         if (tilt > 0f && -ball.vel.dot(normal) > GRAIN_SPEED) roughen(tilt, ball.pos.x + cz, ball.pos.y + ball.pos.z)
-        resolve(normal, minDist - d, e, mu)
+        resolve(normal, min(minDist - d, most), e, mu)
         return true
     }
 
@@ -256,6 +328,21 @@ class PhysicsWorld {
         const val FENCE_E = 0.45f
         const val FENCE_MU = 0.30f
 
+        const val BODIES = 6
+
+        /** Cápsula de un jugador, palma activa y lo que devuelven carne y camiseta. */
+        const val BODY_RADIUS = 0.34f
+        const val BODY_TOP = 1.90f
+        const val HAND_RADIUS = 0.10f
+        const val BODY_E = 0.38f
+        const val HAND_E = 0.45f
+        const val BODY_MU = 0.40f
+
+        /** El que suelta el balón no choca con él durante este tiempo. */
+        /** Metros por paso con que un cuerpo se quita de encima un balón que ya tenía dentro: lo aparta, no lo teletransporta. */
+        private const val BODY_PUSH = 0.02f
+        const val THROWER_GRACE = 0.15f
+
         /** Relieve de cada superficie, en radianes, y desde qué golpe se nota. */
         private const val FLOOR_GRAIN = 0.016f
         private const val BOARD_GRAIN = 0.008f
@@ -265,7 +352,7 @@ class PhysicsWorld {
 
         /** Por debajo de esta velocidad normal el contacto es de reposo (sin rebote). */
         const val REST_SPEED = 0.15f
-        const val ROLLING_RESISTANCE = 0.015f
+        const val ROLLING_RESISTANCE = 0.025f
         const val HELD_SPIN_DECAY = 0.97f
         private const val CONTACT_SKIN = 0.001f
         private const val STUCK_RANGE = 1.1f

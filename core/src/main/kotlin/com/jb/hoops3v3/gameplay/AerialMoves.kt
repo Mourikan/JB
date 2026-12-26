@@ -4,7 +4,7 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.physics.BackboardSolver
 import com.jb.hoops3v3.physics.Court
-import com.jb.hoops3v3.physics.PhysicsWorld
+import com.jb.hoops3v3.physics.TrueBallPhysics240Hz
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -29,12 +29,12 @@ class BackboardLobEvent(val throwerId: Int, targetPoint: Vector3) {
 }
 
 /** Double-clutch en el aire, autopase al tablero y remate de alley-oop. */
-class AerialMoves(private val session: GameSession, private val world: PhysicsWorld) {
+class AerialMoves(private val session: GameSession, private val world: TrueBallPhysics240Hz) {
     var lob: BackboardLobEvent? = null
         private set
 
     private val solver = BackboardSolver()
-    private val probe = PhysicsWorld()
+    private val probe = TrueBallPhysics240Hz()
     private val target = Vector3()
     private val launch = Vector3()
     private val spin = Vector3()
@@ -87,7 +87,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
 
     /** Compañero cortando al aro que podría rematar un pase al tablero. */
     fun cutterFor(p: Player): Player? = session.players.firstOrNull {
-        it !== p && it.team == p.team && it.available && it.grounded && it.hoopDistance < 4.2f && it.pos.z > Court.HOOP_Z &&
+        it !== p && it.team == p.team && it.active && it.grounded && it.hoopDistance < 4.2f && it.pos.z > Court.HOOP_Z &&
             (it.vel.x * -it.pos.x + it.vel.z * (Court.HOOP_Z - it.pos.z)) > 1.2f * it.hoopDistance
     }
 
@@ -109,7 +109,7 @@ class AerialMoves(private val session: GameSession, private val world: PhysicsWo
         val dz = Court.HOOP_Z - p.pos.z
         val d = max(sqrt(dx * dx + dz * dz), 0.01f)
         for (foe in session.players) {
-            if (foe.team == p.team || !foe.available) continue
+            if (foe.team == p.team || !foe.active) continue
             val fx = foe.pos.x - p.pos.x
             val fz = foe.pos.z - p.pos.z
             val along = (fx * dx + fz * dz) / d

@@ -2,11 +2,6 @@ package com.jb.hoops3v3
 
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.GdxNativesLoader
-import com.jb.hoops3v3.animation.AnimationController
-import com.jb.hoops3v3.animation.BodyShape
-import com.jb.hoops3v3.animation.Bone
-import com.jb.hoops3v3.animation.Clip
-import com.jb.hoops3v3.animation.SecondOrderDynamics
 import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.Contact
 import com.jb.hoops3v3.gameplay.Dribble
@@ -23,7 +18,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** Robo, fintas de suelo y aire, choques emparejados y cuerpo con inercia: las cuatro pruebas del contacto. */
+/** Robo, fintas de suelo y aire y choques emparejados: las tres pruebas del contacto. */
 class ContactTest(private val failures: MutableList<String>) {
     private fun verify(ok: Boolean, message: () -> String) {
         if (!ok) failures.add(message())
@@ -322,133 +317,30 @@ class ContactTest(private val failures: MutableList<String>) {
 
     // ---------------------------------------------------------------- 3. cuerpos
 
-    /** Un cuerpo animado a 60 cuadros sobre la simulación. */
-    private inner class Actor(private val session: GameSession, private val p: Player) {
-        val body = AnimationController(BodyShape(0.19f, 0.09f))
-        private val at = Vector3()
-        private val v = Vector3()
+    private fun frame(session: GameSession) = repeat(4) { step(session) }
 
-        fun update() = body.update(FRAME, session, p, p.pos, session.world.ball.pos)
-
-        /** Altura de la cadera sobre los pies. */
-        fun hips() = body.skeleton.joint(Bone.PELVIS, at).y - p.pos.y
-
-        /** Flexión de la rodilla y lo que el muslo se aparta de la vertical, en grados. */
-        fun knee(side: Int) = bend(Bone.THIGHS[side], Bone.SHINS[side], Bone.FEET[side])
-
-        private fun bend(a: Bone, b: Bone, c: Bone): Float {
-            val hip = Vector3(body.skeleton.joint(a, v))
-            val knee = Vector3(body.skeleton.joint(b, v))
-            val foot = Vector3(body.skeleton.joint(c, v))
-            return knee.cpy().sub(hip).nor().let { up -> Math.toDegrees(kotlin.math.acos(up.dot(foot.sub(knee).nor()).coerceIn(-1f, 1f)).toDouble()).toFloat() }
-        }
-
-        /** Inclinación del pecho al frente, en grados. */
-        fun chest(): Float {
-            val m = body.skeleton[Bone.CHEST].`val`
-            return Math.toDegrees(kotlin.math.atan2((m[4] * p.forward.x + m[6] * p.forward.z).toDouble(), m[5].toDouble())).toFloat()
-        }
-
-        fun finite() = Bone.entries.all { b -> body.skeleton[b].`val`.all { it.isFinite() } }
-    }
-
-    private fun frame(session: GameSession, vararg actors: Actor) {
-        repeat(4) { step(session) }
-        for (a in actors) a.update()
-    }
-
+    /** Pecho contra pecho, en el aire y cerrando el rebote: los dos cuerpos reaccionan y nadie sale despedido. */
     fun bodies() {
-        GdxNativesLoader.load()
-        dynamics()
         val session = live(2500)
         val me = session.players[0]
         val foe = session.players[3]
-        val man = Actor(session, me)
-        val guard = Actor(session, foe)
-
-        // De pie, sin nadie cerca.
-        give(session, session.players[1], dribbling = false)
-        repeat(90) { frame(session, guard) }
-        session.dropBall(session.players[1])
-        val tall = guard.hips()
-
-        // Guardia.
-        me.place(0f, 7f)
+        me.place(0f, 8.2f)
         me.yaw = PI.toFloat()
         give(session, me, dribbling = true)
         foe.place(0f, 5.6f)
         foe.yaw = 0f
-        var low = 0f
-        var chest = 0f
-        var knee = 0f
-        repeat(90) {
-            foe.input.body = true
-            frame(session, man, guard)
-            if (it >= 60) {
-                low += (guard.hips() - tall) / 30f
-                chest += guard.chest() / 30f
-                knee += (guard.knee(0) + guard.knee(1)) / 60f
-            }
-        }
-        println("GUARDIA: cadera %.3f m, rodilla %.0f° entre muslo y tibia (%.0f° cada una con la vertical), pecho %.0f° al frente".format(low, knee, knee / 2f, chest))
-        verify(low <= -0.14f) { "La cadera en defensa solo baja $low m" }
-        verify(knee / 2f in 33f..50f && chest in 14f..28f) { "Guardia fuera de postura: rodilla $knee, pecho $chest" }
-
-        // Choque de pechos: el atacante coge carrera.
-        me.place(0f, 8.2f)
-        var deepest = 0f
         var both = false
         repeat(80) {
             foe.input.body = true
             me.input.moveZ = -1f
-            frame(session, man, guard)
-            deepest = min(deepest, guard.hips() - tall)
-            both = both || man.body.upper == Clip.BUMP_ABSORB && guard.body.upper == Clip.BODY_CHECK_WALL
+            frame(session)
+            both = both || me.bumped > 0f && foe.bumped > 0f
         }
         val bumps = session.contacts.count(Contact.BUMP_DUEL)
-        println("BUMP_DUEL: $bumps choques, los dos reaccionan a la vez: ${if (both) "sí" else "no"}, cadera del muro %.3f m".format(deepest))
-        verify(bumps >= 1 && both && deepest <= -0.14f) { "BUMP_DUEL: $bumps choques, juntos $both, cadera $deepest" }
-        contacts(tall)
-        boxOut()
-    }
-
-    /** Tapón en sus cuatro fases y cuerpos que se encuentran en el aire. */
-    private fun contacts(tall: Float) {
-        val session = live(2600)
-        val me = session.players[0]
-        val foe = session.players[3]
-        me.place(0f, 4.2f)
-        foe.place(0f, 3.45f)
-        me.yaw = PI.toFloat()
-        foe.yaw = 0f
-        val guard = Actor(session, foe)
-        give(session, me, dribbling = false)
-        repeat(20) { frame(session, guard) }
-        session.pressPrimary(me)
-        var load = 0f
-        var landing = 0f
-        var tallest = -1f
-        var jumped = false
-        var swat = false
-        for (n in 0 until 110) {
-            if (me.move == Move.GATHER && me.moveTime > 0.15f && foe.move == Move.NONE && foe.grounded && !jumped) session.pressPrimary(foe)
-            frame(session, guard)
-            val h = guard.hips() - tall
-            if (foe.move == Move.BLOCK && foe.grounded) load = min(load, h)
-            if (!foe.grounded) {
-                jumped = true
-                tallest = max(tallest, h)
-            }
-            if (jumped && foe.grounded) landing = min(landing, h)
-            swat = swat || session.blocker === foe
-        }
-        println("BLOCK_SWAT: tapón ${if (swat) "conectado" else "fallado"}, carga %.3f m, estirón %.3f m, caída %.3f m, imagen congelada %.0f ms".format(load, tallest, landing, session.impactHold * 1000f))
-        verify(swat && load < -0.08f && landing <= -0.14f && tallest > -0.03f) { "BLOCK_SWAT sin fases: tapón $swat, $load $tallest $landing" }
-        verify(!swat || abs(session.impactHold - GameSession.BLOCK_HOLD) < 1e-4f) { "El tapón congela ${session.impactHold} s" }
+        println("BUMP_DUEL: $bumps choques, los dos reaccionan a la vez: ${if (both) "sí" else "no"}")
+        verify(bumps >= 1 && both) { "BUMP_DUEL: $bumps choques, juntos $both" }
 
         var air = 0
-        var landed = 0f
-        var turned = 0f
         for (i in 0 until 20) {
             val s = live(2700 + i)
             val p = s.players[0]
@@ -458,107 +350,48 @@ class ContactTest(private val failures: MutableList<String>) {
             p.yaw = PI.toFloat()
             q.yaw = 0f
             give(s, p, dribbling = true)
-            val a = Actor(s, p)
-            val b = Actor(s, q)
             var run = 0
             while (p.hoopDistance > 2.5f && run++ < 90) {
                 p.input.moveZ = -1f
-                frame(s, a, b)
+                frame(s)
             }
             s.pressPrimary(p)
-            for (n in 0 until 90) {
+            repeat(90) {
                 if (p.move == Move.GATHER && q.move == Move.NONE && q.grounded) {
                     q.place(p.pos.x + 0.45f, p.pos.z - 0.55f)
                     s.pressPrimary(q)
                 }
-                val before = b.chest()
-                frame(s, a, b)
-                if (s.contacts.count(Contact.AIR_BODY_CONTACT) > 0) {
-                    if (q.jostled > 0f) turned = max(turned, abs(b.chest() - before))
-                    if (q.grounded) landed = min(landed, b.hips() - tall)
-                    verify(q.jostled <= InteractionContactSystem.JOSTLE_TIME) { "Choque en el aire sin fin" }
-                }
+                frame(s)
+                verify(q.jostled <= InteractionContactSystem.JOSTLE_TIME) { "Choque en el aire sin fin" }
             }
             if (s.contacts.count(Contact.AIR_BODY_CONTACT) > 0) air++
         }
-        println("AIR_BODY_CONTACT: $air/20 saltos pegados chocan, caída a %.3f m".format(landed))
-        verify(air >= 8 && landed <= -0.14f) { "AIR_BODY_CONTACT: $air choques, caída $landed" }
-    }
+        println("AIR_BODY_CONTACT: $air/20 saltos pegados chocan")
+        verify(air >= 8) { "AIR_BODY_CONTACT: $air choques" }
 
-    /** Rebote con uno sellando y otro que quiere pasar. */
-    private fun boxOut() {
-        val session = live(2900)
-        val seal = session.players[3]
-        val out = session.players[0]
+        val box = live(2900)
+        val seal = box.players[3]
+        val out = box.players[0]
         seal.place(0f, 3.4f)
         out.place(0f, 4.3f)
-        val a = Actor(session, seal)
-        val b = Actor(session, out)
-        session.world.ball.pos.set(0.4f, 3.4f, 2.4f)
-        session.world.ball.vel.set(0f, 6.5f, 0.2f)
-        var seen = false
+        box.world.ball.pos.set(0.4f, 3.4f, 2.4f)
+        box.world.ball.vel.set(0f, 6.5f, 0.2f)
         repeat(50) {
             seal.input.body = true
             out.input.moveZ = -1f
-            frame(session, a, b)
-            seen = seen || a.body.upper == Clip.BOX_OUT_SEAL && b.body.upper == Clip.BOX_OUT_SWIM
+            frame(box)
         }
-        val clashes = session.contacts.count(Contact.BOX_OUT_CLASH)
-        println("BOX_OUT_CLASH: $clashes, sello y nado a la vez: ${if (seen) "sí" else "no"}")
-        verify(clashes >= 1 && seen) { "BOX_OUT_CLASH: $clashes, visto $seen" }
-    }
-
-    /** Escalón, ruido y pasos de cuadro absurdos: se pasa un poco, se asienta y nunca revienta. */
-    private fun dynamics() {
-        val s = SecondOrderDynamics(1, 5.6f, 0.72f, 1f)
-        val v = FloatArray(1)
-        s.step(FRAME, v, 0, 1f)
-        var peak = 0f
-        repeat(60) {
-            v[0] = 1f
-            s.step(FRAME, v, 0, 1f)
-            peak = max(peak, v[0])
-        }
-        val rest = v[0]
-        var wild = 0f
-        for (i in 0 until 2000) {
-            v[0] = if (i % 7 < 3) 90f else -90f
-            s.step(if (i % 11 == 0) 0.25f else 0.002f + 0.03f * (i % 5) / 5f, v, 0, 1f)
-            verify(v[0].isFinite()) { "Muelle roto en el paso $i" }
-            wild = max(wild, abs(v[0]))
-        }
-        println("SecondOrderDynamics: sobrepaso %.1f %%, reposo %.4f, máximo %.0f con objetivos de ±90".format((peak - 1f) * 100f, rest, wild))
-        verify(peak in 1.005f..1.25f && abs(rest - 1f) < 0.002f && wild < 260f) { "Muelle: pico $peak, reposo $rest, máximo $wild" }
-    }
-
-    /** Cuarenta segundos de 3v3 con los seis cuerpos. */
-    fun match() {
-        GdxNativesLoader.load()
-        val session = GameSession(MatchConfig(target = 21, userControlled = false, seed = 3131))
-        val actors = session.players.map { Actor(session, it) }
-        var broken = 0
-        var frames = 0
-        repeat(2400) {
-            repeat(4) { session.step(Court.DT) }
-            for (a in actors) {
-                a.update()
-                if (!a.finite()) broken++
-            }
-            frames++
-        }
-        println("3v3: $frames cuadros con 6 cuerpos, $broken matrices con NaN o infinito, contactos ${Contact.entries.joinToString { "$it=${session.contacts.count(it)}" }}")
-        verify(broken == 0) { "$broken cuerpos rotos en el 3v3" }
+        val clashes = box.contacts.count(Contact.BOX_OUT_CLASH)
+        println("BOX_OUT_CLASH: $clashes")
+        verify(clashes >= 1) { "BOX_OUT_CLASH: $clashes" }
     }
 
     companion object {
-        private const val FRAME = 4f * Court.DT
-
         fun all(failures: MutableList<String>) {
             val test = ContactTest(failures)
             test.steals()
             test.feints()
             test.bodies()
-            test.match()
         }
 
         @JvmStatic
@@ -568,7 +401,7 @@ class ContactTest(private val failures: MutableList<String>) {
             when (args.firstOrNull()) {
                 "robo" -> test.steals()
                 "fintas" -> test.feints()
-                "cuerpos" -> { test.bodies(); test.match() }
+                "cuerpos" -> test.bodies()
                 else -> all(failures)
             }
             failures.forEach { println("FALLO: $it") }

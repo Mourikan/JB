@@ -68,9 +68,6 @@ class VfxRenderer(private val batch: GlazeBatch) {
             CueKind.CUT -> dust(cue, theme, 4, 0.10f, 0.9f)
             CueKind.BURST -> dust(cue, theme, 9, 0.13f, 1.5f)
             CueKind.LAND -> dust(cue, theme, (4 * cue.power).toInt() + 2, 0.11f, 1.1f)
-            CueKind.FALL -> dust(cue, theme, 14, 0.19f, 1.9f)
-            CueKind.DIVE -> dust(cue, theme, 16, 0.18f, 2.2f)
-            CueKind.SLIDE -> dust(cue, theme, 2, 0.12f, 0.7f)
             CueKind.DUNK_LAND -> {
                 dust(cue, theme, 16, 0.17f, 2.6f)
                 ring(cue, 2.7f, 0.50f, 0.55f, Palette.IVORY)
@@ -91,10 +88,6 @@ class VfxRenderer(private val batch: GlazeBatch) {
                     cue.pos.y = 0.01f
                     dust(cue, theme, 5 + (7 * cue.power).toInt(), 0.12f, 1.3f)
                 } else sparks(cue.pos, 6, 1.8f, theme.lit)
-            }
-            CueKind.CLAP -> {
-                sparks(cue.pos, 6, 1.7f, Palette.SUN_YELLOW)
-                sparks(cue.pos, 4, 1.2f, Color.WHITE)
             }
             CueKind.TRIPLE -> sparks(cue.pos, 16, 2.6f, theme.paintC)
             CueKind.PERFECT -> {

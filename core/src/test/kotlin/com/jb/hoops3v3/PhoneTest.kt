@@ -42,7 +42,7 @@ object PhoneTest {
     private const val MAX_DRAWS = 60
     private const val MAX_TRIANGLES = 90_000
 
-    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, animacion, vivo, gltf, mocap, abuso, contacto. Vacío = todos. */
+    /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, balon, gltf, animador, abuso, contacto. Vacío = todos. */
     private var only = emptySet<String>()
 
     private fun wants(part: String) = only.isEmpty() || part in only
@@ -61,8 +61,7 @@ object PhoneTest {
             MatchAudit.contacts(failures)
             MatchAudit.matches(6, failures)
         }
-        if (wants("animacion")) AnimationTest.all(failures)
-        if (wants("vivo")) LiveMotionTest.all(failures)
+        if (wants("balon")) TrueBallTest(failures).run()
         if (wants("contacto")) ContactTest.all(failures)
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
@@ -90,7 +89,7 @@ object PhoneTest {
                 try {
                     if (wants("reglas")) RulesTest(failures).run()
                     if (wants("gltf")) GltfAssetTest(failures).run()
-                    if (wants("mocap")) MocapTest(failures).run()
+                    if (wants("animador")) CleanAnimatorTest(failures).run()
                     if (wants("abuso")) AntiExploitTest(failures).run()
                     if (wants("defensa")) DefenseTest(failures).run()
                     journey()
@@ -530,8 +529,7 @@ object PhoneTest {
         val moves = IntArray(Move.entries.size)
         var live = 0
         var rivalPasses = 0
-        var bodies = 0
-        var captured = 0
+        var broken = 0
         @Suppress("UNCHECKED_CAST")
         val cast = world.javaClass.getDeclaredField("cast").also { it.isAccessible = true }.get(world) as Array<com.jb.hoops3v3.render.GltfCharacter?>
         var rivalPass = false
@@ -539,14 +537,12 @@ object PhoneTest {
         val was = Array(session.players.size) { Move.NONE }
 
         fun advance(step: String) {
-            audit.before()
             frame(step)
             simulated += 16_666_667L
             audit.after(1f / 60f)
             if (session.match.phase == Phase.LIVE_PLAY) live++
             for (c in cast) if (c != null) {
-                bodies++
-                if (c.animator.captured) captured++
+                if (c.modelInstance.nodes.any { n -> n.globalTransform.`val`.any { !it.isFinite() } }) broken++
             }
             for (p in session.players) {
                 if (p.move != was[p.index]) moves[p.move.ordinal]++
@@ -628,18 +624,16 @@ object PhoneTest {
 
         println("Pausas con pérdida de contexto: $hidden, faltas pitadas ${session.players.sumOf { it.fouls }}")
         println(plays)
-        println("Cuerpos movidos por captura en el 3v3: ${100 * captured / maxOf(bodies, 1)} %")
-        if (captured * 100 < bodies * 75) failures.add("La captura solo mueve $captured de $bodies cuerpos")
+        if (broken > 0) failures.add("$broken cuerpos con matrices rotas en el 3v3")
         println("Saques táctiles tras canasta: $served/4, control siempre en el receptor")
         println(
             "3v3 táctil: $live cuadros en juego, ${session.passes.completed} pases, $rivalPasses pases rivales, ${moves[Move.CROSSOVER.ordinal]} crossovers, " +
                 "${moves[Move.JUMP_SHOT.ordinal] + moves[Move.LAYUP.ordinal] + moves[Move.HOOK.ordinal] + moves[Move.DUNK.ordinal]} tiros, $loose cuadros de balón suelto"
         )
         println(
-            "Caídas: ${audit.falls}, espontáneas: ${audit.spontaneous}. Cambios automáticos: ${audit.attackSwitches} en ataque, " +
+            "Cambios automáticos: ${audit.attackSwitches} en ataque, " +
                 "${audit.defenseSwitches} en defensa, ping-pong: ${audit.pingPong}"
         )
-        if (audit.spontaneous > 0) failures.add("${audit.spontaneous} caídas espontáneas en el 3v3")
         if (audit.pingPong > 0) failures.add("${audit.pingPong} cambios por debajo de la pausa mínima")
         if (audit.worstLag > 1) failures.add("El usuario tardó ${audit.worstLag} cuadros en manejar a quien tenía el balón")
         if (audit.defenseSwitches == 0) failures.add("El cambio automático no actuó en defensa")

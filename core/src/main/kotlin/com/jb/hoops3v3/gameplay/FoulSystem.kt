@@ -27,7 +27,10 @@ class FoulSystem(private val session: GameSession) {
             p.wishX = dx / d
             p.wishZ = dz / d
             if (d < CONTACT) {
-                session.knockdown.hardFoul(victim, dx / d, dz / d)
+                // El empujón lo desplaza y le arranca el balón, pero no lo tira al suelo.
+                victim.shock(dx / d, dz / d)
+                victim.vel.x += dx / d * SHOVE
+                victim.vel.z += dz / d * SHOVE
                 call(p, victim)
             }
             return
@@ -66,6 +69,7 @@ class FoulSystem(private val session: GameSession) {
         const val RANGE = 1.6f
         const val HOLD_TIME = 0.30f
         private const val CONTACT = 2f * Player.BODY_RADIUS + 0.06f
+        private const val SHOVE = 1.2f
         private const val LUNGE_TIME = 0.38f
         private const val ACCIDENT_SPEED = 2.1f
         private const val MISS_RECOVERY = 0.5f

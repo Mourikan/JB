@@ -85,8 +85,8 @@ class FintaSystem(private val session: GameSession) {
         val d = max(sqrt(awayX * awayX + awayZ * awayZ), 1e-3f)
         val style = choose(p, -awayX / d, -awayZ / d)
         if (style == Dribble.STEP_BACK) {
-            session.handler.enterHand()
             p.beginBurst(Move.STEP_BACK, awayX, awayZ)
+            session.handler.cross()
             signal(p, -p.burst.x, -p.burst.z)
             return
         }
@@ -101,18 +101,15 @@ class FintaSystem(private val session: GameSession) {
         // Lateral respecto a la línea al aro.
         val lx = awayZ / d
         val lz = -awayX / d
-        val stick = p.input.moveX * lx + p.input.moveZ * lz
         val drift = p.vel.x * lx + p.vel.z * lz
         val foe = session.foeOf(p)
         val side = when (style) {
-            // El giro y el cambio por la espalda salen por donde no está el defensor.
-            Dribble.SPIN_MOVE -> if (stick >= 0f) 1f else -1f
+            // El cambio por la espalda sale por donde no está el defensor.
             Dribble.BEHIND_THE_BACK -> if ((foe.pos.x - p.pos.x) * lx + (foe.pos.z - p.pos.z) * lz > 0f) -1f else 1f
             // El resto, contra la inercia propia o, si no la hay, hacia la mano nueva.
             else -> if (abs(drift) > 0.45f) -sign(drift) else if ((p.right.x * lx + p.right.z * lz) * p.handSide > 0f) -1f else 1f
         }
-        val ahead = if (style == Dribble.SPIN_MOVE) 0.8f else 0.35f
-        p.beginDribble(style, lx * side - awayX / d * ahead, lz * side - awayZ / d * ahead)
+        p.beginDribble(style, lx * side - awayX / d * AHEAD, lz * side - awayZ / d * AHEAD)
         session.handler.cross()
         signal(p, -lx * side, -lz * side)
     }
@@ -120,7 +117,7 @@ class FintaSystem(private val session: GameSession) {
     /** Avisa al defensor más cercano del lado falso. */
     private fun signal(p: Player, x: Float, z: Float) {
         val d = session.foeOf(p)
-        if (!d.available || d.distanceTo(p) > SIGNAL_RANGE) return
+        if (!d.active || d.distanceTo(p) > SIGNAL_RANGE) return
         val s = signals[d.index]
         s.attacker = p
         s.falseX = x
@@ -138,7 +135,7 @@ class FintaSystem(private val session: GameSession) {
         val advance = x * toX + z * toZ
         val lateral = abs(x * -toZ + z * toX)
         val foe = session.foeOf(p)
-        val gap = if (foe.available) foe.distanceTo(p) else 9f
+        val gap = if (foe.active) foe.distanceTo(p) else 9f
         val fx = foe.pos.x - p.pos.x
         val fz = foe.pos.z - p.pos.z
         val ahead = fx * toX + fz * toZ > 0.3f * gap
@@ -148,7 +145,8 @@ class FintaSystem(private val session: GameSession) {
         val last = p.dribble
         return when {
             advance < -0.55f && lateral < 0.8f -> Dribble.STEP_BACK
-            gap < SPIN_RANGE && ahead && advance > 0.3f && lateral > 0.3f && p.hoopDistance < 7f -> Dribble.SPIN_MOVE
+            // Pegado al defensor y con el stick en diagonal, el balón se esconde tras la espalda.
+            gap < HIDE_RANGE && ahead && advance > 0.3f && lateral > 0.3f && last != Dribble.BEHIND_THE_BACK -> Dribble.BEHIND_THE_BACK
             advance > 0.45f && ahead && gap in 0.9f..2.6f && p.speed > 1.5f && last != Dribble.SHAMMGOD -> Dribble.SHAMMGOD
             p.speed > 1.8f && gap < 2.4f && (fleeing > 0.3f || lateral > 0.72f) -> Dribble.BEHIND_THE_BACK
             advance > 0.75f && gap in 1.1f..4f && p.speed > 1.15f && !(chained && last == Dribble.HESI_PULL) -> Dribble.HESI_PULL
@@ -196,6 +194,9 @@ class FintaSystem(private val session: GameSession) {
         private const val STILL = 0.30f
         private const val COOLDOWN = 0.60f
         private const val COMBO_TIME = 2.1f
-        private const val SPIN_RANGE = 1.8f
+        private const val HIDE_RANGE = 1.5f
+
+        /** Lo que el quiebre lateral avanza hacia el aro. */
+        private const val AHEAD = 0.35f
     }
 }

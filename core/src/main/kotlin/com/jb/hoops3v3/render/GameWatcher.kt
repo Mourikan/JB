@@ -19,8 +19,8 @@ enum class CueKind {
     /** Cuerpo contra cuerpo: en el suelo, en el aire o cerrando el rebote. */
     BODY,
 
-    /** Choque de manos o de pechos entre compañeros. */
-    CLAP,
+    /** Balonazo contra un cuerpo o una mano. */
+    THUMP,
     BOUNCE, RIM, BOARD, FENCE, SWISH, DUNK, TRIPLE, BASKET, PERFECT, WHISTLE,
 
     /** Arrancada, frenada o cambio de dirección brusco. */
@@ -28,10 +28,7 @@ enum class CueKind {
 
     /** Primer paso explosivo tras una finta que ha colado. */
     BURST,
-    LAND, DUNK_LAND, FALL, DIVE,
-
-    /** Cuerpo resbalando por el asfalto. */
-    SLIDE
+    LAND, DUNK_LAND
 }
 
 /** Suceso puntual del partido con lugar, intensidad 0..1 y dirección horizontal. */
@@ -72,7 +69,7 @@ class GameWatcher {
     private var fence = 0
     private var score = 0
     private var fouls = 0
-    private var claps = 0
+    private var thumps = 0
     private var contacts = 0
     private var messageAge = 0f
     private var blockAge = 9f
@@ -103,7 +100,7 @@ class GameWatcher {
             add(if (it.last == Contact.STEAL_JOLT) CueKind.SLAP else CueKind.BODY, it.power, it.point.x, it.point.y, it.point.z)
         }
 
-        if (now.celebration.claps != claps) now.celebration.clapPoint.let { add(CueKind.CLAP, 1f, it.x, it.y, it.z) }
+        if (w.bodyHits != thumps) add(CueKind.THUMP, MathUtils.clamp(ballSpeed / 9f, 0.15f, 1f), b.x, b.y, b.z)
 
         val text = now.feedback.text
         val fresh = now.feedback.age < messageAge
@@ -124,26 +121,20 @@ class GameWatcher {
 
     private fun body(dt: Float, p: Player, s: Seen) {
         s.cooldown -= dt
-        if (p.grounded && !s.grounded && !p.prone) {
+        if (p.grounded && !s.grounded) {
             val power = MathUtils.clamp(s.fallSpeed / 5f, 0.2f, 1f)
             add(if (s.dunked) CueKind.DUNK_LAND else CueKind.LAND, power, p.pos.x, 0.01f, p.pos.z)
             s.dunked = false
         }
         if (p.move != s.move) when (p.move) {
-            Move.FALLEN -> add(CueKind.FALL, 1f, p.pos.x, 0.01f, p.pos.z, p.fallX, p.fallZ)
-            Move.DIVE -> add(CueKind.DIVE, 1f, p.pos.x, 0.01f, p.pos.z, p.fallX, p.fallZ)
-            Move.CROSSOVER, Move.SPIN, Move.HESI, Move.STEP_BACK -> cut(p, s, 1f, p.burst.x, p.burst.z)
+            Move.CROSSOVER, Move.HESI, Move.STEP_BACK -> cut(p, s, 1f, p.burst.x, p.burst.z)
             else -> Unit
-        }
-        if (p.prone && p.grounded && p.moveTime > 0.2f && p.speed > 0.4f && s.cooldown <= 0f) {
-            s.cooldown = 0.05f
-            add(CueKind.SLIDE, MathUtils.clamp(p.speed / 4f, 0.2f, 1f), p.pos.x, 0.01f, p.pos.z, p.vel.x / p.speed, p.vel.z / p.speed)
         }
         if (p.firstSteps > s.bursts) add(CueKind.BURST, 1f, p.pos.x, 0.01f, p.pos.z, p.forward.x, p.forward.z)
         val dx = p.vel.x - s.vel.x
         val dz = p.vel.z - s.vel.z
         // Cambio de velocidad de un cuadro llevado a aceleración: solo cuentan los apoyos fuertes.
-        if (p.grounded && s.grounded && !p.prone && dt > 1e-4f) {
+        if (p.grounded && s.grounded && dt > 1e-4f) {
             val a = kotlin.math.sqrt(dx * dx + dz * dz) / dt
             if (a > HARD_CUT && p.speed + s.vel.len() > 2.3f) cut(p, s, MathUtils.clamp(a / 60f, 0.3f, 1f), dx, dz)
         }
@@ -175,7 +166,7 @@ class GameWatcher {
         fence = w.fenceHits
         score = total
         fouls = fouled
-        claps = now.celebration.claps
+        thumps = w.bodyHits
         contacts = now.contacts.total
         messageAge = now.feedback.age
         blockAge = now.blockAge

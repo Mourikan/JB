@@ -3,7 +3,7 @@ package com.jb.hoops3v3.gameplay
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.physics.Court
-import com.jb.hoops3v3.physics.PhysicsWorld
+import com.jb.hoops3v3.physics.TrueBallPhysics240Hz
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -21,7 +21,7 @@ class HandOff(val from: Int, val to: Int) {
 }
 
 /** Pases tensos o picados resueltos con el motor de 240 Hz, y hand-offs a corta distancia. */
-class PassSystem(private val session: GameSession, private val world: PhysicsWorld) {
+class PassSystem(private val session: GameSession, private val world: TrueBallPhysics240Hz) {
     var active: PassEvent? = null
         private set
     var handOff: HandOff? = null
@@ -33,7 +33,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
     var handOffs = 0
         private set
 
-    private val probe = PhysicsWorld()
+    private val probe = TrueBallPhysics240Hz()
     private val aim = Vector3()
     private val velocity = Vector3()
     private var receiver = -1
@@ -57,7 +57,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
         var best: Player? = null
         var bestScore = -Float.MAX_VALUE
         for (m in session.players) {
-            if (m === p || m.team != p.team || !m.available) continue
+            if (m === p || m.team != p.team || !m.active) continue
             val dx = m.pos.x - p.pos.x
             val dz = m.pos.z - p.pos.z
             val d = max(sqrt(dx * dx + dz * dz), 0.01f)
@@ -80,7 +80,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
         val length2 = max(dx * dx + dz * dz, 0.01f)
         var nearest = 9f
         for (foe in session.players) {
-            if (foe.team == from.team || !foe.available) continue
+            if (foe.team == from.team || !foe.active) continue
             val fx = foe.pos.x - from.pos.x
             val fz = foe.pos.z - from.pos.z
             val t = (fx * dx + fz * dz) / length2
@@ -122,7 +122,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
 
     /** Por debajo de 1.9 m nunca hay pase aéreo: siempre entrega en mano. */
     fun request(from: Player, to: Player): Boolean {
-        if (!session.hasBall(from) || !to.available || to.team != from.team || handOff != null) return false
+        if (!session.hasBall(from) || !to.active || to.team != from.team || handOff != null) return false
         val airborne = !from.grounded && from.shooting && from.holdTime < 0f
         if (!airborne && (!from.balanced || (from.move != Move.NONE && from.move != Move.CROSSOVER && from.move != Move.HESI))) return false
         session.handler.hold()
@@ -153,7 +153,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
         event.time += dt
         val from = session.players[event.from]
         val to = session.players[event.to]
-        if (session.handler.owner !== from || from.move != Move.HANDOFF || !to.available) {
+        if (session.handler.owner !== from || from.move != Move.HANDOFF || !to.active) {
             if (from.move == Move.HANDOFF) from.begin(Move.NONE)
             handOff = null
             return
@@ -180,7 +180,7 @@ class PassSystem(private val session: GameSession, private val world: PhysicsWor
     private fun throwTo(from: Player, to: Player) {
         val ball = world.ball
         from.begin(Move.NONE)
-        if (!to.available) {
+        if (!to.active) {
             session.handler.resume()
             return
         }

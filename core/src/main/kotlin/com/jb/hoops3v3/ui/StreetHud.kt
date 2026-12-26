@@ -152,7 +152,7 @@ class StreetHud(private val ui: UiCanvas) {
         val attacking = c.attacking
         // Durante el saque solo cuenta el pase.
         val inbound = session.match.phase == Phase.INBOUND_CHECK
-        val busy = me.recovery > 0f || me.prone || inbound
+        val busy = me.recovery > 0f || inbound
         // La acción concreta que saldrá del botón principal va en pequeño bajo su nombre.
         val detail = when {
             attacking && !mine -> "AL RECIBIR"
@@ -163,7 +163,6 @@ class StreetHud(private val ui: UiCanvas) {
                 else -> "SUSPENSIÓN"
             }
             session.aerial.lob != null && session.aerial.selfOopWindow && me.hoopDistance < 4f -> "CLAVADA"
-            session.hustle.available(me) -> "PLANCHA"
             session.fouls.victimFor(me) != null -> if (session.balance.inBonus(0)) "FALTA: +1 RIVAL" else "MANTÉN: FALTA"
             else -> "TAPÓN"
         }
@@ -176,7 +175,7 @@ class StreetHud(private val ui: UiCanvas) {
             )
         }
         if (attacking) button(c.anchorCenter, c.anchorRadius, "PASE", passDetail(session, me, mine), 38f * k, Palette.SUN_YELLOW, Palette.INK, c.anchorPressed, !mine)
-        else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.guardHeld, me.prone)
+        else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.guardHeld, false)
         if (c.defense.active && !attacking) guides(c)
         val small = c.satelliteRadius
         val adjust = attacking && session.finta.canAdjust(me)

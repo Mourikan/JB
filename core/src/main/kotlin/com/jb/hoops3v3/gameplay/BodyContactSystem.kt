@@ -44,7 +44,7 @@ class BodyContactSystem(private val session: GameSession) {
             cooldown[i] = max(0f, cooldown[i] - dt)
             p.wall = 0f
             blocker[i] = NOBODY
-            if (!p.active || !p.grounded || p.prone || !session.hasBall(p) || session.match.phase != Phase.LIVE_PLAY) {
+            if (!p.active || !p.grounded || !session.hasBall(p) || session.match.phase != Phase.LIVE_PLAY) {
                 pressed[i] = 0f
                 p.shield = false
                 continue
@@ -56,7 +56,7 @@ class BodyContactSystem(private val session: GameSession) {
     }
 
     /** Lo planta quien marca: la IA siempre; el usuario, con MARCA. */
-    private fun anchored(q: Player) = q.available && q.balanced && q.slip <= 0f && q.lockLost <= 0f &&
+    private fun anchored(q: Player) = q.active && q.balanced && q.slip <= 0f && q.lockLost <= 0f &&
         (q.move == Move.NONE || q.move == Move.BLOCK) && (q !== session.controlled || q.input.body || q.input.lock)
 
     // ---------------------------------------------------------------- de frente
@@ -129,7 +129,7 @@ class BodyContactSystem(private val session: GameSession) {
     /** El defensor más cercano aprieta desde el costado respecto a la marcha o, parado, respecto al aro. */
     private fun pressedFrom(p: Player, already: Boolean): Boolean {
         val q = session.foeOf(p)
-        if (!q.available) return false
+        if (!q.active) return false
         val d = max(q.distanceTo(p), 1e-3f)
         if (d > if (already) SHIELD_RANGE + 0.15f else SHIELD_RANGE) return false
         val wish = sqrt(p.wishX * p.wishX + p.wishZ * p.wishZ)
@@ -142,8 +142,7 @@ class BodyContactSystem(private val session: GameSession) {
     // ---------------------------------------------------------------- choque
 
     private fun radius(p: Player) =
-        if (p.move == Move.BUMP) 0.5f * CelebrationDirector.BUMP_GAP
-        else if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else Player.BODY_RADIUS
+        if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else Player.BODY_RADIUS
 
     private fun weight(p: Player, other: Player) = when {
         p.move == Move.DUNK && !p.grounded -> 3f
@@ -159,7 +158,7 @@ class BodyContactSystem(private val session: GameSession) {
      * de avance y la fricción frena el roce lateral. De pie, quien recibe el empujón apenas cede.
      */
     fun resolve(a: Player, b: Player) {
-        if (!a.active || !b.active || a.prone || b.prone || abs(a.pos.y - b.pos.y) > 1.3f) return
+        if (!a.active || !b.active || abs(a.pos.y - b.pos.y) > 1.3f) return
         var nx = b.pos.x - a.pos.x
         var nz = b.pos.z - a.pos.z
         val minDist = radius(a) + radius(b)
@@ -188,7 +187,6 @@ class BodyContactSystem(private val session: GameSession) {
             val rivals = a.team != b.team && session.match.phase == Phase.LIVE_PLAY
             if (rivals && session.hasBall(a)) session.fouls.onBodyContact(b, a, closing)
             else if (rivals && session.hasBall(b)) session.fouls.onBodyContact(a, b, closing)
-            if (rivals && session.match.phase == Phase.LIVE_PLAY && session.knockdown.aerialCollision(a, b, nx, nz, closing)) return
             // Choque inelástico: ambos acaban a la misma velocidad sobre la línea de contacto.
             var common = alongA * shareB + alongB * shareA
             if (a.grounded && b.grounded) {
