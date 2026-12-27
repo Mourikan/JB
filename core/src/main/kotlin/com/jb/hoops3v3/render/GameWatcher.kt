@@ -104,7 +104,7 @@ class GameWatcher {
 
         val text = now.feedback.text
         val fresh = now.feedback.age < messageAge
-        if (fresh && text.startsWith("¡PERFECTO")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
+        if (fresh && (text.startsWith("¡PERFECTO") || text == "¡IMPARABLE!")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
         if (total > score) {
             val alley = now.basketMove == Move.OOP
             val dunk = alley || now.basketMove == Move.DUNK

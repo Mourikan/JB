@@ -54,6 +54,23 @@ class ShotSolver {
         }
     }
 
+    /**
+     * Tiro rozado o forzado por una mano: el arco sube y la fuerza y la dirección se desvían lo justo, en pasos fijos, para
+     * que el propio motor lo lleve a pegar en aro o tablero y salir. Deja el rebote vivo.
+     */
+    fun graze(ball: BallBody, side: Float, touch: Boolean) {
+        aim(ball.pos, touch, 50f + FORCED_ARC)
+        spin.scl(GRAZED_SPIN)
+        for (i in 1..GRAZE_TRIES) {
+            // Se alternan corto y largo, cada vez más abiertos.
+            val power = 1f + (if (i % 2 == 1) -0.012f else 0.010f) * (1f + 0.5f * i)
+            scaled.set(shot).scl(power).rotate(Vector3.Y, side * (0.6f + 0.35f * i))
+            if (ballistic.touchesHoop(ball.pos, scaled, spin) && !ballistic.scores(ball.pos, scaled, spin, clean = false)) break
+        }
+        ball.vel.set(scaled)
+        ball.omega.set(spin)
+    }
+
     /** Tiro perfecto en [shot] y su efecto en [spin]. */
     private fun aim(from: Vector3, touch: Boolean, arc: Float) {
         ballistic.backspin(from, RIM, BACKSPIN, spin)
@@ -102,5 +119,7 @@ class ShotSolver {
         private const val BANK_MAX = 3f
         private const val BANK_Y = 3.42f
         private const val OVERLOAD_CHECKS = 16
+        private const val GRAZE_TRIES = 18
+        private const val GRAZED_SPIN = 0.7f
     }
 }

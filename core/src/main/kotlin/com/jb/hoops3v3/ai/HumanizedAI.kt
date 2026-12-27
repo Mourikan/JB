@@ -34,11 +34,13 @@ enum class Archetype(
     val patience: Float,
     val drive: Float, val post: Float, val stepBack: Float, val pumpFake: Float,
     /** Multiplican la agresividad y la credulidad en defensa. */
-    val bite: Float, val steal: Float, val foul: Float
+    val bite: Float, val steal: Float, val foul: Float,
+    /** Lo bien que lee el salto del tapón y del rebote, 0..1. */
+    val rim: Float
 ) {
-    SHOOTER(0.92f, 0.95f, 1.08f, 7.7f, 0.70f, 0.40f, 0.04f, 0.38f, 0.16f, 0.88f, 0.7f, 0.6f),
-    SLASHER(1.18f, 1.04f, 0.94f, 6.9f, 0.85f, 0.85f, 0.06f, 0.16f, 0.24f, 1.0f, 1.2f, 1.0f),
-    BIG(1.30f, 1.12f, 0.94f, 4.8f, 1f, 0.55f, 0.45f, 0.04f, 0.20f, 1.12f, 0.6f, 1.8f);
+    SHOOTER(0.92f, 0.95f, 1.08f, 7.7f, 0.70f, 0.40f, 0.04f, 0.38f, 0.16f, 0.88f, 0.7f, 0.6f, 0.80f),
+    SLASHER(1.18f, 1.04f, 0.94f, 6.9f, 0.85f, 0.85f, 0.06f, 0.16f, 0.24f, 1.0f, 1.2f, 1.0f, 0.86f),
+    BIG(1.30f, 1.12f, 0.94f, 4.8f, 1f, 0.55f, 0.45f, 0.04f, 0.20f, 1.12f, 0.6f, 1.8f, 0.93f);
 
     companion object {
         fun of(p: Player) = entries[p.index % GameSession.TEAM]
@@ -68,6 +70,10 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
             else -> (FAR_AIM + touch * (SPREAD_THREE - 0.05f * pressure) * type.three * craft).coerceIn(0.74f, 1.09f)
         }
     }
+
+    /** Puntería de su salto al rebote, 0..100: reflejos, oficio y lo que tenga que correr hasta la caída. */
+    fun reboundTiming(p: Player, skill: AiSkill, distance: Float): Float =
+        (100f * Archetype.of(p).rim - 60f * (skill.latency - 0.15f) - 9f * distance).coerceIn(20f, 98f)
 
     /** Tiempo que mira la cancha con el balón antes de decidirse, 0.6-2.2 s. */
     fun thinkTime(p: Player) = 0.6f + 1.6f * Archetype.of(p).patience * next()

@@ -16,6 +16,7 @@ import com.badlogic.gdx.graphics.glutils.GLFrameBuffer
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.graphics.profiling.GLProfiler
 import com.badlogic.gdx.math.Vector2
+import com.jb.hoops3v3.gameplay.ClutchKind
 import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
@@ -210,7 +211,7 @@ object PhoneTest {
         until("arranque", 20_000) { Thread.sleep(2); profiler.drawCalls > 8 }
         mark("arranque")
         if (wants("menus")) menus()
-        if (wants("gestos") || wants("3v3")) simulateTouchClock()
+        if (wants("gestos") || wants("3v3") || wants("duelos")) simulateTouchClock()
         if (wants("gestos")) {
             swipes()
             mark("deslizamientos")
@@ -218,6 +219,11 @@ object PhoneTest {
         if (wants("3v3")) {
             streetMatch()
             mark("3v3 de 600 cuadros")
+        }
+
+        if (wants("duelos")) {
+            clutchDuels()
+            mark("duelos y 700 cuadros")
         }
 
         val error = Gdx.gl.glGetError()
@@ -365,6 +371,185 @@ object PhoneTest {
     private fun tick(step: String) {
         frame(step)
         simulated += 16_666_667L
+    }
+
+    /** Duelos con los dedos: anillo, botones, mitad derecha, pausa, salida y falta en plena lenta; después, 700 cuadros de 3v3. */
+    private fun clutchDuels() {
+        game.onQuickMatch(21)
+        val pad = game.controls
+        val director = game.director
+        val ways = arrayOf("anillo", "SALTO", "mitad derecha")
+        val asked = IntArray(ways.size)
+        val answered = IntArray(ways.size)
+        for (way in ways.indices) for (attempt in 0 until 6) {
+            if (asked[way] == 3) break
+            if (!openBlock()) continue
+            asked[way]++
+            val session = game.session
+            val opened = session.clutch.opened[ClutchKind.BLOCK.ordinal]
+            while (session.clutch.shown < 0.30f && session.clutch.open) tick("duelo")
+            check(director.timeScale < 0.30f && director.closeUp > 0.95f) { "Duelo sin lenta: ${director.timeScale}, ${director.closeUp}" }
+            check(pad.ringRadius > 0f) { "El anillo no se dibuja" }
+            while (session.clutch.shown < 0.40f && session.clutch.open) tick("duelo")
+            val at = when (way) {
+                0 -> Vector2(pad.ringCenter)
+                1 -> Vector2(pad.actionCenter)
+                else -> Vector2(WIDTH * 720f / HEIGHT * 0.62f, 300f)
+            }
+            down(at, 1)
+            if (!session.clutch.open && session.controlled!!.move == Move.BLOCK) answered[way]++
+            tick("duelo")
+            up(at, 1)
+            repeat(20) { tick("duelo") }
+            check(opened == session.clutch.opened[ClutchKind.BLOCK.ordinal]) { "Dos lentas seguidas" }
+            check(director.timeScale == 1f) { "La lenta no se va tras el toque: ${director.timeScale}" }
+        }
+        println("Duelos táctiles: ${ways.indices.joinToString { "${ways[it]} ${answered[it]}/${asked[it]}" }}")
+        for (w in ways.indices) if (asked[w] < 2 || answered[w] < asked[w]) failures.add("${ways[w]} no responde al duelo: ${answered[w]}/${asked[w]}")
+
+        // Cortes en plena lenta: nada puede quedarse a medias.
+        fun normal(what: String) {
+            check(game.session.timeScale == 1f && director.timeScale == 1f && director.closeUp == 0f && !game.session.clutch.open) {
+                "$what deja la lenta puesta: ${game.session.timeScale}, zoom ${director.closeUp}"
+            }
+        }
+        val cuts = ArrayList<String>()
+        for (cut in listOf("pausa", "salir", "falta", "canasta", "final")) {
+            var ready = false
+            repeat(4) { if (!ready) ready = openBlock() }
+            check(ready) { "No se abre el duelo para cortar con $cut" }
+            repeat(12) { tick(cut) }
+            check(director.timeScale < 0.5f) { "$cut: aún no iba lento" }
+            when (cut) {
+                "pausa" -> {
+                    hide()
+                    normal(cut)
+                }
+                "salir" -> {
+                    game.onQuit()
+                    normal(cut)
+                    game.onQuickMatch(21)
+                    tick(cut)
+                    normal(cut)
+                }
+                "falta" -> {
+                    val s = game.session
+                    s.fouls.call(s.players[0], s.players[GameSession.TEAM])
+                    // El rival puede tener ventaja: se corta la jugada igualmente.
+                    s.stopPlay(1)
+                    repeat(40) { tick(cut) }
+                    normal(cut)
+                }
+                "canasta" -> {
+                    val s = game.session
+                    s.handler.owner?.let { s.dropBall(it) }
+                    s.world.ball.pos.set(0f, 3.4f, Court.HOOP_Z)
+                    s.world.ball.vel.set(0f, -1f, 0f)
+                    repeat(70) { tick(cut) }
+                    normal(cut)
+                }
+                else -> {
+                    game.session.match.finish(0)
+                    repeat(40) { tick(cut) }
+                    normal(cut)
+                    until("resultado") { game.menu.page == MenuScreen.Page.RESULT }
+                    normal(cut)
+                    game.onRematch()
+                }
+            }
+            cuts += cut
+        }
+        println("Cortes en plena lenta: ${cuts.joinToString()}; todos vuelven a 1.0")
+        stability()
+    }
+
+    /** Un rival tira con el usuario delante; verdadero si se abre el duelo. */
+    private fun openBlock(): Boolean {
+        val me = duel(1.0f)
+        val session = game.session
+        val rival = session.players[GameSession.TEAM]
+        var left = 170
+        // Fuera de la pausa entre lentas y con los dos quietos.
+        while ((session.clutch.cooldown > 0f || left > 150) && left-- > 0) {
+            rival.place(0.8f, 5f)
+            // Lejos mientras tanto: cerca saltarían avisos de robo, que también gastan la pausa.
+            me.place(0.6f, 2.4f)
+            session.handler.give(rival)
+            tick("duelo")
+        }
+        me.place(0.7f, 4f)
+        session.takeControl(me)
+        session.ai.shootNow(rival)
+        left = 90
+        while (!session.clutch.isOpen(ClutchKind.BLOCK) && left-- > 0) tick("duelo")
+        return session.clutch.isOpen(ClutchKind.BLOCK)
+    }
+
+    /** 700 cuadros de 3v3 con duelos de todas clases, saques, la regla del 21, pausa y vuelta. */
+    private fun stability() {
+        game.onQuickMatch(21)
+        live("estabilidad")
+        val session = game.session
+        val director = game.director
+        val pad = game.controls
+        var slowest = 1f
+        var slow = 0
+        var bust = false
+        var forced = false
+        var last = -1
+        val before = director.sequences
+        for (n in 0 until 700) {
+            serve()
+            if (n == 60 || n == 420) {
+                // Un tiro rival en la cara del usuario.
+                session.handler.owner?.let { session.dropBall(it) }
+                session.passes.reset()
+                val rival = session.players[GameSession.TEAM]
+                val me = session.players[0]
+                if (session.match.phase == Phase.LIVE_PLAY) {
+                    rival.place(0f, 9f)
+                    session.match.onSecured(rival)
+                    attack(session, rival, 0.8f, 5f)
+                    me.place(0.7f, 4f)
+                    session.takeControl(me)
+                    session.ai.shootNow(rival)
+                }
+            }
+            if (n >= 240 && !forced && session.match.phase == Phase.LIVE_PLAY && !session.inbounding) {
+                forced = true
+                // Canasta de dos con 20 puntos: vuelve a 15.
+                val me = session.players[0]
+                session.handler.owner?.let { session.dropBall(it) }
+                session.passes.reset()
+                me.place(0f, 9f)
+                session.match.onSecured(me)
+                session.match.score[0] = 20
+                GameSession::class.java.getDeclaredField("shotValue").also { it.isAccessible = true }.setInt(session, 2)
+                session.world.ball.pos.set(0f, 3.4f, Court.HOOP_Z)
+                session.world.ball.vel.set(0f, -1f, 0f)
+            }
+            if (session.match.score[0] == 15) bust = true
+            if (n == 500) hide()
+            if (session.clutch.open && session.clutch.shown > 0.36f && last != session.clutch.opened.sum()) {
+                last = session.clutch.opened.sum()
+                down(pad.ringCenter, 1)
+                up(pad.ringCenter, 1)
+            }
+            tick("estabilidad")
+            slowest = minOf(slowest, director.timeScale)
+            if (director.timeScale < 1f) slow++
+            check(director.clutchTimer <= 0.75f) { "Lenta de ${director.clutchTimer} s" }
+        }
+        var left = 60
+        while (director.timeScale != 1f && left-- > 0) tick("estabilidad")
+        println(
+            "700 cuadros de 3v3: ${director.sequences - before} lentas, $slow cuadros a menos de 1.0, mínimo %.2f, seguro ${director.rescues} veces, 20+2 -> 15 ${if (bust) "sí" else "no"}, final %.1f"
+                .format(slowest, director.timeScale)
+        )
+        if (director.timeScale != 1f || game.session.timeScale != 1f) failures.add("timeScale acaba en ${director.timeScale}")
+        if (director.sequences == before) failures.add("Los 700 cuadros no tuvieron ninguna lenta")
+        if (director.rescues > 0) failures.add("El seguro de la lenta tuvo que saltar ${director.rescues} veces")
+        if (!bust) failures.add("20+2 no vuelve a 15 en los 700 cuadros")
     }
 
     /** El usuario marca a un rival con balón y nadie más estorba. */

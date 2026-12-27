@@ -171,6 +171,10 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     var clutchSide = 1f
         private set
 
+    /** Ha pulsado AJUSTE en este salto. */
+    var adjusted = false
+        internal set
+
     /** Mano que bota: +1 derecha, -1 izquierda. */
     var handSide = 1f
 
@@ -393,6 +397,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         heavy = 0f
         guardPress = -1f
         contested = false
+        adjusted = false
+        leapLeft = 0f
         airTime = 0f
         pressClock = 0f
         pressBase = 0f
@@ -410,6 +416,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     fun begin(next: Move) {
         move = next
         moveTime = 0f
+        leapLeft = 0f
     }
 
     /** Impulso explosivo de crossover o step-back en la dirección dada. */
@@ -435,6 +442,43 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         if (next == Move.BLOCK) return
         // La carrera que llevaba al despegar se conserva entera hasta el aterrizaje.
         launch(JUMP_SPEED * attributes.spring)
+    }
+
+    /** Encuentro que busca el salto en curso: dónde debe estar la palma y en cuántos segundos. */
+    private val leapAim = Vector3()
+    private var leapLeft = 0f
+
+    /** El salto de [Move.BLOCK] en curso lleva la palma a [at] dentro de [time] segundos, hasta donde den las piernas. */
+    fun leapFor(at: Vector3, time: Float) {
+        if (move != Move.BLOCK || reaching) return
+        leapAim.set(at)
+        leapLeft = time
+    }
+
+    /** Corrige la carrera hacia el encuentro; en el aire apenas queda margen. */
+    private fun steerLeap(dt: Float) {
+        if (leapLeft <= 0f || move != Move.BLOCK) return
+        val time = max(leapLeft, 0.06f)
+        leapLeft -= dt
+        var x = leapAim.x - pos.x
+        var z = leapAim.z - pos.z
+        val d = max(sqrt(x * x + z * z), 1e-3f)
+        val pace = min(max(d - HAND_FORWARD, 0f) / time, LEAP_SPEED)
+        x = x / d * pace - vel.x
+        z = z / d * pace - vel.z
+        val gap = sqrt(x * x + z * z)
+        if (gap < 1e-4f) return
+        val k = min(1f, (if (grounded) LEAP_PUSH else LEAP_DRIFT) * dt / gap)
+        vel.x += x * k
+        vel.z += z * k
+    }
+
+    /** Impulso que pone la mano a la altura del encuentro justo a tiempo. */
+    private fun leapSpring(): Float {
+        val most = JUMP_SPEED * BLOCK_SPRING * attributes.spring
+        if (leapLeft <= 0f) return most
+        val t = max(leapLeft, 0.05f)
+        return MathUtils.clamp((leapAim.y - HAND_REACH_Y) / t + 0.5f * Court.GRAVITY * t, LEAP_LEAST, most * LEAP_EXTRA)
     }
 
     /** Se lanza a la línea de un pase con velocidad ([vx], [vz]). */
@@ -570,6 +614,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         airTime = 0f
         jumpSpeed = speed
         clutched = false
+        adjusted = false
         fading = false
         reverse = false
         leapDistance = hoopDistance
@@ -602,7 +647,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         boxing = max(0f, boxing - dt)
         evading = max(0f, evading - dt)
         heavy = max(0f, heavy - dt)
-        if (move == Move.BLOCK && grounded && moveTime >= BLOCK_LOAD) launch(JUMP_SPEED * BLOCK_SPRING * attributes.spring)
+        if (move == Move.BLOCK && grounded && moveTime >= BLOCK_LOAD) launch(leapSpring())
+        steerLeap(dt)
         firstStep = if (hasBall && grounded) max(0f, firstStep - dt) else 0f
         lockLost = max(0f, lockLost - dt)
         ankleCooldown = max(0f, ankleCooldown - dt)
@@ -667,6 +713,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             }
             move == Move.PASS || move == Move.HANDOFF || move == Move.LOB -> maxSpeed *= 0.45f
             move == Move.FOUL -> agility = 1.9f
+            // El impulso lo lleva [steerLeap].
+            move == Move.BLOCK && leapLeft > 0f -> agility = 0f
             heavy > 0f && !hasBall -> agility = HEAVY_AGILITY
             recovery > 0f -> {
                 maxSpeed *= 0.35f
@@ -973,6 +1021,13 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         /** Lo que la carga añade al despegue. */
         private const val BLOCK_SPRING = 1.02f
         private const val INTERCEPT_JUMP = 2.7f
+
+        /** Salto con encuentro: velocidad máxima hacia él, empuje en el suelo, deriva en el aire y despegue mínimo. */
+        private const val LEAP_SPEED = 3.6f
+        private const val LEAP_PUSH = 34f
+        private const val LEAP_DRIFT = 9f
+        private const val LEAP_LEAST = 2.4f
+        private const val LEAP_EXTRA = 1.06f
 
         /** Paso de alcance: dura esto y conserva parte de la carrera que traía. */
         const val LUNGE_TIME = 0.20f

@@ -8,6 +8,7 @@ import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.PassSystem
 import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
 import kotlin.math.max
@@ -382,6 +383,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             return
         }
         b.clutchDecided = false
+        if (session.trap.holds(me)) return
         if (me.move == Move.GATHER || me.move == Move.PUMP_FAKE || me.move == Move.LOB || me.move == Move.PASS) return
         if (me.move == Move.HANDOFF) {
             stop(me)
@@ -689,6 +691,35 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         // Con el defensor encima, el especialista se deja caer hacia atrás.
         b.fade = !fakeShot && b.me.hoopDistance > 2.4f && foe.distanceTo(b.me) < 1.7f && chance(0.15f + b.type.stepBack)
         b.touch = human.gauss()
+    }
+
+    /** Segundos de juego hasta que [p] suelte el tiro que está armando. */
+    fun untilRelease(p: Player): Float {
+        val b = brains[p.index]
+        val at = if (p.holdTime >= 0f) p.holdTime else p.clockAt(if (b.pressing) human.fill(p, b.skill, b.touch) else ShotSolver.SWEET)
+        return max(at - p.pressClock, 0f)
+    }
+
+    fun reboundTiming(p: Player, distance: Float) = human.reboundTiming(p, brains[p.index].skill, distance)
+
+    /** Su defensor ha picado: al aro sin pensárselo, por el lado que ha dejado libre. */
+    internal fun breakFree(p: Player) {
+        val b = brains[p.index]
+        val foe = session.foeOf(p)
+        val hx = Court.HOOP_X - p.pos.x
+        val hz = Court.HOOP_Z - p.pos.z
+        b.driveSide = if ((foe.pos.x - p.pos.x) * -hz + (foe.pos.z - p.pos.z) * hx > 0f) -1f else 1f
+        choose(b, Plan.DRIVE)
+        b.ownClock = b.think
+        b.passClock = BREAK_TIME
+    }
+
+    /** Le han leído la finta: se frena y vuelve a mirar. */
+    internal fun stall(p: Player) {
+        val b = brains[p.index]
+        choose(b, Plan.READ)
+        b.ownClock = 0f
+        b.think = STALL_TIME
     }
 
     /** Orden directa de tirar ya; el pulso sigue siendo el suyo. */
@@ -1019,6 +1050,8 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             }
             return
         }
+        // El salto y la carrera del rebote disputado los lleva el propio duelo.
+        if (session.rebound.contests(me)) return
         val lob = session.aerial.lob
         if (lob != null) {
             val thrower = players[lob.throwerId]
@@ -1233,5 +1266,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val CUE_SHARE = 0.45f
         private const val CUE_FRESH = 0.30f
         private const val LURE_TIME = 0.24f
+        private const val BREAK_TIME = 0.9f
+        private const val STALL_TIME = 0.9f
     }
 }

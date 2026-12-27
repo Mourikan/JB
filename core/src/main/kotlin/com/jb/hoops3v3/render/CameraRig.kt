@@ -42,6 +42,16 @@ class CameraRig {
     /** Campo de visión sin el golpe de zoom. */
     private var fov = WIDE
 
+    // Primer plano de los duelos.
+    private val closePosition = Vector3()
+    private val closeAway = Vector3()
+    private var closeAngle = 0f
+    private var closeRise = 0f
+    private var closing = false
+
+    /** Mirada horizontal del encuadre normal: el joystick no gira aunque el primer plano rodee la jugada. */
+    private val heading = Vector2(0f, -1f)
+
     /** Golpe de zoom de clavadas y tapones e inclinación del primer paso, de 1 a 0. */
     private var punch = 0f
     private var lean = 0f
@@ -76,7 +86,7 @@ class CameraRig {
         camera.fieldOfView = fov
         punch = 0f
         lean = 0f
-        aim()
+        aim(null)
     }
 
     private fun accents(dt: Float, session: GameSession, me: Player) {
@@ -101,7 +111,7 @@ class CameraRig {
         bursts = total
     }
 
-    fun update(dt: Float, session: GameSession, positions: Array<Vector3>, ballPos: Vector3) {
+    fun update(dt: Float, session: GameSession, positions: Array<Vector3>, ballPos: Vector3, director: ClutchTimeDirector) {
         val owner = session.handler.owner
         // Durante el festejo la cámara es para quien la metió.
         val me = session.celebration.scorer ?: session.controlled ?: owner ?: session.players[0]
@@ -140,8 +150,77 @@ class CameraRig {
         }
         fov += (wanted - fov) * (1f - exp(-4f * dt))
         camera.fieldOfView = fov - PUNCH_ZOOM * punch
-        aim()
-        keepHoopInFrame()
+        aim(director, session)
+        keepHoopInFrame(1f - director.closeUp)
+    }
+
+    /** Rodea la disputa por el ángulo más despejado, baja y cerca, y se cierra sobre ella. */
+    private fun closeUp(director: ClutchTimeDirector, session: GameSession) {
+        val k = director.closeUp
+        if (k <= 0f) {
+            closing = false
+            return
+        }
+        if (!closing) {
+            closing = true
+            var best = Float.MAX_VALUE
+            for (angle in CLOSE_ANGLES) for (rise in CLOSE_RISES) {
+                closeFrom(director.focus, angle, rise)
+                val cost = obstruction(session, director.focus) + 0.1f * rise + 0.03f * abs(closePosition.x)
+                if (cost < best) {
+                    best = cost
+                    closeAngle = angle
+                    closeRise = rise
+                }
+            }
+        }
+        closeFrom(director.focus, closeAngle, closeRise)
+        camera.position.lerp(closePosition, k)
+        away.set(target.value).lerp(director.focus, k)
+        camera.direction.set(away).sub(camera.position).nor()
+        camera.fieldOfView = MathUtils.lerp(camera.fieldOfView, CLOSE_FOV, k)
+    }
+
+    /** Punto de vista del primer plano sin salirse de la cancha. */
+    private fun closeFrom(focus: Vector3, angle: Float, rise: Float) {
+        closeAway.set(-heading.x, 0f, -heading.y).rotate(Vector3.Y, angle)
+        closePosition.set(focus).mulAdd(closeAway, CLOSE_DISTANCE)
+        closePosition.x = MathUtils.clamp(closePosition.x, -CLOSE_X, CLOSE_X)
+        closePosition.z = min(closePosition.z, CLOSE_Z)
+        closePosition.y = focus.y + rise
+    }
+
+    /** En pleno primer plano, quien no juega el duelo y se cruza pegado a la cámara no se dibuja: taparía la disputa entera. */
+    fun blocked(session: GameSession, p: Player, director: ClutchTimeDirector): Boolean {
+        val clutch = session.clutch
+        if (director.closeUp < 0.10f || p === clutch.attacker || p === clutch.defender || session.hasBall(p)) return false
+        val fx = camera.direction.x
+        val fz = camera.direction.z
+        val length = max(Vector2.len(fx, fz), 0.1f)
+        val px = p.pos.x - camera.position.x
+        val pz = p.pos.z - camera.position.z
+        val along = (px * fx + pz * fz) / length
+        return along > -0.6f && along < CLOSE_VEIL && abs(px * fz - pz * fx) / length < BODY + along.coerceAtLeast(0f) * 0.30f
+    }
+
+    /** Cuánto tapan la disputa los que no la juegan, vistos desde [closePosition]; pegados a la cámara tapan más. */
+    private fun obstruction(session: GameSession, focus: Vector3): Float {
+        val dx = focus.x - closePosition.x
+        val dz = focus.z - closePosition.z
+        val length = max(Vector2.len(dx, dz), 0.1f)
+        var sum = 0f
+        for (p in session.players) {
+            if (p === session.clutch.attacker || p === session.clutch.defender) continue
+            val px = p.pos.x - closePosition.x
+            val pz = p.pos.z - closePosition.z
+            val along = (px * dx + pz * dz) / length
+            if (along < -0.4f || along > length - 0.3f) continue
+            // Media anchura del encuadre a esa altura más el cuerpo.
+            val reach = BODY + along.coerceAtLeast(0f) * CLOSE_SPREAD
+            val aside = abs(px * dz - pz * dx) / length
+            if (aside < reach) sum += (1f - aside / reach) * (1f + (length - along) / length)
+        }
+        return sum
     }
 
     /** Coloca la cámara deseada a [extra] metros más de lo normal por detrás de [focus]. */
@@ -197,36 +276,38 @@ class CameraRig {
         shake.step(dt)
     }
 
-    private fun aim() {
+    private fun aim(director: ClutchTimeDirector?, session: GameSession? = null) {
         camera.position.set(position.value)
-        shake.apply(camera.position)
         camera.up.set(0f, 1f, 0f)
         camera.direction.set(target.value).sub(position.value).nor()
+        val flat = Vector2.len(camera.direction.x, camera.direction.z)
+        if (flat > 1e-4f) heading.set(camera.direction.x / flat, camera.direction.z / flat)
+        if (director != null && session != null) closeUp(director, session)
+        shake.apply(camera.position)
         if (lean > 0.004f) camera.up.rotate(camera.direction, LEAN_ANGLE * lean * leanSide)
         camera.update()
     }
 
     /** Si el aro se acerca al borde, la mira gira lo justo para devolverlo al cuadro. */
-    private fun keepHoopInFrame() {
+    private fun keepHoopInFrame(share: Float) {
+        if (share <= 0f) return
         repeat(3) {
             focus.set(HOOP).prj(camera.combined)
             val overX = focus.x - MathUtils.clamp(focus.x, -SAFE_X, SAFE_X)
             val overY = focus.y - MathUtils.clamp(focus.y, SAFE_LOW, SAFE_Y)
             if (overX == 0f && overY == 0f) return
             val halfV = camera.fieldOfView * 0.5f
-            camera.direction.rotate(camera.up, -overX * halfV * camera.viewportWidth / camera.viewportHeight)
+            camera.direction.rotate(camera.up, -overX * share * halfV * camera.viewportWidth / camera.viewportHeight)
             away.set(camera.direction).crs(camera.up).nor()
-            camera.direction.rotate(away, overY * halfV)
+            camera.direction.rotate(away, overY * share * halfV)
             camera.update()
         }
     }
 
     /** Convierte el joystick (x derecha, y adelante) a dirección en el suelo relativa a la vista. */
     fun toWorld(stick: Vector2, out: Vector2): Vector2 {
-        val length = Vector2.len(camera.direction.x, camera.direction.z)
-        if (length < 1e-4f) return out.set(stick.x, -stick.y)
-        val fx = camera.direction.x / length
-        val fz = camera.direction.z / length
+        val fx = heading.x
+        val fz = heading.y
         return out.set(-fz * stick.x + fx * stick.y, fx * stick.x + fz * stick.y)
     }
 
@@ -242,6 +323,17 @@ class CameraRig {
         const val TIGHT = 42f
         const val PUNCH_ZOOM = 2.6f
         const val LEAN_ANGLE = 1.8f
+
+        /** Primer plano: apertura, distancia, giros y alturas entre los que elige y límites para no salirse de la cancha. */
+        const val CLOSE_FOV = 32f
+        const val CLOSE_DISTANCE = 6.2f
+        const val CLOSE_SPREAD = 0.22f
+        const val BODY = 0.55f
+        const val CLOSE_VEIL = 3.6f
+        val CLOSE_ANGLES = floatArrayOf(38f, -38f, 24f, -24f, 56f, -56f)
+        val CLOSE_RISES = floatArrayOf(0.25f, 1.1f)
+        const val CLOSE_X = 8.2f
+        const val CLOSE_Z = 11.9f
 
         /** Zona de la pantalla reservada al aro: por encima de los botones y por debajo del marcador. */
         const val SAFE_X = 0.72f

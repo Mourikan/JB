@@ -15,6 +15,7 @@ import com.jb.hoops3v3.gameplay.MatchConfig
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.input.TouchControls
 import com.jb.hoops3v3.physics.Court
+import com.jb.hoops3v3.render.ClutchTimeDirector
 import com.jb.hoops3v3.render.CourtTheme
 import com.jb.hoops3v3.render.HitStop
 import com.jb.hoops3v3.render.WorldRenderer
@@ -52,6 +53,9 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     private var quickCourt = 0
     private var overTime = 0f
     private val impact = HitStop()
+
+    /** Cámara lenta y primeros planos de los duelos. */
+    val director = ClutchTimeDirector()
 
     /** Cortinilla: 1 = pantalla cubierta. */
     private var veil = 1f
@@ -92,9 +96,12 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         val loading = world.loading(session)
         veil = MathUtils.clamp(veil + (if (loading) 6f else -3f) * dt, 0f, 1f)
         if (loading) veil = 1f
-        val bodyTime = if (loading || mode == Mode.PAUSED) dt else impact.filter(dt, session)
-        if (!loading) advance(bodyTime)
-        world.render(dt, bodyTime, session, orbiting = mode == Mode.MENU)
+        val bodyTime = if (loading || mode == Mode.PAUSED) dt else director.advance(dt, impact.filter(dt, session), session)
+        if (!loading) {
+            controls.missed(dt - bodyTime)
+            advance(bodyTime)
+        }
+        world.render(dt, bodyTime, session, orbiting = mode == Mode.MENU, director = director)
         if (!loading && mode != Mode.PAUSED) audio.update(dt, world.cues, if (mode == Mode.PLAY) 1f else 0.30f)
 
         ui.begin()
@@ -133,6 +140,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         theme = court
         world.request(court)
         controls.releaseAll()
+        director.reset()
         session = GameSession(config)
         controls.session = session
         overTime = 0f
@@ -175,6 +183,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         val reward = if (won && stage >= 0) career.win(stage) else 0
         mode = Mode.RESULT
         controls.releaseAll()
+        director.reset()
         Gdx.input.inputProcessor = uiInput
         menu.showResult(
             MatchResult(session.match.score[0], session.match.score[1], won, stage, reward, career.champion && !champion)
@@ -185,6 +194,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         if (mode != Mode.PLAY || session.match.phase == Phase.OVER) return
         mode = Mode.PAUSED
         controls.releaseAll()
+        director.reset()
         Gdx.input.inputProcessor = uiInput
         menu.open(MenuScreen.Page.PAUSE)
     }
@@ -201,6 +211,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         mode = Mode.MENU
         overTime = 0f
         controls.releaseAll()
+        director.reset()
         session = streetBall()
         controls.session = session
         Gdx.input.inputProcessor = uiInput

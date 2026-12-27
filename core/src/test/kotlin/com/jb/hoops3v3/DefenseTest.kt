@@ -164,17 +164,17 @@ class DefenseTest(private val failures: MutableList<String>) {
         verify(cut > 0) { "Ningún pase se puede desviar" }
     }
 
-    /** Fallar vende al defensor 0.42 s; insistir contra el cuerpo es falta. */
+    /** Fallar vende al defensor 0.45 s; insistir contra el cuerpo es falta. */
     private fun penalties() {
         val session = live(900)
         val thief = session.players[0]
         thief.place(0f, 5f)
         session.pressSecondary(thief)
         while (thief.move == Move.STEAL) session.step(Court.DT)
-        verify(thief.recovery > 0.40f) { "Un manotazo al aire solo cuesta ${thief.recovery} s" }
+        verify(thief.recovery > 0.43f) { "Un manotazo al aire solo cuesta ${thief.recovery} s" }
         var steps = 0
         while (!thief.balanced && steps++ < 400) session.step(Court.DT)
-        verify(steps in 97..105) { "La penalización dura ${steps * Court.DT} s" }
+        verify(steps in 105..111) { "La penalización dura ${steps * Court.DT} s" }
     }
 
     private fun human() {

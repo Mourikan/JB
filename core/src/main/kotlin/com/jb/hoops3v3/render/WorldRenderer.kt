@@ -179,7 +179,7 @@ class WorldRenderer : Disposable {
     fun resize(width: Int, height: Int) = rig.resize(width, height)
 
     /** [bodyTime]: tiempo que avanzan los cuerpos, cero durante un impacto. [orbiting]: cámara de menú en lugar de la de juego. */
-    fun render(dt: Float, bodyTime: Float, session: GameSession, orbiting: Boolean) {
+    fun render(dt: Float, bodyTime: Float, session: GameSession, orbiting: Boolean, director: ClutchTimeDirector) {
         install(session)
         val scene = court
         if (scene == null || loading(session)) {
@@ -202,13 +202,13 @@ class WorldRenderer : Disposable {
             scene.crowd.react(cue)
         }
         scene.crowd.update(dt)
-        vfx.update(dt, session, ballPos)
+        vfx.update(dt * director.timeScale, session, ballPos)
 
         if (session.feedback.shakes != shakesSeen) {
             shakesSeen = session.feedback.shakes
             if (!orbiting) rig.shake.trigger(session.feedback.shakePower)
         }
-        if (orbiting) rig.orbit(dt, ballPos) else rig.update(dt, session, positions, ballPos)
+        if (orbiting) rig.orbit(dt, ballPos) else rig.update(dt, session, positions, ballPos, director)
         for (p in session.players) if (p.active) figure(p.index).update(bodyTime, session, p, positions[p.index], ballPos)
         drawnBall.set(ballPos)
         var hand: Vector3? = null
@@ -222,7 +222,7 @@ class WorldRenderer : Disposable {
         ball.transform.set(drawnBall, body.orientation)
 
         characters.begin()
-        for (p in session.players) if (p.active) characters.add(figure(p.index))
+        for (p in session.players) if (p.active && (orbiting || !rig.blocked(session, p, director))) characters.add(figure(p.index))
         characters.shadows(rig.camera, casters)
 
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)

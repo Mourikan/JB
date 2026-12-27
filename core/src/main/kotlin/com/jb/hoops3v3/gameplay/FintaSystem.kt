@@ -114,6 +114,12 @@ class FintaSystem(private val session: GameSession) {
         signal(p, -lx * side, -lz * side)
     }
 
+    /** Señal suelta para las pruebas: [p] ya ha empezado el gesto por su cuenta. */
+    internal fun trial(p: Player, defender: Player) {
+        check(session.foeOf(p) === defender)
+        signal(p, -p.burst.x, -p.burst.z)
+    }
+
     /** Avisa al defensor más cercano del lado falso. */
     private fun signal(p: Player, x: Float, z: Float) {
         val d = session.foeOf(p)
@@ -164,6 +170,7 @@ class FintaSystem(private val session: GameSession) {
     /** AJUSTE: recoge el balón, lo cambia de lado y deja que la muñeca lo suelte sola en la caída. */
     fun adjust(p: Player): Boolean {
         if (!session.pressClutch(p)) return false
+        p.adjusted = true
         soften(p)
         return true
     }

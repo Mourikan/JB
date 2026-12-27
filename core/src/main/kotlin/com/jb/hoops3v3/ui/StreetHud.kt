@@ -6,6 +6,7 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.BallState
+import com.jb.hoops3v3.gameplay.ClutchKind
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
@@ -22,6 +23,7 @@ import kotlin.math.ceil
 /** Marcador minimalista, faltas, avisos breves y botones táctiles del partido. */
 class StreetHud(private val ui: UiCanvas) {
     private val meter = ShotMeterRenderer(ui)
+    private val duel = DuelRingRenderer(ui)
 
     // Textos ya hechos: el marcador se dibuja en cada cuadro y no debe crear cadenas.
     private val numbers = Array(100) { it.toString() }
@@ -46,6 +48,7 @@ class StreetHud(private val ui: UiCanvas) {
         if (session.match.phase == Phase.OVER) return
         notices(session, cx)
         controls(session, controls)
+        duel.render(session, controls, camera)
         pauseButton(controls)
     }
 
@@ -153,6 +156,8 @@ class StreetHud(private val ui: UiCanvas) {
         // Durante el saque solo cuenta el pase.
         val inbound = session.match.phase == Phase.INBOUND_CHECK
         val busy = me.recovery > 0f || inbound
+        // El botón que responde al duelo late con él.
+        val duel = session.clutch.kind
         // La acción concreta que saldrá del botón principal va en pequeño bajo su nombre.
         val detail = when {
             attacking && !mine -> "AL RECIBIR"
@@ -166,7 +171,7 @@ class StreetHud(private val ui: UiCanvas) {
             session.fouls.victimFor(me) != null -> if (session.balance.inBonus(0)) "FALTA: +1 RIVAL" else "MANTÉN: FALTA"
             else -> "TAPÓN"
         }
-        button(c.actionCenter, c.actionRadius, if (attacking) "TIRO" else "SALTO", detail, 30f * k, Palette.CORAL, Palette.IVORY, c.actionPressed, busy)
+        button(c.actionCenter, c.actionRadius, if (attacking) "TIRO" else "SALTO", detail, 30f * k, Palette.CORAL, Palette.IVORY, c.actionPressed || duel == ClutchKind.BLOCK || duel == ClutchKind.REBOUND, busy)
         // Barrido que avisa de que mantener pulsado será falta dura.
         if (me.guardPress >= 0f) {
             ui.ring(
@@ -185,7 +190,7 @@ class StreetHud(private val ui: UiCanvas) {
             glow.set(Palette.SUN_YELLOW).lerp(Palette.GOOD, beat)
             ui.ring(c.feintCenter.x, c.feintCenter.y, small * (1.25f + 0.22f * beat), small * 0.14f, glow, 0.85f - 0.35f * beat)
             button(c.feintCenter, small * (1.04f + 0.08f * beat), "AJUSTE", "", 21f * k, glow, Palette.INK, c.feintPressed, false)
-        } else button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed, busy || attacking && !mine)
+        } else button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed || duel?.trap == true, busy || attacking && !mine)
         if (c.boardVisible || c.boardPressed) button(c.boardCenter, small, "TABLERO", "", 20f * k, Palette.IVORY, Palette.INK, c.boardPressed, false)
     }
 
