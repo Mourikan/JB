@@ -14,12 +14,7 @@ import kotlin.math.sqrt
  * no hay robo, y pegarle a la espalda es falta.
  */
 class StealPhysicsSystem(private val session: GameSession) {
-    /** [SURE]: ventana real cazada a tiempo; el balón está a la vista y la mano va a él. [BAITED]: picó, y ahí ya no hay balón. */
-    enum class Grip { FREE, SURE, BAITED }
-
     private class Swipe {
-        var grip = Grip.FREE
-
         /** Punto apuntado, en el mundo. */
         val aim = Vector3()
 
@@ -92,7 +87,8 @@ class StealPhysicsSystem(private val session: GameSession) {
 
     /** El balón está vivo y al alcance de una mano: botando, cruzando o dudando. */
     fun careless(v: Player): Boolean {
-        if (!session.hasBall(v) || !v.grounded || v.shooting || v.input.body || v.shield) return false
+        if (!session.hasBall(v) || !v.grounded || v.shooting || v.input.body || v.shield || v.chin > 0f) return false
+        if (v.pivoting) return true
         return session.handler.dribbling && (session.handler.style != DribbleStyle.LOW || v.feinting || session.balance.fatigued(v))
     }
 
@@ -116,17 +112,16 @@ class StealPhysicsSystem(private val session: GameSession) {
     }
 
     /** Lo defiende de verdad: de espaldas, con el hombro por medio o con el cuerpo en la línea. */
-    private fun protects(p: Player, v: Player) = v.input.body || v.shield || covered(p, v)
+    private fun protects(p: Player, v: Player) = v.input.body || v.shield || v.chin > 0f || covered(p, v)
 
     private fun shoulderOf(p: Player): Vector3 =
         shoulder.set(p.pos).mulAdd(p.forward, 0.16f).mulAdd(p.right, 0.17f * swipes[p.index].arm).add(0f, SHOULDER, 0f)
 
     // ---------------------------------------------------------------- gesto
 
-    fun start(p: Player, grip: Grip = Grip.FREE) {
+    fun start(p: Player) {
         val s = swipes[p.index]
-        s.grip = grip
-        val passing = grip == Grip.FREE && crossing(p)
+        val passing = crossing(p)
         if (passing && !lowPass) {
             p.intercept(push.x, push.z)
             return
@@ -148,12 +143,6 @@ class StealPhysicsSystem(private val session: GameSession) {
         s.side = if (victim == null) s.arm
         else if ((ball.pos.x - victim.pos.x) * p.right.x + (ball.pos.z - victim.pos.z) * p.right.z >= 0f) 1f else -1f
         val d = max(sqrt(x * x + z * z), 1e-3f)
-        // El cebo se lo lleva hacia donde el balón ya no va a estar.
-        if (grip == Grip.BAITED) {
-            val fake = session.finta.signalTo(p)
-            if (fake.attacker === victim && fake.age < 1f) p.lunge(fake.falseX, fake.falseZ, LUNGE) else p.lunge(x / d, z / d, LUNGE * 0.5f)
-            return
-        }
         // Lejos del balón no hay hacia dónde lanzarse más que al frente.
         if (d < LUNGE_SIGHT) p.lunge(x / d, z / d, LUNGE) else p.lunge(p.forward.x, p.forward.z, LUNGE)
     }
@@ -179,10 +168,9 @@ class StealPhysicsSystem(private val session: GameSession) {
         val ball = session.world.ball
         val victim = session.handler.owner
         // La mano corrige sobre la marcha, a velocidad humana.
-        if (s.grip == Grip.BAITED) push.setZero()
-        else if (victim != null || session.passes.active == null) push.set(ball.pos).sub(s.aim).limit(((if (s.grip == Grip.SURE) SURE_TRACKING else TRACKING) + (victim?.speed ?: 0f)) * dt) else push.setZero()
+        if (victim != null || session.passes.active == null) push.set(ball.pos).sub(s.aim).limit((TRACKING + (victim?.speed ?: 0f)) * dt) else push.setZero()
         s.aim.add(push)
-        if (s.grip != Grip.BAITED && p.moveTime in ACTIVE_FROM..ACTIVE_TO) {
+        if (p.moveTime in ACTIVE_FROM..ACTIVE_TO) {
             if (victim != null) {
                 if (victim.team != p.team && against(p, victim, s)) return
             } else if (cutsPass(p)) {
@@ -195,28 +183,16 @@ class StealPhysicsSystem(private val session: GameSession) {
             whiffs++
             s.lastAt = clock
             p.begin(Move.NONE)
-            p.recovery = if (s.grip == Grip.BAITED) StealTrapSystem.STUN - DURATION else WHIFF_RECOVERY
-            s.grip = Grip.FREE
+            p.recovery = WHIFF_RECOVERY
         }
     }
 
     /** Manotazo contra el portador. Verdadero si el gesto ha terminado. */
     private fun against(p: Player, victim: Player, s: Swipe): Boolean {
         if (!victim.grounded || victim.shooting) return false
-        if (s.grip == Grip.SURE) {
-            if (!session.handler.dribbling) return false
-            val d = armGap(p)
-            val closing = d < s.best
-            s.best = min(s.best, d)
-            // Mientras la mano se siga acercando se espera; al alejarse o al agotar el gesto, toca lo que haya alcanzado.
-            if (d > CLEAN && closing && p.moveTime < ACTIVE_TO - 0.01f || s.best > SURE_REACH) return false
-            s.best = min(s.best, CLEAN * 0.9f)
-            connect(p, victim, s)
-            return true
-        }
         val near = p.distanceTo(victim)
         if (near < BODY_TOUCH) s.bumping = true
-        if (protects(p, victim) || !session.handler.dribbling) {
+        if (protects(p, victim) || !session.handler.dribbling && !victim.pivoting) {
             palm(p, palm)
             val dx = palm.x - victim.pos.x
             val dz = palm.z - victim.pos.z
@@ -243,6 +219,8 @@ class StealPhysicsSystem(private val session: GameSession) {
 
     /** Lo que se deja tocar: suelto o cruzando, del todo; bien agarrado en la palma o a ras de suelo, menos. */
     private fun grip() = when (session.handler.state) {
+        // A dos manos cuesta más arrancarlo.
+        BallState.HELD -> 0.75f
         BallState.HAND -> if (session.handler.style == DribbleStyle.SIZE_UP) 1f else 0.85f
         else -> if (session.handler.style == DribbleStyle.LOW) 0.85f else 1f
     }
@@ -325,7 +303,7 @@ class StealPhysicsSystem(private val session: GameSession) {
         }
         ball.omega.scl(0.3f)
         done(p)
-        if (clean) session.impact(CLEAN_HOLD)
+        if (clean) session.impact()
         if (slow) {
             strips++
             session.strip(p)
@@ -344,7 +322,7 @@ class StealPhysicsSystem(private val session: GameSession) {
         session.passes.reset()
         strike(p, swipes[p.index].side, -0.25f, 3.4f)
         done(p)
-        session.impact(CLEAN_HOLD)
+        session.impact()
         session.onPoke(p)
     }
 
@@ -353,7 +331,6 @@ class StealPhysicsSystem(private val session: GameSession) {
         p.pickupLock = 0.10f
         p.begin(Move.NONE)
         swipes[p.index].lastAt = -9f
-        swipes[p.index].grip = Grip.FREE
         swipes[p.index].bumping = false
         poker = p.team
         pokes++
@@ -396,7 +373,7 @@ class StealPhysicsSystem(private val session: GameSession) {
         // Aún se acerca: se espera a tenerlo en la mano.
         if (d > CATCH && (ball.pos.x - p.pos.x) * (ball.vel.x - p.vel.x) + (ball.pos.z - p.pos.z) * (ball.vel.z - p.vel.z) < 0f) return
         intercepts++
-        session.impact(CLEAN_HOLD)
+        session.impact()
         if (d <= CATCH) session.intercept(p, pass) else {
             swipes[p.index].side = if ((ball.pos.x - p.pos.x) * p.right.x + (ball.pos.z - p.pos.z) * p.right.z >= 0f) 1f else -1f
             session.passes.reset()
@@ -412,22 +389,20 @@ class StealPhysicsSystem(private val session: GameSession) {
         const val PALM = 0.14f
 
         /** Paso de alcance y radio del brazo que barre. */
-        const val LUNGE = 0.48f
+        const val LUNGE = 0.45f
         const val CLEAN = 0.24f
-        const val ACTIVE_TIME = 0.24f
-        const val WHIFF_RECOVERY = 0.45f
+        const val ACTIVE_TIME = 0.22f
+        const val WHIFF_RECOVERY = 0.42f
         const val LOSS_OF_CONTROL = 0.42f
         const val SMOTHER_RANGE = 0.85f
         const val INTERCEPT_RANGE = 1.1f
 
-        /** Imagen congelada en una palmada limpia. */
-        const val CLEAN_HOLD = 0.035f
         private const val GRAZE_RECOVERY = 0.24f
         private const val GRAZE = CLEAN + Court.R_BALL
         private const val MISS = 9f
         private const val ACTIVE_FROM = 0.05f
         private const val ACTIVE_TO = ACTIVE_FROM + ACTIVE_TIME
-        private const val DURATION = 0.33f
+        private const val DURATION = 0.31f
         private const val BODY_CYLINDER = 0.34f
         private const val SLAP = 0.27f
         private const val BODY_TOUCH = 0.80f
@@ -436,10 +411,6 @@ class StealPhysicsSystem(private val session: GameSession) {
         private const val REACH = 0.66f
         private const val SWEEP = 0.12f
         private const val TRACKING = 2.4f
-
-        /** Con la ventana cazada la mano sabe a dónde va y le basta con rozar el balón con los dedos. */
-        private const val SURE_TRACKING = 5f
-        private const val SURE_REACH = 0.40f
         private const val DRIBBLE_LINE = 0.45f
         private const val LUNGE_SIGHT = 2.2f
         private const val SPAM_TIME = 1.4f

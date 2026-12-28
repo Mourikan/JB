@@ -28,6 +28,10 @@ class MatchManager(val target: Int) {
         private set
     var mustClear = false
         private set
+
+    /** Veces que un balón recién ganado ha cruzado el arco hacia fuera. Contador monótono. */
+    var clears = 0
+        private set
     var shotClock = SHOT_CLOCK
         private set
     var winner = -1
@@ -70,7 +74,10 @@ class MatchManager(val target: Int) {
         phaseTime += dt
         if (phase != Phase.LIVE_PLAY || owner == null) return
         shotClock = (shotClock - dt).coerceAtLeast(0f)
-        if (mustClear && owner.grounded && owner.hoopDistance > Court.THREE_POINT_RADIUS) mustClear = false
+        if (mustClear && owner.grounded && owner.hoopDistance > Court.THREE_POINT_RADIUS) {
+            mustClear = false
+            clears++
+        }
     }
 
     val clockExpired: Boolean get() = phase == Phase.LIVE_PLAY && shotClock <= 0f

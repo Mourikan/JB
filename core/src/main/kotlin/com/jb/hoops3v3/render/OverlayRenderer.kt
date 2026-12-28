@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.NetPhysics
@@ -12,7 +13,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Geometría dinámica en el mundo: sombras, anillos, halos y conos de las farolas, barra de tiro y red. */
+/** Geometría dinámica en el mundo: sombras, anillos, brillo del arco, halos y conos de las farolas, barra de tiro y red. */
 class OverlayRenderer(private val batch: GlazeBatch) {
     private val shadowColor = Color(0.10f, 0.07f, 0.24f, Palette.SHADOW_ALPHA)
     private val ink = Color()
@@ -22,6 +23,8 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     private val axisU = Vector3()
     private val axisV = Vector3()
     private val center = Vector3()
+    private var arcGlow = 0f
+    private var arcBeat = 0f
 
     fun render(
         camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
@@ -34,7 +37,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         }
         shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
         session.controlled?.let { markers(session, it, positions) }
-        if (session.landingVisible) landingMarker(session)
+        arc(session)
         batch.luminous = true
         lamps(camera, theme)
         batch.luminous = false
@@ -133,13 +136,38 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         }
     }
 
-    /** Círculo de caída del rebote: se cierra conforme baja el balón. */
-    private fun landingMarker(session: GameSession) {
-        val t = session.timeToHeight(Court.R_BALL)
-        val outer = 0.22f + 0.35f * MathUtils.clamp(t, 0f, 1f)
-        ring(session.landingX, session.landingZ, outer - 0.035f, outer, ink(Palette.IVORY, 0.55f))
-        ring(session.landingX, session.landingZ, 0.02f, 0.07f, ink(Palette.IVORY, 0.55f))
+    /** Con el balón recién ganado, la línea pintada del arco brilla hasta que se cruza hacia fuera. */
+    private fun arc(session: GameSession) {
+        val on = session.match.mustClear && session.match.phase == Phase.LIVE_PLAY
+        arcGlow += ((if (on) 1f else 0f) - arcGlow) * if (on) 0.10f else 0.06f
+        if (arcGlow < 0.02f) return
+        arcBeat = (arcBeat + 0.05f) % MathUtils.PI2
+        val alpha = arcGlow * (0.50f + 0.14f * sin(arcBeat))
+        val color = if (session.match.possession == 0) Palette.SUN_YELLOW else Palette.IVORY
+        val line = Court.THREE_POINT_RADIUS - LINE_HALF
+        batch.luminous = true
+        for (i in 0 until ARC_SIDES) {
+            // De esquina a esquina, por dentro de la cancha.
+            val t0 = MathUtils.lerp(ARC_FROM, MathUtils.PI - ARC_FROM, i / ARC_SIDES.toFloat())
+            val t1 = MathUtils.lerp(ARC_FROM, MathUtils.PI - ARC_FROM, (i + 1) / ARC_SIDES.toFloat())
+            strip(t0, t1, line - ARC_SPREAD, line - LINE_HALF, 0f, alpha, color)
+            strip(t0, t1, line - LINE_HALF, line + LINE_HALF, alpha, alpha, color)
+            strip(t0, t1, line + LINE_HALF, line + ARC_SPREAD, alpha, 0f, color)
+        }
+        batch.luminous = false
     }
+
+    private fun strip(t0: Float, t1: Float, r0: Float, r1: Float, a0: Float, a1: Float, color: Color) {
+        spoke(t0, r0, a0, color)
+        spoke(t0, r1, a1, color)
+        spoke(t1, r1, a1, color)
+        spoke(t0, r0, a0, color)
+        spoke(t1, r1, a1, color)
+        spoke(t1, r0, a0, color)
+    }
+
+    private fun spoke(t: Float, r: Float, alpha: Float, color: Color) =
+        vertex(Court.HOOP_X + cos(t) * r, ARC_Y, Court.HOOP_Z + sin(t) * r, ink(color, alpha))
 
     /** Halos y charcos de luz de las farolas (mezcla aditiva). */
     private fun lamps(camera: Camera, theme: CourtTheme) {
@@ -243,6 +271,13 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         const val RING_SIDES = 20
         const val RING_Y = 0.024f
         const val HALO_SIDES = 9
+        private const val ARC_SIDES = 28
+
+        /** Ángulo en el que el arco sale por el fondo de la cancha. */
+        private const val ARC_FROM = -0.22f
+        private const val LINE_HALF = 0.03f
+        private const val ARC_SPREAD = 0.17f
+        private const val ARC_Y = 0.010f
         const val POOL_Y = 0.008f
         const val CONE_STEPS = 3
         const val CORD_HALF_WIDTH = 0.006f

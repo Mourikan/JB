@@ -173,7 +173,8 @@ class PassSystem(private val session: GameSession, private val world: TrueBallPh
         } else if (event.time > HAND_OFF_TIME) {
             handOff = null
             from.begin(Move.NONE)
-            session.handler.resume()
+            // Nadie vino a por él y ya lo tenía a dos manos.
+            session.post.pickUp()
         }
     }
 

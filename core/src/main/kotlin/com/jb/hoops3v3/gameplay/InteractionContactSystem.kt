@@ -18,7 +18,10 @@ enum class Contact {
     STEAL_JOLT,
 
     /** Uno sella la pintura con la espalda y el otro intenta rodearle el hombro. */
-    BOX_OUT_CLASH
+    BOX_OUT_CLASH,
+
+    /** El defensor del balón se estampa contra un bloqueo. */
+    SCREEN_HIT
 }
 
 /** Reacciones físicas emparejadas. Todas mueven a los dos jugadores; el render, el sonido y el polvo salen de [last]. */
@@ -65,6 +68,16 @@ class InteractionContactSystem(private val session: GameSession) {
         p.vel.x -= nx * REBOUND
         p.vel.z -= nz * REBOUND
         record(Contact.BUMP_DUEL, p, q, speed / Player.BALL_SPEED, 1.15f)
+    }
+
+    /** Pantalla que funciona: el bloqueador ni se mueve y el otro lo acusa entero. */
+    fun screenHit(screener: Player, foe: Player, speed: Float) {
+        val dx = foe.pos.x - screener.pos.x
+        val dz = foe.pos.z - screener.pos.z
+        val d = max(sqrt(dx * dx + dz * dz), 1e-3f)
+        foe.shock(dx / d, dz / d)
+        screener.shock(-dx / d, -dz / d)
+        record(Contact.SCREEN_HIT, screener, foe, speed / Player.BALL_SPEED, 1.15f)
     }
 
     /** Manotazo que conecta: el atacante da un respingo y busca el balón con la mirada. */
@@ -153,6 +166,6 @@ class InteractionContactSystem(private val session: GameSession) {
         private const val CLASH_RANGE = 0.86f
         private const val CLASH_TIME = 0.18f
         private const val CLASH_REST = 0.8f
-        private const val SWIM = 3.2f
+        private const val SWIM = 1.8f
     }
 }

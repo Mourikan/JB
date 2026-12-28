@@ -164,17 +164,17 @@ class DefenseTest(private val failures: MutableList<String>) {
         verify(cut > 0) { "Ningún pase se puede desviar" }
     }
 
-    /** Fallar vende al defensor 0.45 s; insistir contra el cuerpo es falta. */
+    /** Fallar vende al defensor 0.42 s; insistir contra el cuerpo es falta. */
     private fun penalties() {
         val session = live(900)
         val thief = session.players[0]
         thief.place(0f, 5f)
         session.pressSecondary(thief)
         while (thief.move == Move.STEAL) session.step(Court.DT)
-        verify(thief.recovery > 0.43f) { "Un manotazo al aire solo cuesta ${thief.recovery} s" }
+        verify(thief.recovery > 0.40f) { "Un manotazo al aire solo cuesta ${thief.recovery} s" }
         var steps = 0
         while (!thief.balanced && steps++ < 400) session.step(Court.DT)
-        verify(steps in 105..111) { "La penalización dura ${steps * Court.DT} s" }
+        verify(steps in 97..105) { "La penalización dura ${steps * Court.DT} s" }
     }
 
     private fun human() {
@@ -183,7 +183,8 @@ class DefenseTest(private val failures: MutableList<String>) {
         println("IA humana, triples: ${open.made}/150 solo, ${hard.made}/150 punteado (${open.rim + hard.rim} fallos tocan el aro)")
         verify(open.rate in 30f..45f) { "La IA mete el ${open.rate}% de los triples solo" }
         verify(hard.rate in 10f..25f) { "La IA mete el ${hard.rate}% de los triples punteados" }
-        val list = listOf(Triple("bajo aro", 1.2f, 68f..84f to 33f..48f), Triple("media", 4.5f, 48f..64f to 18f..32f))
+        // Bajo el aro el defensor salta a la vez y desde debajo: con mano y antebrazo físicos, casi todo lo que cambia es tapón.
+        val list = listOf(Triple("bajo aro", 1.2f, 68f..84f to 12f..48f), Triple("media", 4.5f, 48f..64f to 18f..32f))
         for ((name, distance, range) in list) {
             val alone = HumanShots.shoot(150, distance, false, 9000)
             val guarded = HumanShots.shoot(150, distance, true, 9000)

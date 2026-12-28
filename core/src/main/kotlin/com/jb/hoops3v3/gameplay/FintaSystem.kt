@@ -67,8 +67,15 @@ class FintaSystem(private val session: GameSession) {
     /** FINTA con el balón en las manos y los pies en el suelo. */
     fun ground(p: Player) {
         if (p.feintCooldown > 0f) return
+        if (p.posting) {
+            p.feintCooldown = COOLDOWN
+            session.post.dropStep(p)
+            return
+        }
         val still = p.input.moveX * p.input.moveX + p.input.moveZ * p.input.moveZ < STILL * STILL
-        if (session.handler.state == BallState.HELD && still) {
+        // Quieto con el balón en las manos, con el bote muerto, o soltando el stick en carrera para frenar y recogerlo.
+        val stops = still && session.handler.dribbling && p.speed > STOP_SPEED && p.braking < STOP_TIME
+        if (session.handler.state == BallState.HELD && still || session.handler.pivoting || stops) {
             if (p.shotCooldown <= 0f) session.pumpFake(p)
             return
         }
@@ -112,12 +119,6 @@ class FintaSystem(private val session: GameSession) {
         p.beginDribble(style, lx * side - awayX / d * AHEAD, lz * side - awayZ / d * AHEAD)
         session.handler.cross()
         signal(p, -lx * side, -lz * side)
-    }
-
-    /** Señal suelta para las pruebas: [p] ya ha empezado el gesto por su cuenta. */
-    internal fun trial(p: Player, defender: Player) {
-        check(session.foeOf(p) === defender)
-        signal(p, -p.burst.x, -p.burst.z)
     }
 
     /** Avisa al defensor más cercano del lado falso. */
@@ -170,7 +171,6 @@ class FintaSystem(private val session: GameSession) {
     /** AJUSTE: recoge el balón, lo cambia de lado y deja que la muñeca lo suelte sola en la caída. */
     fun adjust(p: Player): Boolean {
         if (!session.pressClutch(p)) return false
-        p.adjusted = true
         soften(p)
         return true
     }
@@ -199,6 +199,8 @@ class FintaSystem(private val session: GameSession) {
         /** Hasta dónde un taponador en vuelo se traga la rectificación. */
         private const val FOOL_RANGE = 1.7f
         private const val STILL = 0.30f
+        private const val STOP_SPEED = 1.2f
+        private const val STOP_TIME = 0.40f
         private const val COOLDOWN = 0.60f
         private const val COMBO_TIME = 2.1f
         private const val HIDE_RANGE = 1.5f

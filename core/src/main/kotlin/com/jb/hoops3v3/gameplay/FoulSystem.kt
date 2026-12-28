@@ -59,7 +59,6 @@ class FoulSystem(private val session: GameSession) {
         } else {
             session.feedback.show(if (bonus) "BONUS +1 Y BALÓN" else label, tone)
         }
-        session.feedback.shake(0.8f)
         session.stopPlay(victim.team)
         if (bonus) session.match.award(victim.team)
     }

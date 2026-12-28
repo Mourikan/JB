@@ -9,7 +9,7 @@ import kotlin.math.tanh
 import kotlin.random.Random
 
 /** Efectos del juego, sintetizados muestra a muestra. */
-enum class Sfx { BOUNCE, SWISH, RIM, BOARD, SQUEAK, WHISTLE, CHEER, FENCE, THUD, CLAP }
+enum class Sfx { BOUNCE, SWISH, RIM, BOARD, SQUEAK, WHISTLE, CHEER, FENCE, THUD, CLAP, CHIRP, CHIME }
 
 /** Genera cada efecto en memoria como un `.wav` PCM de 16 bits mono. */
 object StreetAudioSynth {
@@ -30,6 +30,8 @@ object StreetAudioSynth {
             Sfx.FENCE -> fence()
             Sfx.THUD -> thud()
             Sfx.CLAP -> clap()
+            Sfx.CHIRP -> chirp()
+            Sfx.CHIME -> chime()
         }
         val peak = wave.maxOf { abs(it) }.coerceAtLeast(1e-4f)
         val attack = RATE / 1000
@@ -75,15 +77,18 @@ object StreetAudioSynth {
         }
     }
 
-    /** Golpe hueco de goma: grave que cae de tono y chasquido del asfalto. */
+    /** Bote en asfalto: el aire del balón suena hueco, con la goma golpeando encima y un grano corto del suelo. */
     private fun bounce(): FloatArray {
         val body = Oscillator()
+        val hollow = Oscillator()
         val ring = Oscillator()
         val slap = Noise(3)
-        return synth(0.26f) { t ->
-            val low = body.next(78f + 95f * exp(-t * 55f)) * exp(-t * 17f)
-            val air = ring.next(410f - 90f * min(t * 8f, 1f)) * exp(-t * 34f) * 0.20f
-            tanh((low + air) * 1.6f) + slap.band(1700f, 0.9f) * exp(-t * 120f) * 0.55f
+        val grit = Noise(5)
+        return synth(0.28f) { t ->
+            val low = body.next(72f + 105f * exp(-t * 60f)) * exp(-t * 16f)
+            // La cavidad del balón: dos modos que se apagan deprisa.
+            val air = hollow.next(236f - 30f * min(t * 9f, 1f)) * exp(-t * 26f) * 0.42f + ring.next(492f) * exp(-t * 46f) * 0.16f
+            tanh((low + air) * 1.7f) + slap.band(1500f, 0.9f) * exp(-t * 135f) * 0.60f + grit.band(3900f, 0.7f) * exp(-t * 210f) * 0.22f
         }
     }
 
@@ -97,54 +102,77 @@ object StreetAudioSynth {
         }
     }
 
-    /** Red: roce de nailon que sube y se apaga en dos latigazos. */
+    /** Red limpia: el nailon restalla, silba al abrirse y cae con un segundo latigazo más flojo. */
     private fun swish(): FloatArray {
         val a = Noise(11)
         val b = Noise(12)
-        return synth(0.46f) { t ->
-            val first = exp(-((t - 0.07f) / 0.045f).let { it * it })
-            val second = exp(-((t - 0.20f) / 0.075f).let { it * it }) * 0.55f
-            a.band(3200f + 2400f * t, 1.1f) * (first + second) + b.band(1400f, 1.3f) * first * 0.35f
+        val snap = Noise(13)
+        return synth(0.44f) { t ->
+            val first = exp(-((t - 0.055f) / 0.036f).let { it * it })
+            val second = exp(-((t - 0.19f) / 0.070f).let { it * it }) * 0.42f
+            a.band(3500f + 2600f * t, 1.3f) * (first + second) + b.band(1500f, 1.4f) * first * 0.30f + snap.band(4600f, 0.8f) * exp(-t * 95f) * 0.45f
         }
     }
 
-    /** Aro: parciales inarmónicos de un anillo de acero. */
+    /** Aro: parciales inarmónicos de un anillo de acero que se queda vibrando en su bisagra. */
     private fun rim(): FloatArray {
-        val hz = floatArrayOf(312f, 548f, 871f, 1287f, 1934f, 2710f)
-        val decay = floatArrayOf(5.5f, 7f, 9f, 12f, 17f, 24f)
-        val gain = floatArrayOf(0.55f, 1f, 0.75f, 0.50f, 0.32f, 0.20f)
+        val hz = floatArrayOf(287f, 548f, 871f, 1287f, 1934f, 2710f, 3620f)
+        val decay = floatArrayOf(3.8f, 5.2f, 7.4f, 11f, 16f, 24f, 34f)
+        val gain = floatArrayOf(0.62f, 1f, 0.74f, 0.50f, 0.32f, 0.20f, 0.12f)
         val tones = Array(hz.size) { Oscillator() }
+        val twin = Array(hz.size) { Oscillator() }
         val hit = Noise(21)
-        return synth(0.62f) { t ->
-            var sum = hit.band(2300f, 0.8f) * exp(-t * 160f) * 0.7f
-            for (i in hz.indices) sum += tones[i].next(hz[i] * (1f + 0.004f * exp(-t * 30f))) * exp(-t * decay[i]) * gain[i]
-            // El soporte vibra al volver a su sitio.
-            sum * (1f + 0.28f * sin(t * 2f * PI.toFloat() * 23f) * exp(-t * 6f))
+        return synth(0.85f) { t ->
+            var sum = hit.band(2300f, 0.8f) * exp(-t * 170f) * 0.8f
+            for (i in hz.indices) {
+                // Cada modo son dos casi iguales que baten entre sí: el temblor del hierro.
+                val f = hz[i] * (1f + 0.004f * exp(-t * 30f))
+                sum += (tones[i].next(f) + 0.55f * twin[i].next(f * 1.011f)) * exp(-t * decay[i]) * gain[i]
+            }
+            sum * (1f + 0.34f * sin(t * 2f * PI.toFloat() * 4.6f) * exp(-t * 5f))
         }
     }
 
-    /** Tablero: golpe seco de vidrio con marco metálico. */
+    /** Tablero acrílico: golpe seco y apagado de la lámina, sin cola. */
     private fun board(): FloatArray {
         val a = Oscillator()
         val b = Oscillator()
         val c = Oscillator()
         val hit = Noise(31)
-        return synth(0.32f) { t ->
-            a.next(146f + 40f * exp(-t * 60f)) * exp(-t * 20f) + b.next(392f) * exp(-t * 28f) * 0.5f + c.next(1130f) * exp(-t * 40f) * 0.22f +
-                hit.band(1200f, 0.8f) * exp(-t * 130f) * 0.8f
+        return synth(0.24f) { t ->
+            a.next(128f + 55f * exp(-t * 80f)) * exp(-t * 27f) + b.next(343f) * exp(-t * 38f) * 0.55f + c.next(905f) * exp(-t * 62f) * 0.26f +
+                hit.band(1050f, 0.9f) * exp(-t * 150f) * 0.95f
         }
     }
 
-    /** Suela que patina: goma excitada por fricción, con armónicos y vibrato. */
-    private fun squeak(): FloatArray {
+    /** Suela que patina: la goma se engancha y se suelta cientos de veces por segundo mientras el pie frena. */
+    private fun squeak(): FloatArray = rubber(0.20f, 1620f, 760f, 0.075f, 41)
+
+    /** Paso lateral en guardia: el mismo roce, corto y más agudo. */
+    private fun chirp(): FloatArray = rubber(0.09f, 2150f, 420f, 0.024f, 43)
+
+    private fun rubber(seconds: Float, from: Float, rise: Float, hold: Float, seed: Int): FloatArray {
         val a = Oscillator()
         val b = Oscillator()
         val c = Oscillator()
-        val scrape = Noise(41)
-        return synth(0.17f) { t ->
-            val env = min(1f, t / 0.012f) * exp(-((t - 0.05f).coerceAtLeast(0f)) * 26f)
-            val hz = 1850f + 620f * sin(t * 24f) + 45f * sin(t * 2f * PI.toFloat() * 58f)
-            (a.next(hz) + 0.40f * b.next(hz * 2.01f) + 0.16f * c.next(hz * 3.02f) + scrape.band(3600f, 1.5f) * 0.30f) * env
+        val scrape = Noise(seed)
+        val wobble = Noise(seed + 1)
+        return synth(seconds) { t ->
+            val env = min(1f, t / 0.007f) * exp(-(t - hold).coerceAtLeast(0f) * 42f)
+            // El tono sube mientras el pie se clava y tiembla sin regularidad, como la goma de verdad.
+            val hz = from + rise * min(t / (hold * 1.6f), 1f) + 120f * wobble.low(70f)
+            val grain = 0.62f + 0.38f * sin(t * 2f * PI.toFloat() * 172f)
+            (tanh((a.next(hz) + 0.48f * b.next(hz * 2.003f) + 0.22f * c.next(hz * 3.01f)) * 1.5f) * grain + scrape.band(4200f, 1.2f) * 0.42f) * env
+        }
+    }
+
+    /** Dos notas suaves: vía libre para atacar. */
+    private fun chime(): FloatArray {
+        val a = Oscillator()
+        val b = Oscillator()
+        return synth(0.42f) { t ->
+            a.next(587.3f) * exp(-t * 11f) * min(1f, t / 0.012f) +
+                (if (t > 0.09f) b.next(880f) * exp(-(t - 0.09f) * 10f) * min(1f, (t - 0.09f) / 0.012f) else 0f) * 0.8f
         }
     }
 

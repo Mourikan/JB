@@ -91,6 +91,9 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
     var pounds = 0
         private set
 
+    /** Lado por el que tiene al defensor: +1 a la derecha. */
+    private var threat = 1f
+
     /** Una finta espera a que el balón llegue a la palma para lanzarlo a la otra mano. */
     private var armed = false
 
@@ -155,6 +158,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
     /** Las manos se cierran sobre el balón donde esté; si llega de un pase, primero lo amortiguan. */
     fun secure(p: Player, passed: Boolean = false) {
         absorb = if (passed) ABSORB_TIME else 0f
+        dead = false
         heldClock = 0f
         owner = p
         p.hasDribbled = false
@@ -164,6 +168,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
     /** Entrega en mano: el nuevo dueño sale botando sin perder la carrera. */
     fun handTo(p: Player) {
         heldClock = 0f
+        dead = false
         owner = p
         p.hasDribbled = false
         enterHand()
@@ -184,10 +189,20 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
         p.armed = true
     }
 
-    /** Bote muerto: recogió el balón tras botar y pivota protegiéndolo hasta que arranque de nuevo. */
-    val pivoting: Boolean get() = state == BallState.HELD && owner?.hasDribbled == true
+    /** El dueño ya botó y ha recogido el balón a dos manos: no puede volver a botar. */
+    private var dead = false
 
-    /** Termina el amago: botando si va en marcha y, si está parado, con el balón protegido entre las manos. */
+    /** Bote muerto: pivota protegiéndolo hasta que pase o tire. */
+    val pivoting: Boolean get() = state == BallState.HELD && dead
+
+    /** Deja de botar y lo agarra. Solo cuenta si ya había botado. */
+    fun pickUp() {
+        val p = owner ?: return
+        if (state != BallState.HELD) hold()
+        dead = p.hasDribbled
+    }
+
+    /** Termina un gesto que no llegó a ser nada: sigue botando si iba en marcha. */
     fun resume() {
         val p = owner ?: return
         if (p.hasDribbled && p.speed > PIVOT_SPEED) enterHand()
@@ -196,6 +211,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
     /** Finta con cambio de mano o paso atrás: el cuerpo empieza a engañar ya y el quiebre sale con el balón en la palma. */
     fun cross() {
         val p = owner ?: return
+        if (dead) return
         if (state == BallState.HELD) enterHand()
         armed = true
         switching = false
@@ -207,6 +223,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
     /** La palma toma el balón desde donde esté y empieza a botarlo. */
     fun enterHand() {
         val p = owner ?: return
+        if (dead) return
         p.hasDribbled = true
         catchBall(p, fresh = true)
     }
@@ -217,6 +234,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
             world.bodies[it.index].immunity = TrueBallPhysics240Hz.THROWER_GRACE
         }
         owner = null
+        dead = false
         enter(BallState.LOOSE)
         looseTime = 0f
     }
@@ -231,6 +249,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
             return
         }
         read(p, foe)
+        if (foe != null) threat = if ((foe.pos.x - p.pos.x) * p.right.x + (foe.pos.z - p.pos.z) * p.right.z >= 0f) 1f else -1f
         place(dt, p)
         when (state) {
             BallState.HELD -> stepHeld(dt, p)
@@ -261,7 +280,7 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
 
     private fun stepHeld(dt: Float, p: Player) {
         val moving = p.input.moveX * p.input.moveX + p.input.moveZ * p.input.moveZ > 0.01f
-        if (p.move == Move.NONE && p.balanced && heldClock >= absorb && (moving || p.input.body)) {
+        if (!dead && p.move == Move.NONE && p.balanced && heldClock >= absorb && p.chin <= CHIN_FREE && (moving || p.input.body)) {
             enterHand()
             return
         }
@@ -276,7 +295,8 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
                 // Mismo gesto en finta y tiro: solo el despegue los distingue.
                 height = if (p.move == Move.PUMP_FAKE && p.moveTime > PUMP_TIME * 0.6f) 1.35f else 1.88f
                 front = 0.28f
-                side = 0.10f
+                // En el euro-step el balón pasa alto por encima del defensor, al lado por el que se sale.
+                side = if (p.euro) -0.24f * p.euroSide else 0.10f
                 rate = 25f
             }
             Move.JUMP_SHOT -> {
@@ -332,9 +352,28 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
                 rate = 36f
             }
             Move.JAB -> side = 0.26f * p.jabSide
+            Move.DROP_STEP -> {
+                height = 1.12f
+                front = 0.32f
+                side = 0.12f * p.handSide
+            }
             else -> when {
+                // Rebote cazado: baja bajo el mentón, pegado al pecho.
+                p.chin > 0f -> {
+                    height = if (p.grounded || p.vel.y < 0f) CHIN_HEIGHT else 1.9f
+                    front = 0.27f
+                    side = 0f
+                    rate = 20f
+                }
                 !p.grounded -> height = 1.9f
-                // Bote muerto: lo abraza a un costado de la cadera, lejos del defensor.
+                p.pivoting -> {
+                    // Lo pasea de arriba abajo por el lado contrario al defensor.
+                    side = -0.24f * threat
+                    height = 1.18f + 0.34f * MathUtils.sin(stateTime * PIVOT_SWEEP)
+                    front = 0.36f
+                    rate = 15f
+                }
+                // Aún puede botar: lo tiene a un costado de la cadera.
                 p.hasDribbled -> {
                     side = 0.20f * p.handSide
                     height = 0.98f
@@ -630,6 +669,12 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
 
     companion object {
         const val PUMP_TIME = 0.46f
+
+        /** Balón bajo el mentón tras un rebote, y desde cuándo se puede arrancar a botar. */
+        const val CHIN_TIME = 0.50f
+        private const val CHIN_FREE = 0.24f
+        private const val CHIN_HEIGHT = 1.36f
+        private const val PIVOT_SWEEP = 3.1f
 
         /** Desde aquí hasta el aro se bota a la rodilla, y a esta distancia del defensor también. */
         private const val PAINT = 3.9f

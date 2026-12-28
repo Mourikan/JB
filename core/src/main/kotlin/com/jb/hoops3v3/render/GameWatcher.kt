@@ -28,7 +28,13 @@ enum class CueKind {
 
     /** Primer paso explosivo tras una finta que ha colado. */
     BURST,
-    LAND, DUNK_LAND
+    LAND, DUNK_LAND,
+
+    /** Suela que chirría al deslizarse en defensa. */
+    SHUFFLE,
+
+    /** El balón ganado ya ha salido del arco: se puede atacar. */
+    CLEARED
 }
 
 /** Suceso puntual del partido con lugar, intensidad 0..1 y dirección horizontal. */
@@ -59,6 +65,10 @@ class GameWatcher {
         var dunked = false
         var cooldown = 0f
         var bursts = 0
+
+        /** Velocidad de hace unas centésimas: contra ella se mide lo brusco del apoyo. */
+        val base = Vector3()
+        var lateral = 0f
     }
 
     private val seen = Array(GameSession.TEAM * 2) { Seen() }
@@ -74,6 +84,8 @@ class GameWatcher {
     private var messageAge = 0f
     private var blockAge = 9f
     private var ballSpeed = 0f
+    private var clears = 0
+    private var goaltends = 0
 
     fun update(dt: Float, now: GameSession) {
         cues.clear()
@@ -88,10 +100,10 @@ class GameWatcher {
         }
         val ball = w.ball
         val b = ball.pos
-        if (w.floorHits != floor) add(CueKind.BOUNCE, MathUtils.clamp(ball.vel.len() / 7f, 0.15f, 1f), b.x, 0.01f, b.z)
+        if (w.floorHits != floor) add(CueKind.BOUNCE, MathUtils.clamp(w.floorImpact / HARD_BOUNCE, 0.04f, 1f), b.x, 0.01f, b.z)
         val boardHit = w.boardHits != board
-        if (boardHit) add(CueKind.BOARD, MathUtils.clamp(ballSpeed / 8f, 0.25f, 1f), b.x, b.y, b.z)
-        else if (w.hoopHits != hoop) add(CueKind.RIM, MathUtils.clamp(ballSpeed / 7f, 0.25f, 1f), b.x, b.y, b.z)
+        if (boardHit) add(CueKind.BOARD, MathUtils.clamp(w.hoopImpact / 6f, 0.12f, 1f), b.x, b.y, b.z)
+        else if (w.hoopHits != hoop) add(CueKind.RIM, MathUtils.clamp(w.hoopImpact / 5f, 0.12f, 1f), b.x, b.y, b.z)
         if (w.fenceHits != fence) add(CueKind.FENCE, MathUtils.clamp(ballSpeed / 8f, 0.2f, 1f), b.x, b.y, b.z)
 
         if (now.blockAge < blockAge) now.blockPoint.let { add(CueKind.BLOCK, 1f, it.x, it.y, it.z) }
@@ -104,8 +116,12 @@ class GameWatcher {
 
         val text = now.feedback.text
         val fresh = now.feedback.age < messageAge
-        if (fresh && (text.startsWith("¡PERFECTO") || text == "¡IMPARABLE!")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
-        if (total > score) {
+        if (fresh && text.startsWith("¡PERFECTO")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
+        if (now.match.clears != clears) add(CueKind.CLEARED, 1f, b.x, 0.01f, b.z)
+        val conceded = now.goaltends != goaltends
+        if (conceded) add(CueKind.WHISTLE, 1f, b.x, b.y, b.z)
+        if (total > score && conceded) add(CueKind.BASKET, 0.8f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+        else if (total > score) {
             val alley = now.basketMove == Move.OOP
             val dunk = alley || now.basketMove == Move.DUNK
             val triple = now.basketValue == 2
@@ -131,12 +147,29 @@ class GameWatcher {
             else -> Unit
         }
         if (p.firstSteps > s.bursts) add(CueKind.BURST, 1f, p.pos.x, 0.01f, p.pos.z, p.forward.x, p.forward.z)
-        val dx = p.vel.x - s.vel.x
-        val dz = p.vel.z - s.vel.z
-        // Cambio de velocidad de un cuadro llevado a aceleración: solo cuentan los apoyos fuertes.
-        if (p.grounded && s.grounded && dt > 1e-4f) {
-            val a = kotlin.math.sqrt(dx * dx + dz * dz) / dt
-            if (a > HARD_CUT && p.speed + s.vel.len() > 2.3f) cut(p, s, MathUtils.clamp(a / 60f, 0.3f, 1f), dx, dz)
+        if (!p.grounded || !s.grounded || dt < 1e-4f) {
+            s.base.set(p.vel.x, 0f, p.vel.z)
+            return
+        }
+        // Lo que ha cambiado la carrera en el último instante: frenadas y cortes, no trotes.
+        val dx = p.vel.x - s.base.x
+        val dz = p.vel.z - s.base.z
+        val turn = kotlin.math.sqrt(dx * dx + dz * dz)
+        if (turn > HARD_TURN && p.speed + s.base.len() > 2.6f) {
+            cut(p, s, MathUtils.clamp((turn - HARD_TURN) / 1.4f + 0.25f, 0.25f, 1f), dx, dz)
+            s.base.set(p.vel.x, 0f, p.vel.z)
+        }
+        val k = (dt * BASE_RATE).coerceAtMost(1f)
+        s.base.x += (p.vel.x - s.base.x) * k
+        s.base.z += (p.vel.z - s.base.z) * k
+        // Desplazamiento lateral en guardia: cada cambio de lado, un chirrido corto.
+        val lateral = p.vel.dot(p.right)
+        if (p.input.body && kotlin.math.abs(lateral) > 0.9f) {
+            if (lateral * s.lateral < 0f && s.cooldown <= 0f) {
+                s.cooldown = 0.45f
+                add(CueKind.SHUFFLE, 0.6f, p.pos.x, 0.01f, p.pos.z)
+            }
+            s.lateral = lateral
         }
     }
 
@@ -164,6 +197,8 @@ class GameWatcher {
         hoop = w.hoopHits
         board = w.boardHits
         fence = w.fenceHits
+        clears = now.match.clears
+        goaltends = now.goaltends
         score = total
         fouls = fouled
         thumps = w.bodyHits
@@ -182,6 +217,11 @@ class GameWatcher {
     }
 
     private companion object {
-        const val HARD_CUT = 20f
+        /** Velocidad de caída de un bote a plena voz, en m/s. */
+        const val HARD_BOUNCE = 7.5f
+
+        /** Cambio de velocidad, en m/s, que hace chirriar la suela, y memoria con que se mide. */
+        const val HARD_TURN = 1.15f
+        const val BASE_RATE = 7f
     }
 }

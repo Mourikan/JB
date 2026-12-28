@@ -49,7 +49,8 @@ class BodyContactSystem(private val session: GameSession) {
                 p.shield = false
                 continue
             }
-            face(dt, p)
+            // De espaldas no hay muro que valga: se empuja con la cadera.
+            if (!p.posting) face(dt, p)
             shield(dt, p)
             if (p.shield) shielded += dt
         }
@@ -142,10 +143,14 @@ class BodyContactSystem(private val session: GameSession) {
     // ---------------------------------------------------------------- choque
 
     private fun radius(p: Player) =
-        if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else Player.BODY_RADIUS
+        if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else if (p.sealing) Player.BODY_RADIUS + HIPS else Player.BODY_RADIUS
 
     private fun weight(p: Player, other: Player) = when {
         p.move == Move.DUNK && !p.grounded -> 3f
+        // Los pies clavados de una pantalla no ceden, y los de quien ya ganó la posición, casi nada.
+        p.screening -> 14f
+        p.sealing -> 5f
+        p.move == Move.DROP_STEP || p.pivoting -> 3f
         blocker[other.index] == p.index -> 3f
         session.hasBall(p) && (p.input.body || p.shield) -> 3f
         p.input.body && session.handler.state == BallState.LOOSE -> 3f
@@ -185,6 +190,8 @@ class BodyContactSystem(private val session: GameSession) {
         val closing = alongA - alongB
         if (closing > 0f) {
             val rivals = a.team != b.team && session.match.phase == Phase.LIVE_PLAY
+            if (rivals && a.screening) session.picks.onContact(a, b, closing)
+            else if (rivals && b.screening) session.picks.onContact(b, a, closing)
             if (rivals && session.hasBall(a)) session.fouls.onBodyContact(b, a, closing)
             else if (rivals && session.hasBall(b)) session.fouls.onBodyContact(a, b, closing)
             // Choque inelástico: ambos acaban a la misma velocidad sobre la línea de contacto.
@@ -198,7 +205,9 @@ class BodyContactSystem(private val session: GameSession) {
             val pushB = (common - alongB) * BODY_ABSORPTION
             // Roce lateral de Coulomb, proporcional a la fuerza del choque.
             val slide = (a.vel.x - b.vel.x) * -nz + (a.vel.z - b.vel.z) * nx
-            val rub = MathUtils.clamp(slide, -BODY_FRICTION * BODY_ABSORPTION * closing, BODY_FRICTION * BODY_ABSORPTION * closing)
+            // La espalda de quien sella engancha: el otro no la rodea resbalando.
+            val grip = BODY_ABSORPTION * closing * if (rivals && (a.sealing || b.sealing)) SEAL_FRICTION else BODY_FRICTION
+            val rub = MathUtils.clamp(slide, -grip, grip)
             a.vel.add(nx * pushA + nz * rub * shareA, 0f, nz * pushA - nx * rub * shareA)
             b.vel.add(nx * pushB - nz * rub * shareB, 0f, nz * pushB + nx * rub * shareB)
         }
@@ -208,6 +217,10 @@ class BodyContactSystem(private val session: GameSession) {
 
     companion object {
         const val WALL_RANGE = 1.05f
+
+        /** Lo que ensancha la cadera de quien sella el rebote. */
+        private const val HIPS = 0.07f
+        private const val SEAL_FRICTION = 1.1f
 
         /** Semiángulo frontal del muro: 55 grados. */
         private const val WALL_COS = 0.5736f

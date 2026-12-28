@@ -68,6 +68,7 @@ class ShotContestSystem(private val session: GameSession) {
         for (q in session.players) {
             val up = aiming && owner!!.team != q.team && raises(q, owner)
             arms[q.index] = MathUtils.clamp(arms[q.index] + dt * if (up) ARM_RATE else -ARM_RATE, 0f, 1f)
+            q.closeout = arms[q.index]
         }
         for (p in session.players) {
             val i = p.index

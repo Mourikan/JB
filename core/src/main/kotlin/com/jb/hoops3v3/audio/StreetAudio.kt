@@ -54,13 +54,15 @@ class StreetAudio : Disposable {
             sounds[sfx]?.play(MathUtils.clamp(gain * volume, 0f, 1f), pitch * (0.96f + 0.08f * random.nextFloat()), pan)
         }
         when (cue.kind) {
-            CueKind.BOUNCE -> play(Sfx.BOUNCE, 0.20f + 0.55f * cue.power, 0.92f + 0.14f * cue.power)
-            CueKind.RIM -> play(Sfx.RIM, 0.25f + 0.55f * cue.power)
-            CueKind.BOARD -> play(Sfx.BOARD, 0.25f + 0.55f * cue.power)
+            CueKind.BOUNCE -> play(Sfx.BOUNCE, 0.06f + 0.74f * cue.power, 0.90f + 0.16f * cue.power)
+            CueKind.RIM -> play(Sfx.RIM, 0.14f + 0.70f * cue.power, 1.04f - 0.10f * cue.power)
+            CueKind.BOARD -> play(Sfx.BOARD, 0.14f + 0.70f * cue.power)
             CueKind.FENCE -> play(Sfx.FENCE, 0.20f + 0.45f * cue.power, wait = 0.2f)
             CueKind.SWISH -> play(Sfx.SWISH, 0.75f * cue.power, wait = 0.3f)
             CueKind.WHISTLE -> play(Sfx.WHISTLE, 0.55f * cue.power, wait = 0.8f)
             CueKind.CUT -> play(Sfx.SQUEAK, 0.10f + 0.20f * cue.power, 0.85f + 0.35f * random.nextFloat(), 0.22f)
+            CueKind.SHUFFLE -> play(Sfx.CHIRP, 0.10f + 0.12f * cue.power, 0.90f + 0.30f * random.nextFloat(), 0.30f)
+            CueKind.CLEARED -> play(Sfx.CHIME, 0.22f, wait = 0.5f)
             CueKind.BURST -> play(Sfx.SQUEAK, 0.32f, 1.15f, 0.22f)
             CueKind.BLOCK -> {
                 // Seco: palma y balón.

@@ -8,6 +8,7 @@ import com.badlogic.gdx.graphics.g3d.Material
 import com.badlogic.gdx.graphics.g3d.Renderable
 import com.badlogic.gdx.graphics.g3d.RenderableProvider
 import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Matrix4
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Array as GdxArray
 import com.badlogic.gdx.utils.Disposable
@@ -262,6 +263,9 @@ class SectionMesh(
     private val mesh = Mesh(Mesh.VertexDataType.VertexBufferObject, false, vertices.size / stride, vertices.size / stride, *attributes)
     private val order = ShortArray(vertices.size / stride)
     private var visible = -1
+
+    /** Colocación en el mundo de toda la malla. */
+    val transform = Matrix4()
     private var count = 0
 
     init {
@@ -284,7 +288,7 @@ class SectionMesh(
         if (count == 0) return
         val r = pool.obtain()
         r.meshPart.set("cancha", mesh, 0, count, GL20.GL_TRIANGLES)
-        r.worldTransform.idt()
+        r.worldTransform.set(transform)
         r.material = material
         r.bones = null
         renderables.add(r)

@@ -54,6 +54,13 @@ class TrueBallPhysics240Hz {
 
     val ball = BallBody()
     val net = NetPhysics()
+    val rim = BreakawayRim()
+
+    /** Velocidad normal del último choque contra el suelo y contra aro o tablero, en m/s: el sonido sale de aquí. */
+    var floorImpact = 0f
+        private set
+    var hoopImpact = 0f
+        private set
 
     /** Contador monótono de impactos contra el suelo. */
     var floorHits = 0
@@ -73,6 +80,9 @@ class TrueBallPhysics240Hz {
 
     private val before = Vector3()
     private var stuckTime = 0f
+
+    /** Velocidad normal que traía el balón en el último choque resuelto. */
+    private var impact = 0f
     private val normal = Vector3()
     private val arm = Vector3()
     private val tangent = Vector3()
@@ -89,7 +99,7 @@ class TrueBallPhysics240Hz {
             ball.integrate(dt)
             sweepBackboard()
             collideBackboard()
-            collideRim()
+            collideRim(flexing = true)
             collidePole()
             collideFence()
             collideBodies()
@@ -101,6 +111,8 @@ class TrueBallPhysics240Hz {
             stuckTime = 0f
         }
         ball.integrateOrientation(dt)
+        rim.step(dt)
+        net.hang(rim)
         net.step(dt, ball, ballFree)
     }
 
@@ -129,6 +141,7 @@ class TrueBallPhysics240Hz {
         resolve(normal, penetration, e, FLOOR_MU)
         if (impactSpeed > REST_SPEED) {
             floorHits++
+            floorImpact = impactSpeed
         } else {
             val speed = sqrt(ball.vel.x * ball.vel.x + ball.vel.z * ball.vel.z)
             if (speed > 1e-4f) {
@@ -179,6 +192,7 @@ class TrueBallPhysics240Hz {
         val e = BOARD_E * (1.03f - 0.15f * min(edge * edge, 1f)) * (1f + 0.02f * grain(cx * 6.3f, cy * 7.1f))
         if (collidePoint(cx, cy, Court.BOARD_Z, Court.R_BALL, e, BOARD_MU, BOARD_GRAIN)) {
             hoopHits++
+            hoopImpact = impact
             boardHits++
         }
     }
@@ -199,17 +213,19 @@ class TrueBallPhysics240Hz {
     /** Las manos tampoco meten el balón en el tablero. */
     internal fun keepOffBackboard() {
         val p = ball.pos
-        if (p.x !in -Court.BOARD_HALF_WIDTH..Court.BOARD_HALF_WIDTH || p.y !in Court.BOARD_MIN_Y..Court.BOARD_MAX_Y) return
+        if (p.x !in -Court.BOARD_HALF_WIDTH..Court.BOARD_HALF_WIDTH || p.y !in Court.BOARD_MIN_Y - Court.R_BALL..Court.BOARD_MAX_Y) return
         val depth = p.z - Court.BOARD_Z
         if (abs(depth) >= Court.R_BALL) return
         val front = ball.prevPos.z >= Court.BOARD_Z
         val outZ = if (front) Court.R_BALL - depth else Court.R_BALL + depth
         val outX = Court.BOARD_HALF_WIDTH - abs(p.x)
-        val outY = p.y - Court.BOARD_MIN_Y
+        val outY = p.y - (Court.BOARD_MIN_Y - Court.R_BALL)
         // Sale por donde menos se mueva: si entró por un canto, por ese canto.
         when {
+            // Subía por debajo de la tabla: ahí se queda, no aparece por delante.
+            ball.prevPos.y <= Court.BOARD_MIN_Y - Court.R_BALL + CONTACT_SKIN -> p.y = Court.BOARD_MIN_Y - Court.R_BALL
             outX < outZ && outX < outY -> p.x = if (p.x > 0f) Court.BOARD_HALF_WIDTH else -Court.BOARD_HALF_WIDTH
-            outY < outZ -> p.y = Court.BOARD_MIN_Y
+            outY < outZ -> p.y = Court.BOARD_MIN_Y - Court.R_BALL
             else -> p.z = Court.BOARD_Z + if (front) Court.R_BALL else -Court.R_BALL
         }
     }
@@ -230,7 +246,7 @@ class TrueBallPhysics240Hz {
         ball.vel.set(if (p.x >= Court.HOOP_X) 0.35f else -0.35f, 0.9f, 1.1f)
     }
 
-    private fun collideRim() {
+    private fun collideRim(flexing: Boolean = false) {
         val dx = ball.pos.x - Court.HOOP_X
         val dz = ball.pos.z - Court.HOOP_Z
         val radial = sqrt(dx * dx + dz * dz)
@@ -243,7 +259,11 @@ class TrueBallPhysics240Hz {
             Court.HOOP_X + dx * k, Court.HOOP_Y, Court.HOOP_Z + dz * k,
             Court.R_BALL + Court.R_TUBE, e, RIM_MU * (1f + 0.12f * abs(dx) / radial), RIM_GRAIN
         )
-        if (hit) hoopHits++
+        if (!hit) return
+        hoopHits++
+        hoopImpact = impact
+        // El hierro cede con lo que le ha dado el balón: los tanteos del tirador no lo mueven.
+        if (flexing) rim.hit(impact * (1f + e) * Court.M_BALL)
     }
 
     private fun collideFence() {
@@ -296,6 +316,7 @@ class TrueBallPhysics240Hz {
         val v = ball.vel
         ball.pos.mulAdd(n, penetration)
         val vn = v.dot(n)
+        impact = max(-vn, 0f)
         if (vn >= 0f) return
 
         arm.set(n).scl(-Court.R_BALL)

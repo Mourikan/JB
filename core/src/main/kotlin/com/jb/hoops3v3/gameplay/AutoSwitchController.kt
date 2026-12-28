@@ -49,8 +49,6 @@ class AutoSwitchController(private val session: GameSession) {
             reset()
             return
         }
-        // Con un duelo abierto o un rebote en disputa, quien lo pelea no se cambia a medias.
-        if (session.rebound.pending || session.clutch.open) return
         val owner = session.handler.owner
         val pass = session.passes.active
         when {

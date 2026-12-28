@@ -24,9 +24,33 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Los 14 únicos estados de un jugador en pantalla. */
+/** Los 22 únicos estados de un jugador en pantalla. */
 enum class AnimState {
-    IDLE, JOG, SPRINT, DEFENSE_STANCE, DRIBBLE, FINTA_CROSSOVER, JUMP_SHOT, LAYUP, DUNK, PASS, CATCH, BLOCK_JUMP, STEAL_LUNGE, CELEBRATE
+    IDLE, JOG, SPRINT, DEFENSE_STANCE, DRIBBLE, FINTA_CROSSOVER, JUMP_SHOT, LAYUP, DUNK, PASS, CATCH, BLOCK_JUMP, STEAL_LUNGE, CELEBRATE,
+
+    /** Pantalla plantada: rodillas flexionadas, torso erguido y brazos cruzados sobre el pecho. */
+    SCREEN_SET,
+
+    /** De espaldas al defensor, cadera baja, brazo libre abierto y bote fuerte con la otra mano. */
+    POST_UP_BACKDOWN,
+
+    /** Un pie clavado, el otro girando a su alrededor y el balón de arriba abajo lejos del defensor. */
+    PIVOT_DEAD_DRIBBLE,
+
+    /** Espalda contra el rival, cadera baja y codos abiertos en horizontal. */
+    BOX_OUT_SEAL,
+
+    /** Pasitos de freno delante del tirador con un brazo vertical ante su cara, sin saltar. */
+    CLOSEOUT_HAND_UP,
+
+    /** Dos pasos laterales con el balón alto antes de la bandeja. */
+    GATHER_EURO_STEP,
+
+    /** Rebote a dos manos, balón bajo el mentón y codos fuera. */
+    REBOUND_CHIN_PROTECT,
+
+    /** Balón al defensor y vuelta antes del saque. */
+    CHECK_BALL_TOSS
 }
 
 /**
@@ -62,6 +86,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
     private val clipTimes = FloatArray(BakedClip.entries.size)
     private var stateClock = 0f
     private var first = true
+    private var lastYaw = 0f
 
     // Marcha.
     private var phase = 0f
@@ -74,6 +99,11 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
     private var drop = 0f
     private var lean = 0f
     private var twist = 0f
+    private var roll = 0f
+
+    /** Base ancha de quien aguanta un cuerpo o defiende, y codos levantados, 0..1. */
+    private var brace = 0f
+    private var flare = 0f
     private var sink = 0f
     private var grounded = true
     private var landing = 0f
@@ -233,17 +263,24 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         val shot = has || !p.grounded
         return when {
             p.grounded && session.celebration.roleOf(p) == Celebration.CELEBRATE -> AnimState.CELEBRATE
+            session.check.involves(p) -> AnimState.CHECK_BALL_TOSS
+            has && p.euro && (p.move == Move.GATHER || p.move == Move.LAYUP && p.moveTime < 0.10f) -> AnimState.GATHER_EURO_STEP
             shot && (p.move == Move.GATHER || p.move == Move.PUMP_FAKE || p.move == Move.JUMP_SHOT) -> AnimState.JUMP_SHOT
             shot && p.move == Move.CLUTCH -> if (p.leapDistance < Player.LAYUP_RANGE) AnimState.LAYUP else AnimState.JUMP_SHOT
             shot && (p.move == Move.LAYUP || p.move == Move.HOOK) -> AnimState.LAYUP
             p.move == Move.DUNK -> AnimState.DUNK
+            has && p.chin > 0f && !handler.dribbling && (p.move == Move.NONE || p.move == Move.BLOCK) -> AnimState.REBOUND_CHIN_PROTECT
             p.move == Move.BLOCK || p.move == Move.OOP -> AnimState.BLOCK_JUMP
             p.move == Move.STEAL || p.move == Move.FOUL -> AnimState.STEAL_LUNGE
             has && (p.move == Move.PASS || p.move == Move.HANDOFF || p.move == Move.LOB) -> AnimState.PASS
             !has && state == AnimState.PASS && sinceRelease < PASS_TIME -> AnimState.PASS
             has && (p.move == Move.CROSSOVER || p.move == Move.HESI || p.move == Move.STEP_BACK || p.move == Move.JAB) -> AnimState.FINTA_CROSSOVER
-            has && handler.dribbling -> AnimState.DRIBBLE
+            has && (p.pivoting || p.move == Move.DROP_STEP) -> AnimState.PIVOT_DEAD_DRIBBLE
+            has && handler.dribbling -> if (p.posting) AnimState.POST_UP_BACKDOWN else AnimState.DRIBBLE
             has && handler.heldClock < CATCH_TIME || !has && arriving(session, p) -> AnimState.CATCH
+            p.screening && p.grounded -> AnimState.SCREEN_SET
+            p.sealing && p.grounded -> AnimState.BOX_OUT_SEAL
+            p.grounded && p.closeout > (if (state == AnimState.CLOSEOUT_HAND_UP) 0.10f else 0.35f) && guarding(session, p) -> AnimState.CLOSEOUT_HAND_UP
             guarding(session, p) && !(running(p, speed)) -> AnimState.DEFENSE_STANCE
             speed > (if (state == AnimState.SPRINT) 2.9f else 3.3f) -> AnimState.SPRINT
             speed > (if (state == AnimState.JOG || state == AnimState.SPRINT) 0.25f else 0.45f) -> AnimState.JOG
@@ -272,8 +309,10 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
     // ---------------------------------------------------------------- un cuadro
 
     fun update(dt: Float, session: GameSession, player: Player, position: Vector3, ballPos: Vector3) {
-        val cut = first || a.set(position).dst2(b.set(body.transform.`val`[12], position.y, body.transform.`val`[14])) > CUT_RANGE * CUT_RANGE
+        val cut = first || a.set(position).dst2(b.set(body.transform.`val`[12], position.y, body.transform.`val`[14])) > CUT_RANGE * CUT_RANGE ||
+            MathUtils.cos(player.yaw - lastYaw) < CUT_TURN
         first = false
+        lastYaw = player.yaw
         val has = session.hasBall(player)
         if (has) sinceRelease = 0f else sinceRelease += dt
         if (session.passes.receiverOf(player) != null) lowPass = session.passes.low
@@ -283,6 +322,9 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         streaking = !player.grounded && (state == AnimState.DUNK && has || session.blocker === player && session.blockAge < 0.30f)
 
         fade(weights, state.ordinal, if (cut) 1f else dt / FADE)
+        brace = weightOf(AnimState.DEFENSE_STANCE) + weightOf(AnimState.SCREEN_SET) + weightOf(AnimState.POST_UP_BACKDOWN) +
+            weightOf(AnimState.BOX_OUT_SEAL) + weightOf(AnimState.CLOSEOUT_HAND_UP) + 0.6f * weightOf(AnimState.REBOUND_CHIN_PROTECT)
+        flare = weightOf(AnimState.BOX_OUT_SEAL) + weightOf(AnimState.SCREEN_SET) + weightOf(AnimState.REBOUND_CHIN_PROTECT)
         march(dt, player, cut)
         play(dt, session, player, cut)
 
@@ -336,7 +378,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
             val gait = moves.gait(clip) ?: continue
             val beat = when (clip) {
                 // En guardia los pasos son cortos y rápidos, sin despegar apenas los pies.
-                BakedClip.WALK -> MathUtils.clamp(speed / gait.stride, 0.55f, 1.30f + 0.9f * weights[AnimState.DEFENSE_STANCE.ordinal])
+                BakedClip.WALK -> MathUtils.clamp(speed / gait.stride, 0.55f, 1.30f + 0.9f * brace)
                 BakedClip.JOG -> MathUtils.clamp(1.22f + 0.13f * (speed - Player.JOG_SPEED), 1.0f, 1.45f)
                 else -> MathUtils.clamp(1.42f + 0.12f * (speed - Player.MAX_SPEED), 1.3f, 1.6f)
             }
@@ -359,7 +401,8 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
             state == AnimState.CELEBRATE -> if (p === session.celebration.scorer && session.basketMove == Move.DUNK) BakedClip.ROAR else BakedClip.CHEER
             !p.grounded -> BakedClip.JUMP
             speed < (if (top.gait) 0.22f else 0.38f) -> BakedClip.IDLE
-            state == AnimState.DEFENSE_STANCE || speed < (if (top == BakedClip.WALK) 1.65f else 1.40f) -> BakedClip.WALK
+            state == AnimState.DEFENSE_STANCE || state == AnimState.CLOSEOUT_HAND_UP || state == AnimState.POST_UP_BACKDOWN || state == AnimState.BOX_OUT_SEAL ||
+                speed < (if (top == BakedClip.WALK) 1.65f else 1.40f) -> BakedClip.WALK
             speed < (if (top == BakedClip.SPRINT) 3.15f else 3.55f) -> BakedClip.JOG
             else -> BakedClip.SPRINT
         }
@@ -398,6 +441,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         var low = 0f
         var tilt = 0f
         var turn = 0f
+        var side = 0f
         val right = if (p.handSide > 0f) -1f else 1f
         for (s in AnimState.entries) {
             val w = weights[s.ordinal]
@@ -413,9 +457,9 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
                 }
                 AnimState.FINTA_CROSSOVER -> {
                     // Dos tiempos: hombros y cadera hacia el lado falso y, en el quiebre, hacia el real.
-                    val side = if (p.move == Move.JAB) p.jabSide else p.burst.dot(p.right)
+                    val way = if (p.move == Move.JAB) p.jabSide else p.burst.dot(p.right)
                     val u = if (p.move == Move.JAB) 0.2f else MathUtils.clamp((p.feint - Dribble.LOAD) / 0.22f, 0f, 1f)
-                    val k = if (p.move == Move.JAB) 0.32f * side else 0.34f * MathUtils.lerp(side, -side, u * u * (3f - 2f * u))
+                    val k = if (p.move == Move.JAB) 0.32f * way else 0.34f * MathUtils.lerp(way, -way, u * u * (3f - 2f * u))
                     turn += w * if (p.move == Move.HESI) 0f else k
                     low += w * if (p.move == Move.HESI) 0.04f else 0.20f
                     tilt += w * if (p.move == Move.HESI) 0.02f else 0.32f
@@ -434,6 +478,27 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
                     tilt += w * 0.26f
                     turn += w * 0.22f * if (session.steals.armOf(p) > 0f) 1f else -1f
                 }
+                AnimState.SCREEN_SET -> { low += w * 0.13f; tilt += w * 0.02f }
+                AnimState.POST_UP_BACKDOWN -> {
+                    // Se apoya en el defensor: el hombro que empuja, atrás.
+                    low += w * 0.20f
+                    tilt += w * 0.17f
+                    turn += w * 0.26f * right
+                }
+                AnimState.PIVOT_DEAD_DRIBBLE -> { low += w * 0.13f; tilt += w * 0.20f }
+                AnimState.BOX_OUT_SEAL -> { low += w * 0.21f; tilt += w * 0.12f }
+                AnimState.CLOSEOUT_HAND_UP -> { low += w * 0.09f; tilt -= w * 0.02f }
+                AnimState.GATHER_EURO_STEP -> {
+                    // Se vence hacia el paso que está dando: primero al lado falso, luego al bueno.
+                    val u = MathUtils.clamp(p.moveTime / GameSession.TAP_TIME, 0f, 1f)
+                    val way = p.euroSide * if (p.move == Move.LAYUP || u > 0.36f) 1f else -1f
+                    low += w * if (p.grounded) 0.09f else 0f
+                    tilt += w * 0.12f
+                    turn += w * 0.16f * way
+                    side += w * 0.15f * way
+                }
+                AnimState.REBOUND_CHIN_PROTECT -> { low += w * 0.17f; tilt += w * 0.13f }
+                AnimState.CHECK_BALL_TOSS -> { low += w * 0.03f; tilt += w * 0.06f }
                 AnimState.SPRINT -> tilt += w * 0.06f
                 AnimState.IDLE, AnimState.JOG, AnimState.CELEBRATE -> Unit
             }
@@ -450,6 +515,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         drop += (low - drop) * k
         lean += (tilt - lean) * k
         twist += (turn - twist) * k
+        roll += (side - roll) * k
 
         // La mirada sigue al balón, o al aro si lo tiene él.
         a.set(if (session.hasBall(p)) b.set(Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z) else b.set(held)).mul(rootInverse).sub(0f, HEAD_HEIGHT, 0f)
@@ -489,7 +555,9 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
             if (share > 0f) {
                 // El tronco deshace el rumbo de la cadera: el pecho mira siempre al frente del jugador.
                 pose[i].mulLeft(q.setFromAxisRad(Vector3.Y, (0.5f * twist - hips) * share))
-                pose[i].mulLeft(q.setFromAxisRad(Vector3.X, lean * share)).nor()
+                pose[i].mulLeft(q.setFromAxisRad(Vector3.X, lean * share))
+                // Vencerse a la izquierda del jugador, que en el modelo es +X.
+                pose[i].mulLeft(q.setFromAxisRad(Vector3.Z, -roll * share)).nor()
             }
             val look = headShare[i]
             if (look > 0f) {
@@ -514,7 +582,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         goal.z += 0.45f * drop
         val swing = goal.z
         val lateral = goal.x
-        val stance = weights[AnimState.DEFENSE_STANCE.ordinal]
+        val stance = brace
         val wide = max(max(abs(lateral), hipHalf * 0.9f), hipHalf + (0.10f * stance + 0.35f * drop) / scale)
         if (gaitMix > 0f) {
             val x = wide * out + swing * stride * sin(course)
@@ -535,6 +603,14 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
             goal.y += rise
         }
         plant(dt, side, p, cut)
+        val pin = weights[AnimState.PIVOT_DEAD_DRIBBLE.ordinal]
+        if (pin > 0f && p.pivotSide != 0f && (p.pivotSide > 0f) == (side == 1)) {
+            // El pie pivote no se levanta ni se arrastra: gira sobre su sitio.
+            a.set(p.pivotFoot).mul(rootInverse)
+            goal.x += (a.x - goal.x) * pin
+            goal.z += (a.z - goal.z) * pin
+            goal.y += (ankleRest - goal.y) * pin
+        }
         val turn = q2.setFromAxisRad(Vector3.Y, course * 0.35f * gaitMix - hips * 0.5f + out * 0.18f * stance)
         pose[foot].mulLeft(turn).nor()
         // Ni la bola del pie ni el talón pasan del asfalto.
@@ -704,6 +780,52 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
                 dorsal.set(if (side == 0) 0.7f else -0.7f, 0.7f, 0f)
                 pointAt(side, w, 0.24f, 1.22f, 0.50f)
             }
+            AnimState.SCREEN_SET -> for (side in 0..1) {
+                // Antebrazos cruzados contra el pecho, cada puño en el hombro contrario.
+                val out = if (side == 0) 1f else -1f
+                tips.set(-out * 0.80f, 0.55f, 0.10f)
+                dorsal.set(0f, 0.15f, 1f)
+                pointAt(side, w, -0.07f, if (side == 0) 1.20f else 1.29f, if (side == 0) 0.25f else 0.31f)
+            }
+            AnimState.POST_UP_BACKDOWN -> {
+                if (has && !holding) palmDown(main, w, session) else if (holding) beside(main, w)
+                // La libre, abierta, mide al defensor y pide sitio.
+                val out = if (main == 1) 1f else -1f
+                tips.set(out, 0.35f, 0.1f)
+                dorsal.set(0f, 0.5f, 0.85f)
+                pointAt(1 - main, w, 0.60f, 1.10f, 0.02f)
+            }
+            AnimState.PIVOT_DEAD_DRIBBLE, AnimState.GATHER_EURO_STEP, AnimState.REBOUND_CHIN_PROTECT -> if (holding) bothHands(w)
+            AnimState.BOX_OUT_SEAL -> for (side in 0..1) {
+                val out = if (side == 0) 1f else -1f
+                tips.set(-out * 0.25f, 0.85f, 0.45f)
+                dorsal.set(0f, 0.4f, -0.9f)
+                pointAt(side, w, 0.36f, 1.36f, 0.24f)
+            }
+            AnimState.CLOSEOUT_HAND_UP -> {
+                if (s == state && stateClock <= 0f) blockSide = if (ball.x > 0f) 0 else 1
+                for (side in 0..1) if (side == blockSide) {
+                    tips.set(0f, 0.98f, 0.15f)
+                    dorsal.set(0f, 0.15f, -0.98f)
+                    // El brazo sube a la vez que se planta, no de un tirón.
+                    pointAt(side, w, 0.17f, MathUtils.lerp(1.15f, 2.10f, MathUtils.clamp((p.closeout - 0.2f) / 0.7f, 0f, 1f)), 0.24f)
+                } else {
+                    tips.set(0f, 0.55f, 0.80f)
+                    dorsal.set(0f, 0.7f, -0.7f)
+                    pointAt(side, w, 0.40f, 1.12f, 0.30f)
+                }
+            }
+            AnimState.CHECK_BALL_TOSS -> if (holding) bothHands(w) else for (side in 0..1) {
+                if (sinceRelease < PASS_TIME * 0.6f) {
+                    tips.set(0f, 0.15f, 1f)
+                    dorsal.set(if (side == 0) -0.5f else 0.5f, 0.85f, 0f)
+                    pointAt(side, w, 0.11f, 1.26f, 0.54f)
+                } else {
+                    tips.set(0f, 0.75f, 0.65f)
+                    dorsal.set(0f, 0.6f, -0.8f)
+                    pointAt(side, w, 0.14f, 1.24f, 0.46f)
+                }
+            }
             AnimState.CELEBRATE -> Unit
         }
     }
@@ -781,6 +903,8 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         // Codo abajo y atrás; con el brazo en alto, hacia fuera y adelante.
         val up = MathUtils.clamp(dir.y * 1.4f, 0f, 1f)
         hinge.set(out * MathUtils.lerp(0.45f, 0.75f, up), MathUtils.lerp(-0.85f, -0.25f, up), MathUtils.lerp(-0.45f, 0.55f, up))
+        // Codos fuera, a la altura del hombro, para proteger o sellar.
+        if (flare > 0f) hinge.lerp(goalFront.set(out, 0.05f, 0.05f), flare)
         hinge.mulAdd(dir, -hinge.dot(dir)).nor()
         val last = elbows[side]
         if (!cut && !last.isZero) {
@@ -968,6 +1092,9 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
 
         /** Más lejos en un cuadro es un corte de escena. */
         private const val CUT_RANGE = 1f
+
+        /** Coseno de un giro imposible en un cuadro: también es recolocación. */
+        private const val CUT_TURN = 0.2f
         private const val HIP_FOLLOW = 0.45f
         private const val MAX_HIP_TURN = 0.55f
         private const val MAX_SWAY = 0.10f
@@ -984,7 +1111,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         private const val HEEL = -0.055f
         private const val PALM_THICKNESS = 0.022f
         private const val DRIBBLE_REACH = 0.50f
-        private const val WRIST_SPEED = 14f
+        private const val WRIST_SPEED = 12f
         private const val MAX_WRIST = 1.25f
         private const val ELBOW_RATE = 26f
         private const val OPEN = 0.7f

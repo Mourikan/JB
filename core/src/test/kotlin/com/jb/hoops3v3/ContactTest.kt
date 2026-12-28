@@ -58,7 +58,7 @@ class ContactTest(private val failures: MutableList<String>) {
         var hits = 0
         var direct = 0
         var lunge = 0f
-        var hold = 0f
+
         val kinds = IntArray(3)
         for (i in 0 until 20) {
             val session = live(1100 + i)
@@ -100,7 +100,6 @@ class ContactTest(private val failures: MutableList<String>) {
                     hits++
                     kinds[kind]++
                     direct += session.steals.strips
-                    hold = max(hold, session.impactHold)
                     verify(!session.hasBall(victim) && session.contacts.count(Contact.STEAL_JOLT) == 1) { "El robo $i no hace perder el control" }
                 }
             }
@@ -140,12 +139,11 @@ class ContactTest(private val failures: MutableList<String>) {
             stumbles += session.steals.whiffs
             fouls += session.steals.reachIns
         }
-        println("ROBO: $hits/20 conectan con el balón expuesto (cruce ${kinds[0]}/7, duda ${kinds[1]}/7, bote ${kinds[2]}/6; $direct directos a la mano), paso %.2f m, imagen congelada %.0f ms; de espaldas $clean/20 limpios, $stumbles al aire y $fouls faltas".format(lunge, hold * 1000f))
+        println("ROBO: $hits/20 conectan con el balón expuesto (cruce ${kinds[0]}/7, duda ${kinds[1]}/7, bote ${kinds[2]}/6; $direct directos a la mano), paso %.2f m; de espaldas $clean/20 limpios, $stumbles al aire y $fouls faltas".format(lunge))
         verify(hits >= 12) { "Solo $hits/20 robos conectan" }
         verify(clean == 0) { "$clean robos limpios contra la espalda" }
         verify(stumbles + fouls == 20) { "Un intento contra la espalda sale gratis" }
         verify(lunge in 0.44f..0.56f) { "El paso de alcance mide $lunge m" }
-        verify(abs(hold - StealPhysicsSystem.CLEAN_HOLD) < 1e-4f) { "El golpe limpio congela $hold s" }
         intercepts()
     }
 

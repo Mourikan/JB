@@ -20,10 +20,12 @@ class CourtSculptor(private val theme: CourtTheme) {
         return out
     }
 
-    /** Silueta de aro, tablero y soporte para el mapa de sombras. */
+    /** Aro y su placa, aparte: es lo único de la canasta que se mueve ([com.jb.hoops3v3.physics.BreakawayRim]). */
+    fun rim(): FlatGeometry = FlatGeometry().lit(Palette.RIM) { rim(16, 4) }.section()
+
+    /** Silueta de tablero y soporte para el mapa de sombras. */
     fun casters(): FlatGeometry = FlatGeometry().lit(Palette.STEEL) {
         support()
-        rim(12, 3)
         box(0f, (Court.BOARD_MIN_Y + Court.BOARD_MAX_Y) / 2, Court.BOARD_Z, Court.BOARD_HALF_WIDTH * 2f, Court.BOARD_MAX_Y - Court.BOARD_MIN_Y, 0.04f)
     }.section()
 
@@ -34,7 +36,6 @@ class CourtSculptor(private val theme: CourtTheme) {
                 fence(Court.FENCE_BACK_Z)
                 for (x in LAMP_X) lampPost(x)
             }
-            .lit(Palette.RIM) { rim(16, 4) }
             .lit(Palette.IVORY) {
                 boardFrame()
                 beam(0f, WALL_HEIGHT + 0.05f, WALL_Z - 0.12f, WALL_WIDTH + 0.2f, 0.10f, 0.34f)

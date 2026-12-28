@@ -1,14 +1,15 @@
 package com.jb.hoops3v3.ai
 
 import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.PassSystem
+import com.jb.hoops3v3.gameplay.PickAndRollSystem.Stage
 import com.jb.hoops3v3.gameplay.Player
-import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
 import kotlin.math.max
@@ -71,6 +72,9 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
 
         /** Segundos con el balón y cuánto quiere pensárselo esta vez. */
         var ownClock = 0f
+
+        /** Segundos con el bote muerto. */
+        var deadClock = 0f
         var think = 1f
         var stealCooldown = 1f
         var foulCooldown = 6f
@@ -93,6 +97,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
     }
 
     private val players = session.players
+    private val detour = Vector3()
     private val mateSkill = AiSkill()
     private val human = HumanizedAI(session) { next() }
     private val memory = Array(players.size) { Array(MEMORY) { Percept() } }
@@ -365,7 +370,8 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             val dx = gx - d.pos.x
             val dz = gz - d.pos.z
             var c = sqrt(dx * dx + dz * dz)
-            if (d.mark === a) c -= 1.1f
+            // Un cambio de marca en un bloqueo se respeta hasta que se ordenan.
+            if (d.mark === a) c -= if (session.picks.switched > 0f) 5f else 1.1f
             pick[i] = k
             pairUp(i + 1, used or (1 shl k), cost + c)
         }
@@ -383,7 +389,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             return
         }
         b.clutchDecided = false
-        if (session.trap.holds(me)) return
         if (me.move == Move.GATHER || me.move == Move.PUMP_FAKE || me.move == Move.LOB || me.move == Move.PASS) return
         if (me.move == Move.HANDOFF) {
             stop(me)
@@ -400,6 +405,11 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val inFront = (fx * hoopX + fz * hoopZ) / max(gap, 0.01f)
         val guarded = gap < 1.5f && inFront > 0.45f
 
+        if (session.handler.pivoting) {
+            pivot(b, dt, d, gap, fx, fz, seen.airborne)
+            return
+        }
+        b.deadClock = 0f
         if (session.match.mustClear) {
             if (b.passClock <= 0f && gap < 2f && outlet(b)) return
             clearBall(b, gap, seen)
@@ -416,6 +426,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             if (me.speed < 0.9f || late < 1.1f || me.attackingRim()) shoot(b)
             return
         }
+        if (session.picks.carrier === me && useScreen(b, d, gap)) return
         if (offerHandOff(b)) return
         if (b.passClock <= 0f && b.ownClock > 0.5f) {
             b.passClock = PASS_PERIOD
@@ -436,6 +447,87 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             Plan.PULL_UP -> pullUp(b, d, gap)
             Plan.POST -> post(b, d, hoopX, hoopZ)
         }
+    }
+
+    /** Bote muerto: da la espalda al defensor, busca a quién dársela y, si no hay nadie, se la juega. */
+    private fun pivot(b: Brain, dt: Float, d: Float, gap: Float, fx: Float, fz: Float, airborne: Boolean) {
+        val me = b.me
+        b.deadClock += dt
+        val range = d < shotRange(me) + 0.4f && !session.match.mustClear
+        // El amago ha colado: arriba antes de que caiga.
+        if (range && (airborne && gap < 2.2f || gap > 1.7f && b.deadClock > 0.25f || b.deadClock > 1.0f && chance(0.05f))) {
+            stop(me)
+            shoot(b)
+            return
+        }
+        go(me, -fx, -fz)
+        if (b.deadClock < 0.35f) return
+        if (b.passClock <= 0f) {
+            b.passClock = PASS_PERIOD
+            val patience = MathUtils.clamp(b.deadClock / DEAD_LIMIT, 0f, 1f)
+            var best: Player? = null
+            var bestValue = 0f
+            for (m in players) {
+                if (m === me || m.team != me.team || !m.active) continue
+                val lane = session.passes.laneClearance(me, m)
+                val open = min(session.openness(m), 3f)
+                if (lane < 0.75f - 0.6f * patience || open < 1.2f - patience) continue
+                val value = lane + open
+                if (value > bestValue) {
+                    bestValue = value
+                    best = m
+                }
+            }
+            val target = best
+            if (target != null && session.passTo(me, target)) return
+        }
+        if (b.deadClock > DEAD_LIMIT || session.match.shotClock < 1.2f) {
+            if (!session.match.mustClear && d < 9f) {
+                stop(me)
+                shoot(b)
+            } else session.passes.targetFor(me)?.let { session.passTo(me, it) }
+        }
+    }
+
+    /** Con la pantalla en camino espera botando; plantada, sale rozando el hombro del bloqueador. */
+    private fun useScreen(b: Brain, d: Float, gap: Float): Boolean {
+        val me = b.me
+        val picks = session.picks
+        val s = picks.screener ?: return false
+        when (picks.stage) {
+            Stage.COMING -> {
+                stop(me)
+                me.input.body = gap < 0.9f && me.hasDribbled
+                choose(b, Plan.READ)
+                return true
+            }
+            Stage.SET -> {
+                // El defensor se fue por detrás: tiro abierto.
+                if (gap > 1.9f && d < shotRange(me) && chance(0.03f)) {
+                    stop(me)
+                    shoot(b)
+                    return true
+                }
+                val away = me.distanceTo(s)
+                val x = s.pos.x + picks.lane.x * SCREEN_EXIT - me.pos.x
+                val z = s.pos.z + picks.lane.z * SCREEN_EXIT - me.pos.z
+                // Por delante del bloqueador, nunca a través de él.
+                val out = if (away < 1.1f) 0.55f else 0f
+                go(me, x + (me.pos.x - s.pos.x) / max(away, 0.1f) * out, z + (me.pos.z - s.pos.z) / max(away, 0.1f) * out)
+                choose(b, Plan.READ)
+                return true
+            }
+            Stage.ROLL, Stage.POP -> if (picks.clock < Court.DT * 1.5f) {
+                // Ya ha salvado a su par: ataca por el lado de la pantalla.
+                val hx = Court.HOOP_X - me.pos.x
+                val hz = Court.HOOP_Z - me.pos.z
+                choose(b, Plan.DRIVE)
+                b.driveSide = if (picks.lane.x * -hz + picks.lane.z * hx >= 0f) 1f else -1f
+                b.ownClock = max(b.ownClock, 0.6f)
+            }
+            Stage.IDLE -> Unit
+        }
+        return false
     }
 
     /** Un compañero viene a recoger en mano: se la ofrece en cuanto entra en distancia. */
@@ -474,8 +566,10 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             val lane = session.passes.laneClearance(me, m)
             // Agobiado, a veces arriesga un pase que un defensor atento puede cortar.
             val safe = if (gap < 1.2f && chance(0.15f)) 0.32f else 0.7f
-            if (distance < PassSystem.HAND_OFF_RANGE || lane < safe || open < 1f) continue
+            val rolling = m === session.picks.screener && session.picks.stage == Stage.ROLL
+            if (distance < PassSystem.HAND_OFF_RANGE || lane < (if (rolling) 0.45f else safe) || open < 1f) continue
             var value = open * 0.55f + min(lane, 1.4f) * 0.35f - max(0f, distance - 8f) * 0.2f
+            if (m === session.picks.screener && session.picks.stage >= Stage.ROLL) value += if (rolling && m.hoopDistance < 4.5f) 1.7f else 0.9f
             if (brains[m.index].role == Role.CUT) value += if (m.hoopDistance < 4f) 1.5f else 0.5f
             if (value > bestValue) {
                 bestValue = value
@@ -548,8 +642,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             stop(me)
             return
         }
-        // Tras la finta con el bote gastado protege el balón y lee al defensor antes de arrancar.
-        if (session.handler.pivoting && b.planClock < PIVOT_HOLD) return
         val range = d < shotRange(me)
         // Debajo del aro y solo no hay nada que pensar.
         if (d < HumanizedAI.INSIDE && gap > 1.5f && b.ownClock > 0.25f) {
@@ -598,6 +690,16 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         }
         if (d < 2.7f && me.attackingRim() && (d < 2.1f || !guarded)) {
             if (guarded && gap < 1.1f && me.speed < 1.15f && chance(b.type.pumpFake)) pumpFake(b) else shoot(b)
+            return
+        }
+        if (d < 3.3f && me.balanced && me.grounded && session.post.euroSide(me) != 0f && chance(EURO_CHANCE)) {
+            // Ayuda plantada delante: se la salta en dos pasos.
+            shoot(b)
+            return
+        }
+        if (d < 3.5f && d > 1.3f && guarded && gap < 1.2f && me.speed < 2.1f && chance(b.type.post * POST_CHANCE)) {
+            // Frenado contra el cuerpo cerca del aro: se gira y lo mete para dentro.
+            choose(b, Plan.POST)
             return
         }
         if (d < 1.7f) {
@@ -666,9 +768,21 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val me = b.me
         me.input.body = true
         go(me, hoopX, hoopZ)
-        if (b.planClock > b.planLimit + 0.9f || d < 1.6f) {
+        if (b.planClock <= b.planLimit + 0.9f && d >= 1.6f) return
+        if (!me.posting) {
             me.input.body = false
             if (chance(0.25f)) pumpFake(b) else choose(b, Plan.PULL_UP)
+            return
+        }
+        // Las cuatro salidas del poste: gancho, fadeaway, drop step o amago.
+        val roll = next()
+        when {
+            roll < 0.30f && me.feintCooldown <= 0f -> session.pressSecondary(me)
+            roll < 0.42f -> pumpFake(b)
+            else -> {
+                shoot(b)
+                b.fade = b.pressing && roll > 0.72f
+            }
         }
     }
 
@@ -691,35 +805,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         // Con el defensor encima, el especialista se deja caer hacia atrás.
         b.fade = !fakeShot && b.me.hoopDistance > 2.4f && foe.distanceTo(b.me) < 1.7f && chance(0.15f + b.type.stepBack)
         b.touch = human.gauss()
-    }
-
-    /** Segundos de juego hasta que [p] suelte el tiro que está armando. */
-    fun untilRelease(p: Player): Float {
-        val b = brains[p.index]
-        val at = if (p.holdTime >= 0f) p.holdTime else p.clockAt(if (b.pressing) human.fill(p, b.skill, b.touch) else ShotSolver.SWEET)
-        return max(at - p.pressClock, 0f)
-    }
-
-    fun reboundTiming(p: Player, distance: Float) = human.reboundTiming(p, brains[p.index].skill, distance)
-
-    /** Su defensor ha picado: al aro sin pensárselo, por el lado que ha dejado libre. */
-    internal fun breakFree(p: Player) {
-        val b = brains[p.index]
-        val foe = session.foeOf(p)
-        val hx = Court.HOOP_X - p.pos.x
-        val hz = Court.HOOP_Z - p.pos.z
-        b.driveSide = if ((foe.pos.x - p.pos.x) * -hz + (foe.pos.z - p.pos.z) * hx > 0f) -1f else 1f
-        choose(b, Plan.DRIVE)
-        b.ownClock = b.think
-        b.passClock = BREAK_TIME
-    }
-
-    /** Le han leído la finta: se frena y vuelve a mirar. */
-    internal fun stall(p: Player) {
-        val b = brains[p.index]
-        choose(b, Plan.READ)
-        b.ownClock = 0f
-        b.think = STALL_TIME
     }
 
     /** Orden directa de tirar ya; el pulso sigue siendo el suyo. */
@@ -772,6 +857,10 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             go(me, ball.x - me.pos.x, ball.z - me.pos.z)
             return
         }
+        if (session.picks.screener === me) {
+            screen(b, owner)
+            return
+        }
         val gap = me.distanceTo(owner)
         when (b.role) {
             Role.SPACE -> {
@@ -812,6 +901,31 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         }
     }
 
+    /** Sube a bloquear, aguanta plantado y continúa. */
+    private fun screen(b: Brain, owner: Player) {
+        val me = b.me
+        val picks = session.picks
+        b.role = Role.SPACE
+        b.cutCooldown = max(b.cutCooldown, 2f)
+        when (picks.stage) {
+            Stage.COMING -> steer(b, picks.spot.x, picks.spot.z, picks.guard?.vel?.x ?: 0f, picks.guard?.vel?.z ?: 0f, null)
+            Stage.SET -> {
+                stop(me)
+                // De frente a quien se va a estrellar.
+                me.face.set(-picks.lane.x, 0f, -picks.lane.z)
+            }
+            Stage.ROLL -> {
+                me.offBall = OffBall.ROLL
+                steer(b, picks.spot.x, picks.spot.z, 0f, 0f, null)
+            }
+            Stage.POP -> {
+                steer(b, picks.spot.x, picks.spot.z, 0f, 0f, null)
+                call(me, owner)
+            }
+            Stage.IDLE -> Unit
+        }
+    }
+
     /** En su puesto y solo, pide el balón; tapado, amaga y sale; lejos de él, recoloca sin perder de vista la jugada. */
     private fun stance(b: Brain, owner: Player, dt: Float) {
         val me = b.me
@@ -838,7 +952,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         b.roleClock = 0f
     }
 
-    private fun mateBusy(me: Player) =
+    private fun mateBusy(me: Player) = session.picks.stage != Stage.IDLE ||
         players.any { it !== me && it.team == me.team && it.active && brains[it.index].role != Role.SPACE && it !== session.controlled }
 
     /** Corte por la espalda cuando su defensor mira al balón o se ha despegado. */
@@ -927,6 +1041,11 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         me.input.body = seen.shielding && gap < 1.4f
         // Delante del balón se desliza en guardia; superado o lejos, corre a recuperar.
         val ahead = -(seen.x - me.pos.x) * hx - (seen.z - me.pos.z) * hz > 0.25f * gap * foeHoop
+        if (session.picks.route(me, detour)) {
+            // Salvando la pantalla: por detrás o por delante, pero sin perder al portador.
+            steer(b, detour.x, detour.z, owner.vel.x * 0.4f, owner.vel.z * 0.4f, null)
+            return
+        }
         if (lured(b, owner, dt)) return
         steer(b, tx, tz, seen.vx, seen.vz, null, if (ahead && gap < (if (deny) 1.2f else 2.2f) && me.beaten <= 0f) Player.STANCE_SPEED else Player.MAX_SPEED)
     }
@@ -1050,8 +1169,6 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
             }
             return
         }
-        // El salto y la carrera del rebote disputado los lleva el propio duelo.
-        if (session.rebound.contests(me)) return
         val lob = session.aerial.lob
         if (lob != null) {
             val thrower = players[lob.throwerId]
@@ -1250,8 +1367,15 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val PASS_PERIOD = 0.22f
         private const val CUT_TIME = 1.9f
 
-        /** Desde que empieza la finta hasta que decide con el balón protegido. */
-        private const val PIVOT_HOLD = 1.0f
+        /** Lo más que aguanta con el bote muerto antes de soltarla como sea. */
+        private const val DEAD_LIMIT = 2.2f
+
+        /** Por paso de simulación, con el camino cortado y el aro a tiro. */
+        private const val EURO_CHANCE = 0.012f
+        private const val POST_CHANCE = 0.5f
+
+        /** Hasta dónde rodea al bloqueador. */
+        private const val SCREEN_EXIT = 1.0f
 
         /** Amago antes de cortar. */
         private const val FAKE_TIME = 0.26f
@@ -1266,7 +1390,5 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         private const val CUE_SHARE = 0.45f
         private const val CUE_FRESH = 0.30f
         private const val LURE_TIME = 0.24f
-        private const val BREAK_TIME = 0.9f
-        private const val STALL_TIME = 0.9f
     }
 }

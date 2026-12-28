@@ -24,7 +24,7 @@ import kotlin.concurrent.thread
  * personajes se pintan en segundo plano antes de montarse.
  */
 class WorldRenderer : Disposable {
-    val rig = CameraRig()
+    val view = RealisticBasketballCamera()
     private val light = ToonLight()
     private val sky = SkyRenderer()
     private val textures = ProceduralTextures()
@@ -83,7 +83,6 @@ class WorldRenderer : Disposable {
     private val ballPos = Vector3()
     private val drawnBall = Vector3()
     private val handPos = Vector3()
-    private var shakesSeen = 0
     private var lastSession: GameSession? = null
 
     /** Verdadero mientras falta la cancha pedida o alguno de los jugadores de [session]. */
@@ -176,10 +175,10 @@ class WorldRenderer : Disposable {
         fog.color.set(theme.horizon).lerp(theme.middle, 0.35f)
     }
 
-    fun resize(width: Int, height: Int) = rig.resize(width, height)
+    fun resize(width: Int, height: Int) = view.resize(width, height)
 
-    /** [bodyTime]: tiempo que avanzan los cuerpos, cero durante un impacto. [orbiting]: cámara de menú en lugar de la de juego. */
-    fun render(dt: Float, bodyTime: Float, session: GameSession, orbiting: Boolean, director: ClutchTimeDirector) {
+    /** Todo avanza el mismo [dt] que la simulación. [orbiting]: cámara de menú en lugar de la de juego. */
+    fun render(dt: Float, session: GameSession, orbiting: Boolean) {
         install(session)
         val scene = court
         if (scene == null || loading(session)) {
@@ -189,27 +188,22 @@ class WorldRenderer : Disposable {
         }
         if (session !== lastSession) {
             lastSession = session
-            shakesSeen = session.feedback.shakes
-            rig.cut()
+            view.cut()
         }
         val body = session.world.ball
         for (p in session.players) positions[p.index].set(p.prevPos).lerp(p.pos, session.alpha)
         ballPos.set(body.prevPos).lerp(body.pos, session.alpha)
-        watcher.update(bodyTime, session)
+        watcher.update(dt, session)
         for (i in 0 until watcher.cues.size) {
             val cue = watcher.cues[i]
             vfx.react(cue, scene.theme)
             scene.crowd.react(cue)
         }
         scene.crowd.update(dt)
-        vfx.update(dt * director.timeScale, session, ballPos)
+        vfx.update(dt, session, ballPos)
 
-        if (session.feedback.shakes != shakesSeen) {
-            shakesSeen = session.feedback.shakes
-            if (!orbiting) rig.shake.trigger(session.feedback.shakePower)
-        }
-        if (orbiting) rig.orbit(dt, ballPos) else rig.update(dt, session, positions, ballPos, director)
-        for (p in session.players) if (p.active) figure(p.index).update(bodyTime, session, p, positions[p.index], ballPos)
+        if (orbiting) view.orbit(dt, ballPos) else view.update(dt, session, positions, ballPos)
+        for (p in session.players) if (p.active) figure(p.index).update(dt, session, p, positions[p.index], ballPos)
         drawnBall.set(ballPos)
         var hand: Vector3? = null
         for (p in session.players) if (p.active) {
@@ -218,29 +212,31 @@ class WorldRenderer : Disposable {
             drawnBall.add(animator.ballOffset)
             if (animator.streaking) hand = animator.joint3d(Bone.R_HAND, handPos)
         }
-        if (bodyTime > 0f) vfx.swing(hand)
+        if (dt > 0f) vfx.swing(hand)
         ball.transform.set(drawnBall, body.orientation)
 
+        scene.flex(body.let { session.world.rim })
         characters.begin()
-        for (p in session.players) if (p.active && (orbiting || !rig.blocked(session, p, director))) characters.add(figure(p.index))
-        characters.shadows(rig.camera, casters)
+        for (p in session.players) if (p.active) characters.add(figure(p.index))
+        characters.shadows(view.camera, casters)
 
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT or GL20.GL_DEPTH_BUFFER_BIT)
-        sky.render(dt, rig.camera, scene.theme)
+        sky.render(dt, view.camera, scene.theme)
 
-        batch.begin(rig.camera)
+        batch.begin(view.camera)
+        scene.flex(session.world.rim)
         scene.renderOpaque(batch, environment)
         batch.render(ball, environment)
         batch.end()
         characters.colors()
 
-        glaze.begin(rig.camera, depth = true)
-        overlay.render(rig.camera, session, scene.theme, positions, drawnBall)
-        vfx.render(rig.camera, scene.theme, drawnBall)
+        glaze.begin(view.camera, depth = true)
+        overlay.render(view.camera, session, scene.theme, positions, drawnBall)
+        vfx.render(view.camera, scene.theme, drawnBall)
         glaze.end()
 
         // El vidrio va al final para que red y balón se vean a través de él.
-        batch.begin(rig.camera)
+        batch.begin(view.camera)
         scene.renderGlass(batch, environment)
         batch.end()
     }

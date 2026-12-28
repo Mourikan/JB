@@ -16,7 +16,6 @@ import com.badlogic.gdx.graphics.glutils.GLFrameBuffer
 import com.badlogic.gdx.graphics.glutils.ShaderProgram
 import com.badlogic.gdx.graphics.profiling.GLProfiler
 import com.badlogic.gdx.math.Vector2
-import com.jb.hoops3v3.gameplay.ClutchKind
 import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
@@ -41,6 +40,11 @@ object PhoneTest {
     private const val DENSITY = 2.625f
     private const val CUTOUT = 90
     private const val MAX_DRAWS = 60
+        /** Lo que ya no existe: ni cámara lenta ni ventanas de reacción. */
+        val PURGED = listOf(
+            "render.ClutchTimeDirector", "gameplay.DuelResolver", "gameplay.ReboundDuelSystem", "gameplay.StealTrapSystem",
+            "gameplay.ClutchWindow", "ui.DuelRingRenderer", "render.HitStop", "render.CameraShake"
+        )
     private const val MAX_TRIANGLES = 90_000
 
     /** Tramos pedidos por argumento: partidos, reglas, defensa, menus, gestos, 3v3, balon, gltf, animador, abuso, contacto. Vacío = todos. */
@@ -211,19 +215,14 @@ object PhoneTest {
         until("arranque", 20_000) { Thread.sleep(2); profiler.drawCalls > 8 }
         mark("arranque")
         if (wants("menus")) menus()
-        if (wants("gestos") || wants("3v3") || wants("duelos")) simulateTouchClock()
+        if (wants("gestos") || wants("3v3")) simulateTouchClock()
         if (wants("gestos")) {
             swipes()
             mark("deslizamientos")
         }
         if (wants("3v3")) {
             streetMatch()
-            mark("3v3 de 600 cuadros")
-        }
-
-        if (wants("duelos")) {
-            clutchDuels()
-            mark("duelos y 700 cuadros")
+            mark("3v3 de 800 cuadros")
         }
 
         val error = Gdx.gl.glGetError()
@@ -286,6 +285,16 @@ object PhoneTest {
     private fun attack(session: GameSession, me: Player, x: Float, z: Float) {
         me.place(x, z)
         session.handler.give(me)
+    }
+
+    /** Posesión limpia de [p]: el balón ya ha salido del arco. */
+    private fun clean(session: GameSession, p: Player, advance: () -> Unit) {
+        p.place(0f, 9.6f)
+        session.match.onSecured(p)
+        if (!session.match.mustClear) return
+        session.handler.give(p)
+        advance()
+        session.dropBall(p)
     }
 
     /** Doscientos cuadros con todos los botones, una falta dura, minimizar y volver. */
@@ -371,185 +380,6 @@ object PhoneTest {
     private fun tick(step: String) {
         frame(step)
         simulated += 16_666_667L
-    }
-
-    /** Duelos con los dedos: anillo, botones, mitad derecha, pausa, salida y falta en plena lenta; después, 700 cuadros de 3v3. */
-    private fun clutchDuels() {
-        game.onQuickMatch(21)
-        val pad = game.controls
-        val director = game.director
-        val ways = arrayOf("anillo", "SALTO", "mitad derecha")
-        val asked = IntArray(ways.size)
-        val answered = IntArray(ways.size)
-        for (way in ways.indices) for (attempt in 0 until 6) {
-            if (asked[way] == 3) break
-            if (!openBlock()) continue
-            asked[way]++
-            val session = game.session
-            val opened = session.clutch.opened[ClutchKind.BLOCK.ordinal]
-            while (session.clutch.shown < 0.30f && session.clutch.open) tick("duelo")
-            check(director.timeScale < 0.30f && director.closeUp > 0.95f) { "Duelo sin lenta: ${director.timeScale}, ${director.closeUp}" }
-            check(pad.ringRadius > 0f) { "El anillo no se dibuja" }
-            while (session.clutch.shown < 0.40f && session.clutch.open) tick("duelo")
-            val at = when (way) {
-                0 -> Vector2(pad.ringCenter)
-                1 -> Vector2(pad.actionCenter)
-                else -> Vector2(WIDTH * 720f / HEIGHT * 0.62f, 300f)
-            }
-            down(at, 1)
-            if (!session.clutch.open && session.controlled!!.move == Move.BLOCK) answered[way]++
-            tick("duelo")
-            up(at, 1)
-            repeat(20) { tick("duelo") }
-            check(opened == session.clutch.opened[ClutchKind.BLOCK.ordinal]) { "Dos lentas seguidas" }
-            check(director.timeScale == 1f) { "La lenta no se va tras el toque: ${director.timeScale}" }
-        }
-        println("Duelos táctiles: ${ways.indices.joinToString { "${ways[it]} ${answered[it]}/${asked[it]}" }}")
-        for (w in ways.indices) if (asked[w] < 2 || answered[w] < asked[w]) failures.add("${ways[w]} no responde al duelo: ${answered[w]}/${asked[w]}")
-
-        // Cortes en plena lenta: nada puede quedarse a medias.
-        fun normal(what: String) {
-            check(game.session.timeScale == 1f && director.timeScale == 1f && director.closeUp == 0f && !game.session.clutch.open) {
-                "$what deja la lenta puesta: ${game.session.timeScale}, zoom ${director.closeUp}"
-            }
-        }
-        val cuts = ArrayList<String>()
-        for (cut in listOf("pausa", "salir", "falta", "canasta", "final")) {
-            var ready = false
-            repeat(4) { if (!ready) ready = openBlock() }
-            check(ready) { "No se abre el duelo para cortar con $cut" }
-            repeat(12) { tick(cut) }
-            check(director.timeScale < 0.5f) { "$cut: aún no iba lento" }
-            when (cut) {
-                "pausa" -> {
-                    hide()
-                    normal(cut)
-                }
-                "salir" -> {
-                    game.onQuit()
-                    normal(cut)
-                    game.onQuickMatch(21)
-                    tick(cut)
-                    normal(cut)
-                }
-                "falta" -> {
-                    val s = game.session
-                    s.fouls.call(s.players[0], s.players[GameSession.TEAM])
-                    // El rival puede tener ventaja: se corta la jugada igualmente.
-                    s.stopPlay(1)
-                    repeat(40) { tick(cut) }
-                    normal(cut)
-                }
-                "canasta" -> {
-                    val s = game.session
-                    s.handler.owner?.let { s.dropBall(it) }
-                    s.world.ball.pos.set(0f, 3.4f, Court.HOOP_Z)
-                    s.world.ball.vel.set(0f, -1f, 0f)
-                    repeat(70) { tick(cut) }
-                    normal(cut)
-                }
-                else -> {
-                    game.session.match.finish(0)
-                    repeat(40) { tick(cut) }
-                    normal(cut)
-                    until("resultado") { game.menu.page == MenuScreen.Page.RESULT }
-                    normal(cut)
-                    game.onRematch()
-                }
-            }
-            cuts += cut
-        }
-        println("Cortes en plena lenta: ${cuts.joinToString()}; todos vuelven a 1.0")
-        stability()
-    }
-
-    /** Un rival tira con el usuario delante; verdadero si se abre el duelo. */
-    private fun openBlock(): Boolean {
-        val me = duel(1.0f)
-        val session = game.session
-        val rival = session.players[GameSession.TEAM]
-        var left = 170
-        // Fuera de la pausa entre lentas y con los dos quietos.
-        while ((session.clutch.cooldown > 0f || left > 150) && left-- > 0) {
-            rival.place(0.8f, 5f)
-            // Lejos mientras tanto: cerca saltarían avisos de robo, que también gastan la pausa.
-            me.place(0.6f, 2.4f)
-            session.handler.give(rival)
-            tick("duelo")
-        }
-        me.place(0.7f, 4f)
-        session.takeControl(me)
-        session.ai.shootNow(rival)
-        left = 90
-        while (!session.clutch.isOpen(ClutchKind.BLOCK) && left-- > 0) tick("duelo")
-        return session.clutch.isOpen(ClutchKind.BLOCK)
-    }
-
-    /** 700 cuadros de 3v3 con duelos de todas clases, saques, la regla del 21, pausa y vuelta. */
-    private fun stability() {
-        game.onQuickMatch(21)
-        live("estabilidad")
-        val session = game.session
-        val director = game.director
-        val pad = game.controls
-        var slowest = 1f
-        var slow = 0
-        var bust = false
-        var forced = false
-        var last = -1
-        val before = director.sequences
-        for (n in 0 until 700) {
-            serve()
-            if (n == 60 || n == 420) {
-                // Un tiro rival en la cara del usuario.
-                session.handler.owner?.let { session.dropBall(it) }
-                session.passes.reset()
-                val rival = session.players[GameSession.TEAM]
-                val me = session.players[0]
-                if (session.match.phase == Phase.LIVE_PLAY) {
-                    rival.place(0f, 9f)
-                    session.match.onSecured(rival)
-                    attack(session, rival, 0.8f, 5f)
-                    me.place(0.7f, 4f)
-                    session.takeControl(me)
-                    session.ai.shootNow(rival)
-                }
-            }
-            if (n >= 240 && !forced && session.match.phase == Phase.LIVE_PLAY && !session.inbounding) {
-                forced = true
-                // Canasta de dos con 20 puntos: vuelve a 15.
-                val me = session.players[0]
-                session.handler.owner?.let { session.dropBall(it) }
-                session.passes.reset()
-                me.place(0f, 9f)
-                session.match.onSecured(me)
-                session.match.score[0] = 20
-                GameSession::class.java.getDeclaredField("shotValue").also { it.isAccessible = true }.setInt(session, 2)
-                session.world.ball.pos.set(0f, 3.4f, Court.HOOP_Z)
-                session.world.ball.vel.set(0f, -1f, 0f)
-            }
-            if (session.match.score[0] == 15) bust = true
-            if (n == 500) hide()
-            if (session.clutch.open && session.clutch.shown > 0.36f && last != session.clutch.opened.sum()) {
-                last = session.clutch.opened.sum()
-                down(pad.ringCenter, 1)
-                up(pad.ringCenter, 1)
-            }
-            tick("estabilidad")
-            slowest = minOf(slowest, director.timeScale)
-            if (director.timeScale < 1f) slow++
-            check(director.clutchTimer <= 0.75f) { "Lenta de ${director.clutchTimer} s" }
-        }
-        var left = 60
-        while (director.timeScale != 1f && left-- > 0) tick("estabilidad")
-        println(
-            "700 cuadros de 3v3: ${director.sequences - before} lentas, $slow cuadros a menos de 1.0, mínimo %.2f, seguro ${director.rescues} veces, 20+2 -> 15 ${if (bust) "sí" else "no"}, final %.1f"
-                .format(slowest, director.timeScale)
-        )
-        if (director.timeScale != 1f || game.session.timeScale != 1f) failures.add("timeScale acaba en ${director.timeScale}")
-        if (director.sequences == before) failures.add("Los 700 cuadros no tuvieron ninguna lenta")
-        if (director.rescues > 0) failures.add("El seguro de la lenta tuvo que saltar ${director.rescues} veces")
-        if (!bust) failures.add("20+2 no vuelve a 15 en los 700 cuadros")
     }
 
     /** El usuario marca a un rival con balón y nadie más estorba. */
@@ -704,7 +534,7 @@ object PhoneTest {
         frames(3, "menú")
     }
 
-    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 400 defendiendo, con pausas de Android, cada uno auditado. */
+    /** 3v3 en vivo a base de toques: 200 cuadros atacando y 600 defendiendo, con pausas de Android, cada uno auditado. */
     private fun streetMatch() {
         game.onCareerMatch(2)
         live("3v3")
@@ -721,8 +551,17 @@ object PhoneTest {
         var loose = 0
         val was = Array(session.players.size) { Move.NONE }
 
+        var frames = 0
+        var scale = 0f
+        for (gone in PURGED) check(runCatching { Class.forName("com.jb.hoops3v3.$gone") }.isFailure) { "$gone sigue en el juego" }
+
         fun advance(step: String) {
+            val before = (session.world.steps.sum() + session.alpha.toDouble()) * Court.DT
             frame(step)
+            // Cada cuadro de pantalla es exactamente un cuadro de partido.
+            val passed = (session.world.steps.sum() + session.alpha.toDouble()) * Court.DT - before
+            scale = maxOf(scale, kotlin.math.abs(passed * 60.0 - 1.0).toFloat())
+            frames++
             simulated += 16_666_667L
             audit.after(1f / 60f)
             if (session.match.phase == Phase.LIVE_PLAY) live++
@@ -777,7 +616,7 @@ object PhoneTest {
         down(pad.anchorCenter, 1)
         var hidden = 0
         // Sigue hasta ver al menos un pase rival: es el cambio defensivo sin espera.
-        while (live < defending + 400 || rivalPasses == 0 && live < defending + 1100) {
+        while (live < defending + 600 || rivalPasses == 0 && live < defending + 1200) {
             drag(pad.stickHome, 0, if (beat / 45 % 2 == 0) 60f else -60f, if (beat / 30 % 2 == 0) 50f else -30f)
             serve()
             // Medio partido marcando y medio suelto, con algún salto.
@@ -809,6 +648,8 @@ object PhoneTest {
 
         println("Pausas con pérdida de contexto: $hidden, faltas pitadas ${session.players.sumOf { it.fouls }}")
         println(plays)
+        println("Tiempo real en pantalla: $frames cuadros de 3v3, escala 1.0000 con desvío máximo %.5f, 0 anillos ni avisos de reacción".format(scale))
+        if (frames < 800 || scale > 0.002f) failures.add("$frames cuadros con la escala de tiempo a $scale de 1")
         if (broken > 0) failures.add("$broken cuerpos con matrices rotas en el 3v3")
         println("Saques táctiles tras canasta: $served/4, control siempre en el receptor")
         println(
@@ -890,8 +731,8 @@ object PhoneTest {
             val me = session.players[0]
             session.takeControl(me)
             if (kind == 4) {
+                clean(session, me) { advance(step) }
                 attack(session, me, 0f, 4.2f)
-                session.match.onSecured(me)
                 down(pad.actionCenter, 1)
                 var left = 60
                 while ((me.grounded || me.airTime < 0.14f) && left-- > 0) advance(step)
@@ -902,8 +743,8 @@ object PhoneTest {
                 up(pad.actionCenter, 1)
                 repeat(40) { advance(step) }
             } else if (kind < 2) {
+                clean(session, me) { advance(step) }
                 attack(session, me, 0.3f, if (kind == 0) 9f else 7f)
-                session.match.onSecured(me)
                 session.handler.enterHand()
                 down(pad.stickHome, 0, 0f, 90f)
                 repeat(16) { advance(step) }
@@ -925,8 +766,7 @@ object PhoneTest {
                 }
                 up(pad.stickHome, 0)
             } else {
-                rival.place(0f, 9f)
-                session.match.onSecured(rival)
+                clean(session, rival) { advance(step) }
                 attack(session, rival, 0f, 5f)
                 me.place(0f, if (kind == 2) 4.1f else 3.95f)
                 rival.yaw = Math.PI.toFloat()

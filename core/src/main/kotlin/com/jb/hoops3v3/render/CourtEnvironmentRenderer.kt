@@ -21,6 +21,7 @@ import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
 import com.badlogic.gdx.utils.FloatArray as GdxFloatArray
+import com.jb.hoops3v3.physics.BreakawayRim
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
 import kotlin.math.sin
@@ -29,6 +30,7 @@ import kotlin.math.sin
 class CourtScenery(val theme: CourtTheme) {
     val solid = CourtSculptor(theme).sculpt()
     val casters = CourtSculptor(theme).casters()
+    val rim = CourtSculptor(theme).rim()
     val crowd = CrowdPaint(theme)
 }
 
@@ -46,6 +48,10 @@ class CourtEnvironmentRenderer(val theme: CourtTheme, textures: ProceduralTextur
         scenery.casters.vertices, scenery.casters.sections, Material(ColorAttribute.createDiffuse(Color.WHITE)),
         VertexAttribute.Position(), VertexAttribute.Normal(), VertexAttribute.ColorPacked()
     ).apply { show(1) }
+    private val rim = SectionMesh(
+        scenery.rim.vertices, scenery.rim.sections, Material(ColorAttribute.createDiffuse(Color.WHITE)),
+        VertexAttribute.Position(), VertexAttribute.Normal(), VertexAttribute.ColorPacked()
+    ).apply { show(1) }
     private val wires = buildWires()
     private val floorModel = buildFloor()
     private val muralModel = buildMural()
@@ -61,6 +67,12 @@ class CourtEnvironmentRenderer(val theme: CourtTheme, textures: ProceduralTextur
         muralTexture.replace(paint.mural)
     }
 
+    /** Dobla el aro por su bisagra lo que diga la física. */
+    fun flex(state: BreakawayRim) {
+        rim.transform.setToTranslation(0f, Court.HOOP_Y, BreakawayRim.HINGE_Z)
+            .rotateRad(Vector3.X, state.angle).translate(0f, -Court.HOOP_Y, -BreakawayRim.HINGE_Z)
+    }
+
     /** Las caras de la jaula que quedan entre la cámara y la cancha no se dibujan. */
     fun renderOpaque(batch: ModelBatch, environment: Environment) {
         val eye = batch.camera.position
@@ -73,6 +85,7 @@ class CourtEnvironmentRenderer(val theme: CourtTheme, textures: ProceduralTextur
         crowd.showRight = right
         crowd.showLeft = left
         batch.render(solid, environment)
+        batch.render(rim, environment)
         batch.render(floor, environment)
         batch.render(mural, environment)
         batch.render(crowd, environment)
@@ -80,13 +93,17 @@ class CourtEnvironmentRenderer(val theme: CourtTheme, textures: ProceduralTextur
     }
 
     /** Aro, tablero y soporte para el mapa de sombras. */
-    fun renderCasters(batch: ModelBatch) = batch.render(casters)
+    fun renderCasters(batch: ModelBatch) {
+        batch.render(casters)
+        batch.render(rim)
+    }
 
     fun renderGlass(batch: ModelBatch, environment: Environment) = batch.render(glass, environment)
 
     override fun dispose() {
         solid.dispose()
         casters.dispose()
+        rim.dispose()
         wires.dispose()
         floorModel.dispose()
         muralModel.dispose()

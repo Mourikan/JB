@@ -1,5 +1,6 @@
 package com.jb.hoops3v3.physics
 
+import com.badlogic.gdx.math.Vector3
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -8,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Red de 8 columnas x 4 anillos de partículas Verlet. El anillo 0 está anclado al aro.
+ * Red de 8 columnas x 4 anillos de partículas Verlet. El anillo 0 cuelga del aro y se mueve con él ([BreakawayRim]).
  * Las cuerdas solo trabajan a tracción; la malla diagonal forma los rombos de una red real.
  */
 class NetPhysics {
@@ -25,6 +26,11 @@ class NetPhysics {
 
     private val hoops = IntArray((RINGS - 1) * COLUMNS * 2)
     private val hoopLength = FloatArray(hoops.size / 2)
+
+    /** Los ocho ganchos con el aro en reposo. */
+    private val anchorX = FloatArray(COLUMNS) { Court.HOOP_X + cos(it * 2f * PI.toFloat() / COLUMNS) * RING_RADIUS[0] }
+    private val anchorZ = FloatArray(COLUMNS) { Court.HOOP_Z + sin(it * 2f * PI.toFloat() / COLUMNS) * RING_RADIUS[0] }
+    private val anchor = Vector3()
 
     init {
         for (r in 0 until RINGS) {
@@ -57,6 +63,16 @@ class NetPhysics {
         }
         for (i in cordLength.indices) cordLength[i] = distance(cords[2 * i], cords[2 * i + 1])
         for (i in hoopLength.indices) hoopLength[i] = distance(hoops[2 * i], hoops[2 * i + 1])
+    }
+
+    /** Cuelga el anillo de arriba del aro, esté como esté. */
+    fun hang(rim: BreakawayRim) {
+        for (c in 0 until COLUMNS) {
+            rim.place(anchorX[c], anchorZ[c], anchor)
+            x[c] = anchor.x
+            y[c] = anchor.y
+            z[c] = anchor.z
+        }
     }
 
     fun step(dt: Float, ball: BallBody, ballFree: Boolean) {
