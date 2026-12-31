@@ -598,7 +598,7 @@ class TeamAI3v3(private val session: GameSession, rivalSkill: AiSkill, seed: Int
         val dz = seen.z - me.pos.z
         if (dx * dx + dz * dz > 1.4f * 1.4f) return
         b.clutchDecided = true
-        if (chance(0.15f) && session.pressClutch(me)) b.touch = human.gauss()
+        if (chance(if (me.move == Move.LAYUP) 0.45f else 0.15f) && session.pressClutch(me)) b.touch = human.gauss()
     }
 
     /** Salida del arco: hacia fuera, esquivando al defensor y protegiendo si aprieta. */

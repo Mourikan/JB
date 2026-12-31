@@ -44,7 +44,7 @@ class ToonLowPolyShader(renderable: Renderable, config: Config, private val ligh
             numDirectionalLights = 1
             numPointLights = 0
             numSpotLights = 0
-            numBones = CrowdSculptor.GROUPS * 2
+            numBones = CrowdSculptor.GROUPS * CrowdSculptor.BONES
             numBoneWeights = 2
         }
     ) {
@@ -52,7 +52,7 @@ class ToonLowPolyShader(renderable: Renderable, config: Config, private val ligh
             numDirectionalLights = 1
             numPointLights = 0
             numSpotLights = 0
-            numBones = CrowdSculptor.GROUPS * 2
+            numBones = CrowdSculptor.GROUPS * CrowdSculptor.BONES
             numBoneWeights = 2
         }
 

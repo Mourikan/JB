@@ -91,8 +91,9 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
         veil = MathUtils.clamp(veil + (if (loading) 6f else -3f) * dt, 0f, 1f)
         if (loading) veil = 1f
         if (!loading) advance(dt)
-        world.render(dt, session, orbiting = mode == Mode.MENU)
-        if (!loading && mode != Mode.PAUSED) audio.update(dt, world.cues, if (mode == Mode.PLAY) 1f else 0.30f)
+        // En pausa la imagen se congela entera: ni la grada ni la respiración siguen por detrás del menú.
+        world.render(if (mode == Mode.PAUSED) 0f else dt, session, orbiting = mode == Mode.MENU)
+        if (loading || mode == Mode.PAUSED) audio.hush() else audio.update(dt, world.cues, if (mode == Mode.PLAY) 1f else 0.30f, world.excitement)
 
         ui.begin()
         when (mode) {
@@ -209,6 +210,7 @@ class HoopsGame : ApplicationAdapter(), MenuScreen.Listener {
     override fun pause() {
         controls.releaseAll()
         pauseMatch()
+        audio.hush()
     }
 
     override fun resume() = world.revive()

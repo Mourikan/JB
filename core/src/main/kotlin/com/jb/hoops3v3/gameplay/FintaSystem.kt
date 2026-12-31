@@ -90,6 +90,7 @@ class FintaSystem(private val session: GameSession) {
         val awayX = p.pos.x - Court.HOOP_X
         val awayZ = p.pos.z - Court.HOOP_Z
         val d = max(sqrt(awayX * awayX + awayZ * awayZ), 1e-3f)
+        val chained = p.comboClock < COMBO_TIME
         val style = choose(p, -awayX / d, -awayZ / d)
         if (style == Dribble.STEP_BACK) {
             p.beginBurst(Move.STEP_BACK, awayX, awayZ)
@@ -117,6 +118,7 @@ class FintaSystem(private val session: GameSession) {
             else -> if (abs(drift) > 0.45f) -sign(drift) else if ((p.right.x * lx + p.right.z * lz) * p.handSide > 0f) -1f else 1f
         }
         p.beginDribble(style, lx * side - awayX / d * AHEAD, lz * side - awayZ / d * AHEAD)
+        session.signatures.onFeint(p, style, chained)
         session.handler.cross()
         signal(p, -lx * side, -lz * side)
     }
@@ -152,6 +154,8 @@ class FintaSystem(private val session: GameSession) {
         val last = p.dribble
         return when {
             advance < -0.55f && lateral < 0.8f -> Dribble.STEP_BACK
+            // Encadenando en carrera contra un defensor: el balón sale con una mano y lo arranca la otra.
+            chained && advance > 0.35f && ahead && gap in 0.7f..2.4f && p.speed > 1.2f && last != Dribble.SHAMMGOD -> Dribble.SHAMMGOD
             // Pegado al defensor y con el stick en diagonal, el balón se esconde tras la espalda.
             gap < HIDE_RANGE && ahead && advance > 0.3f && lateral > 0.3f && last != Dribble.BEHIND_THE_BACK -> Dribble.BEHIND_THE_BACK
             advance > 0.45f && ahead && gap in 0.9f..2.6f && p.speed > 1.5f && last != Dribble.SHAMMGOD -> Dribble.SHAMMGOD
@@ -184,7 +188,7 @@ class FintaSystem(private val session: GameSession) {
         adjusts++
         // Quien ya iba lanzado al balón se queda sin él: no puede frenar en el aire.
         for (q in session.players) if (q.team != p.team && q.move == Move.BLOCK && !q.grounded && q.distanceTo(p) < FOOL_RANGE) q.fooled = true
-        session.feedback.show("¡FINTA AÉREA!", session.toneFor(p.team))
+        session.feedback.show(if (p.signature == Signature.LAYUP_JELLY_360) p.signature.label else "¡FINTA AÉREA!", session.toneFor(p.team))
     }
 
     companion object {

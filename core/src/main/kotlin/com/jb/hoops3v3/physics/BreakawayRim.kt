@@ -36,8 +36,8 @@ class BreakawayRim {
         bend(MIN_FLEX + (j - THRESHOLD) * FLEX_PER_IMPULSE)
     }
 
-    /** Un mate cuelga de él las dos manos. */
-    fun dunk() = bend(DUNK_FLEX)
+    /** Un mate se cuelga de él: [degrees] según con cuánta violencia. */
+    fun dunk(degrees: Float = DUNK_FLEX) = bend(degrees)
 
     /** Le da la velocidad con la que el muelle llega justo a [degrees] grados. */
     private fun bend(degrees: Float) {
@@ -77,7 +77,11 @@ class BreakawayRim {
         const val THRESHOLD = 1.8f
         const val MIN_FLEX = 3f
         const val MAX_FLEX = 12f
-        const val DUNK_FLEX = 11f
+        const val DUNK_FLEX = 9.5f
+
+        /** Mates de exhibición y póster: este último llega al tope del muelle. */
+        const val SHOW_FLEX = 11f
+        const val POSTER_FLEX = MAX_FLEX
         private const val FLEX_PER_IMPULSE = 2.6f
 
         /** Frecuencia del muelle, 4.6 Hz, y amortiguamiento: oscila tres o cuatro veces y se para. */

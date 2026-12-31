@@ -6,7 +6,9 @@ import com.badlogic.gdx.utils.Array as GdxArray
 import com.jb.hoops3v3.gameplay.Contact
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
+import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.gameplay.Signature
 import com.jb.hoops3v3.physics.Court
 
 enum class CueKind {
@@ -34,7 +36,22 @@ enum class CueKind {
     SHUFFLE,
 
     /** El balón ganado ya ha salido del arco: se puede atacar. */
-    CLEARED
+    CLEARED,
+
+    /** Mate de exhibición: 360 o molino. */
+    SHOWTIME,
+
+    /** Mate por encima de un defensor. */
+    POSTER,
+
+    /** Tapón en persecución estampado contra el tablero. */
+    PIN,
+
+    /** Dos compañeros la chocan en el festejo. */
+    CLAP,
+
+    /** Punto que cierra el partido. */
+    VICTORY
 }
 
 /** Suceso puntual del partido con lugar, intensidad 0..1 y dirección horizontal. */
@@ -55,7 +72,7 @@ class GameWatcher {
     val cues = GdxArray<Cue>()
 
     /** Los sucesos se reciclan de un cuadro a otro. */
-    private val pool = Array(48) { Cue() }
+    private val pool = Array(56) { Cue() }
 
     private class Seen {
         val vel = Vector3()
@@ -86,6 +103,10 @@ class GameWatcher {
     private var ballSpeed = 0f
     private var clears = 0
     private var goaltends = 0
+    private var signatures = 0
+    private var perfects = 0
+    private var claps = 0
+    private var over = false
 
     fun update(dt: Float, now: GameSession) {
         cues.clear()
@@ -106,7 +127,16 @@ class GameWatcher {
         else if (w.hoopHits != hoop) add(CueKind.RIM, MathUtils.clamp(w.hoopImpact / 5f, 0.12f, 1f), b.x, b.y, b.z)
         if (w.fenceHits != fence) add(CueKind.FENCE, MathUtils.clamp(ballSpeed / 8f, 0.2f, 1f), b.x, b.y, b.z)
 
-        if (now.blockAge < blockAge) now.blockPoint.let { add(CueKind.BLOCK, 1f, it.x, it.y, it.z) }
+        val starred = if (now.signatures.total != signatures) now.signatures.last else Signature.NONE
+        if (now.blockAge < blockAge) now.blockPoint.let { add(if (starred == Signature.BLOCK_CHASEDOWN_PIN) CueKind.PIN else CueKind.BLOCK, 1f, it.x, it.y, it.z) }
+        when (starred) {
+            Signature.DUNK_360_SPIN, Signature.DUNK_WINDMILL_EXTREME -> add(CueKind.SHOWTIME, 1f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+            Signature.DUNK_POSTERIZER -> add(CueKind.POSTER, 1f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+            else -> Unit
+        }
+        if (now.celebration.claps != claps) now.celebration.clapPoint.let { add(CueKind.CLAP, 0.8f, it.x, it.y, it.z) }
+        val ended = now.match.phase == Phase.OVER
+        if (ended && !over) add(CueKind.VICTORY, 1f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
 
         if (now.contacts.total != contacts) now.contacts.let {
             add(if (it.last == Contact.STEAL_JOLT) CueKind.SLAP else CueKind.BODY, it.power, it.point.x, it.point.y, it.point.z)
@@ -116,7 +146,7 @@ class GameWatcher {
 
         val text = now.feedback.text
         val fresh = now.feedback.age < messageAge
-        if (fresh && text.startsWith("¡PERFECTO")) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
+        if (now.perfects != perfects) add(CueKind.PERFECT, 1f, b.x, b.y, b.z)
         if (now.match.clears != clears) add(CueKind.CLEARED, 1f, b.x, 0.01f, b.z)
         val conceded = now.goaltends != goaltends
         if (conceded) add(CueKind.WHISTLE, 1f, b.x, b.y, b.z)
@@ -127,7 +157,8 @@ class GameWatcher {
             val triple = now.basketValue == 2
             add(CueKind.SWISH, if (dunk) 0.6f else 1f, Court.HOOP_X, Court.HOOP_Y - 0.3f, Court.HOOP_Z)
             val kind = if (dunk) CueKind.DUNK else if (triple) CueKind.TRIPLE else CueKind.BASKET
-            add(kind, if (alley) 1f else 0.8f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
+            // Cuanto más limpio, más ruido: un triple perfecto vale más que uno que se cuela.
+            add(kind, if (alley || triple && now.perfectShot) 1f else 0.75f, Court.HOOP_X, Court.HOOP_Y, Court.HOOP_Z)
             if (dunk) for (s in seen) if (s.move == Move.DUNK || s.move == Move.OOP) s.dunked = true
         }
         if (fouled > fouls || fresh && (text == "FUERA" || text == "TIEMPO")) add(CueKind.WHISTLE, if (fouled > fouls) 1f else 0.6f, b.x, b.y, b.z)
@@ -203,6 +234,10 @@ class GameWatcher {
         fouls = fouled
         thumps = w.bodyHits
         contacts = now.contacts.total
+        signatures = now.signatures.total
+        perfects = now.perfects
+        claps = now.celebration.claps
+        over = now.match.phase == Phase.OVER
         messageAge = now.feedback.age
         blockAge = now.blockAge
         ballSpeed = w.ball.vel.len()

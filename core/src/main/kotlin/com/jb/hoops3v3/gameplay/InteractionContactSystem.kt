@@ -80,6 +80,14 @@ class InteractionContactSystem(private val session: GameSession) {
         record(Contact.SCREEN_HIT, screener, foe, speed / Player.BALL_SPEED, 1.15f)
     }
 
+    /** Mate por encima: el que vuela sigue recto y el de abajo se lleva el golpe. */
+    fun crash(dunker: Player, foe: Player, nx: Float, nz: Float) {
+        foe.shock(nx, nz)
+        foe.jostled = JOSTLE_TIME
+        aired[dunker.index] = true
+        record(Contact.AIR_BODY_CONTACT, dunker, foe, 1f, 1.4f + 0.5f * dunker.pos.y)
+    }
+
     /** Manotazo que conecta: el atacante da un respingo y busca el balón con la mirada. */
     fun stealJolt(thief: Player, victim: Player, clean: Float) {
         victim.jolted = JOLT_TIME

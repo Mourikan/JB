@@ -8,6 +8,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -213,7 +214,6 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     /** Vencido por una finta o un paso atrás: hasta que se rehace apenas estorba el tiro. */
     var beaten = 0f
 
-    /** El balón de la finta ya está en la palma: hasta entonces el engaño no pasa al quiebre. */
     /** Dónde quedará el balón que bota respecto a él, y en cuántos segundos; cero si no hay bote en el aire. */
     val tether = Vector3()
     var tetherTime = 0f
@@ -223,6 +223,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         private set
     private var lastWishX = 0f
     private var lastWishZ = 0f
+
+    /** El balón de la finta ya está en la palma: hasta entonces el engaño no pasa al quiebre. */
     var armed = true
 
     /** La finta en curso descolocó al defensor: al terminar sale el primer paso explosivo. */
@@ -342,6 +344,28 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     var fading = false
         private set
 
+    /** Jugada de autor en curso; se apaga con el siguiente gesto. */
+    var signature = Signature.NONE
+        internal set
+
+    /** Segundos que aguanta la muñeca arriba tras caer del triple de paso atrás. */
+    var follow = 0f
+        private set
+
+    // Vuelta en el aire: de dónde sale, cuánto gira, en cuánto y desde cuándo.
+    private var spinFrom = 0f
+    private var spinTurn = 0f
+    private var spinTime = 0f
+    private var spinStart = 0f
+
+    /** Radianes que ha girado el cuerpo en este paso por la vuelta: el balón gira con él. */
+    var twirl = 0f
+        private set
+    val spinning: Boolean get() = spinTime > 0f
+
+    /** Fracción de la vuelta ya dada. */
+    val spun: Float get() = if (spinTime > 0f) MathUtils.clamp((airTime - spinStart) / spinTime, 0f, 1f) else 1f
+
     /** Bandeja por la línea de fondo que acaba al otro lado del aro. */
     var reverse = false
         private set
@@ -449,6 +473,17 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         sealing = false
         chin = 0f
         closeout = 0f
+        signature = Signature.NONE
+        follow = 0f
+        spinTime = 0f
+        twirl = 0f
+        fooled = false
+        euro = false
+        euroSpeed = 0f
+        hang = 0f
+        fading = false
+        reverse = false
+        comboClock = 9f
         braking = 9f
         running = 0f
         guardPress = -1f
@@ -470,6 +505,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
     fun begin(next: Move) {
         move = next
         moveTime = 0f
+        signature = Signature.NONE
         if (next != Move.LAYUP) stopEuro()
     }
 
@@ -543,23 +579,42 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         bumpZ = z
     }
 
-    /** Tiro en suspensión; con [awayX], [awayZ] unitario se deja caer hacia ahí. */
-    fun jumpToShoot(awayX: Float = 0f, awayZ: Float = 0f) {
+    /** Tiro en suspensión; con [awayX], [awayZ] unitario se deja caer hacia ahí a [drift] m/s. */
+    fun jumpToShoot(awayX: Float = 0f, awayZ: Float = 0f, drift: Float = FADE_SPEED) {
         jump(Move.JUMP_SHOT)
         fading = awayX != 0f || awayZ != 0f
         if (!fading) return
-        vel.x = vel.x * 0.4f + awayX * FADE_SPEED
-        vel.z = vel.z * 0.4f + awayZ * FADE_SPEED
+        vel.x = vel.x * 0.4f + awayX * drift
+        vel.z = vel.z * 0.4f + awayZ * drift
     }
 
     /** Despega en parábola para que el balón llegue sobre el aro justo en el ápice. */
-    fun jumpToDunk() {
+    fun jumpToDunk(jump: Float = DUNK_JUMP_SPEED) {
         begin(Move.DUNK)
-        launch(DUNK_JUMP_SPEED * attributes.spring)
+        launch(jump * attributes.spring)
         val d = max(hoopDistance, 1e-3f)
         val k = (d - DUNK_BODY_OFFSET) / d / apexTime
         vel.x = (Court.HOOP_X - pos.x) * k
         vel.z = (Court.HOOP_Z - pos.z) * k
+    }
+
+    /** Vuelta entera hacia [side] en [time] segundos de vuelo, que termina de cara al aro. */
+    fun spin(side: Float, time: Float) {
+        // La carrera es una recta al aro: el rumbo final se conoce desde el despegue.
+        var delta = (atan2(Court.HOOP_X - pos.x - vel.x * time, Court.HOOP_Z - pos.z - vel.z * time) - yaw) % MathUtils.PI2
+        if (delta > MathUtils.PI) delta -= MathUtils.PI2
+        if (delta < -MathUtils.PI) delta += MathUtils.PI2
+        spinFrom = yaw
+        spinTurn = delta + side * MathUtils.PI2
+        spinTime = max(time, 0.1f)
+        spinStart = airTime
+    }
+
+    /** Despega en persecución con velocidad ([vx], [vz]) y un punto más de salto. */
+    fun chase(vx: Float, vz: Float) {
+        jumpSpeed = max(jumpSpeed, CHASE_JUMP * attributes.spring)
+        vel.x = vx
+        vel.z = vz
     }
 
     /** Bandeja: conserva la carrera y llega en el ápice al costado del aro por el que entra. */
@@ -654,6 +709,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         jumpSpeed = speed
         clutched = false
         fading = false
+        spinTime = 0f
         reverse = false
         leapDistance = hoopDistance
         if (move == Move.DUNK) {
@@ -684,6 +740,7 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         jostled = max(0f, jostled - dt)
         boxing = max(0f, boxing - dt)
         evading = max(0f, evading - dt)
+        follow = if (hasBall || !grounded) 0f else max(0f, follow - dt)
         heavy = max(0f, heavy - dt)
         snagged = max(0f, snagged - dt)
         if (wishX * wishX + wishZ * wishZ > 0.16f) {
@@ -992,6 +1049,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
             pos.y = 0f
             vel.y = 0f
             grounded = true
+            spinTime = 0f
+            if (signature == Signature.STEPBACK_FADE_SIGNATURE) follow = FOLLOW_TIME
             if (move == Move.BLOCK && !reaching) heavy = HEAVY_TIME
             if (jostled > 0f) heavy = HEAVY_TIME
             reaching = false
@@ -1005,6 +1064,18 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         var tx = Court.HOOP_X - pos.x
         var tz = Court.HOOP_Z - pos.z
         var rate = 9f
+        twirl = 0f
+        if (spinning && !grounded) {
+            // Arranca y frena suave: es el cuerpo entero el que gira.
+            val u = spun
+            val next = spinFrom + spinTurn * (0.35f * u + 0.65f * u * u * (3f - 2f * u))
+            twirl = next - yaw
+            if (abs(twirl) > MathUtils.PI) twirl -= MathUtils.PI2 * sign(twirl)
+            yaw = next
+            if (u >= 1f) spinTime = 0f
+            updateAxes()
+            return
+        }
         when {
             move == Move.CROSSOVER || move == Move.HANDOFF -> return
             move == Move.LAYUP -> rate = 6f
@@ -1123,7 +1194,8 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
 
     /** Centro del hitbox de cada mano con los brazos arriba. [side]: -1 izquierda, +1 derecha. */
     fun raisedHand(side: Float, out: Vector3): Vector3 =
-        out.set(pos).mulAdd(forward, HAND_FORWARD).mulAdd(right, 0.17f * side).add(0f, HAND_REACH_Y, 0f)
+        if (signature == Signature.BLOCK_CHASEDOWN_PIN) out.set(pos).mulAdd(forward, CHASE_ARM).mulAdd(right, 0.10f * side).add(0f, CHASE_REACH_Y, 0f)
+        else out.set(pos).mulAdd(forward, HAND_FORWARD).mulAdd(right, 0.17f * side).add(0f, HAND_REACH_Y, 0f)
 
     companion object {
         const val JUMP_SPEED = 4.2f
@@ -1143,6 +1215,15 @@ class Player(val index: Int, val team: Int, var attributes: Attributes = Attribu
         const val EVADE_TIME = 0.22f
         private const val HANG_TIME = 0.26f
         private const val HANG_PACE = 0.70f
+
+        /** Segundos de reloj que la suspensión añade al vuelo. */
+        const val HANG_EXTRA = HANG_TIME * (1f - HANG_PACE)
+
+        /** Persecución: despegue y brazo extendido hacia delante. */
+        private const val CHASE_JUMP = 4.6f
+        const val CHASE_ARM = 0.56f
+        private const val CHASE_REACH_Y = 2.24f
+        private const val FOLLOW_TIME = 0.45f
 
         /** Paso extra con el que se cae de un tapón. */
         private const val HEAVY_TIME = 0.26f

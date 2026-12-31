@@ -38,6 +38,7 @@ class VfxRenderer(private val batch: GlazeBatch) {
     /** Estela corta de la mano. */
     private val swipe = Array(SWIPE) { Vector3() }
     private var swipeCount = 0
+    private var swipeClock = 0f
     private var trailClock = 0f
     private var trailHue = 0f
 
@@ -74,20 +75,30 @@ class VfxRenderer(private val batch: GlazeBatch) {
                 ring(cue, 1.7f, 0.62f, 0.45f, theme.paintB)
             }
             CueKind.BLOCK -> {
-                sparks(cue.pos, 22, 4.4f, Color.WHITE)
-                sparks(cue.pos, 12, 3.2f, theme.paintC)
+                sparks(cue.pos, 14, 3.8f, Color.WHITE)
+                sparks(cue.pos, 8, 2.8f, theme.paintC)
             }
-            CueKind.DUNK -> {
-                sparks(cue.pos, 34, 5.2f, Palette.SUN_YELLOW)
-                sparks(cue.pos, 14, 3.6f, Color.WHITE)
+            CueKind.PIN -> {
+                sparks(cue.pos, 20, 4.6f, Color.WHITE)
+                sparks(cue.pos, 10, 3.0f, Palette.SUN_YELLOW)
+                dust(cue, theme, 5, 0.09f, 1.2f)
             }
+            CueKind.DUNK -> sparks(cue.pos, 14, 3.8f, Palette.SUN_YELLOW)
+            // Ráfaga corta en el aro, encima de la del propio mate.
+            CueKind.SHOWTIME -> {
+                sparks(cue.pos, 16, 4.6f, Color.WHITE)
+                dust(cue, theme, 4, 0.08f, 1.1f)
+            }
+            CueKind.POSTER -> {
+                sparks(cue.pos, 22, 5.0f, Palette.CORAL)
+                dust(cue, theme, 6, 0.09f, 1.4f)
+            }
+            CueKind.CLAP -> sparks(cue.pos, 5, 1.6f, Color.WHITE)
             CueKind.SLAP -> sparks(cue.pos, 5 + (7 * cue.power).toInt(), 2.4f, Color.WHITE)
             CueKind.BODY -> {
                 // Un golpe a ras de suelo levanta el polvo de las zapatillas.
-                if (cue.pos.y < 1.4f) {
-                    cue.pos.y = 0.01f
-                    dust(cue, theme, 5 + (7 * cue.power).toInt(), 0.12f, 1.3f)
-                } else sparks(cue.pos, 6, 1.8f, theme.lit)
+                if (cue.pos.y < 1.4f) dust(cue, theme, 5 + (7 * cue.power).toInt(), 0.12f, 1.3f, 0.01f)
+                else sparks(cue.pos, 6, 1.8f, theme.lit)
             }
             CueKind.TRIPLE -> sparks(cue.pos, 16, 2.6f, theme.paintC)
             CueKind.PERFECT -> {
@@ -98,14 +109,14 @@ class VfxRenderer(private val batch: GlazeBatch) {
         }
     }
 
-    private fun dust(cue: Cue, theme: CourtTheme, count: Int, size: Float, speed: Float) {
+    private fun dust(cue: Cue, theme: CourtTheme, count: Int, size: Float, speed: Float, height: Float = cue.pos.y) {
         repeat(count) {
             val p = next(Shape.DUST, 0.38f + 0.40f * random.nextFloat(), size * (0.7f + 0.7f * random.nextFloat()), 0.34f, theme.lit)
             p.color.lerp(theme.apron, 0.34f)
             val a = random.nextFloat() * MathUtils.PI2
             // El polvo sale despedido en contra del impulso.
             p.vel.set(cos(a) * 0.6f - cue.dirX * 0.7f, 0.35f + 0.5f * random.nextFloat(), sin(a) * 0.6f - cue.dirZ * 0.7f).scl(speed * (0.5f + 0.6f * random.nextFloat()))
-            p.pos.set(cue.pos).add(spread(0.12f), 0.04f, spread(0.12f))
+            p.pos.set(cue.pos.x + spread(0.12f), height + 0.04f, cue.pos.z + spread(0.12f))
         }
     }
 
@@ -124,15 +135,24 @@ class VfxRenderer(private val batch: GlazeBatch) {
         p.vel.setZero()
     }
 
-    /** Mano lanzada de este cuadro o nulo si no hay ninguna. */
-    fun swing(hand: Vector3?) {
-        if (hand == null) {
-            if (swipeCount > 0) swipeCount--
-            return
+    /** Mano lanzada en este instante o nulo si no hay ninguna. La estela mide tiempo, no cuadros: igual a 60 que a 120 Hz. */
+    fun swing(dt: Float, hand: Vector3?) {
+        swipeClock += dt
+        if (hand != null && swipeCount == 0) {
+            swipe[0].set(hand)
+            swipeCount = 1
+            swipeClock = 0f
         }
-        for (i in SWIPE - 1 downTo 1) swipe[i].set(swipe[i - 1])
-        swipe[0].set(hand)
-        if (swipeCount < SWIPE) swipeCount++
+        while (swipeClock >= TRAIL_INTERVAL) {
+            swipeClock -= TRAIL_INTERVAL
+            if (hand == null) {
+                if (swipeCount > 0) swipeCount--
+                continue
+            }
+            for (i in SWIPE - 1 downTo 1) swipe[i].set(swipe[i - 1])
+            swipe[0].set(hand)
+            if (swipeCount < SWIPE) swipeCount++
+        }
     }
 
     fun update(dt: Float, session: GameSession, ballPos: Vector3) {
@@ -153,7 +173,11 @@ class VfxRenderer(private val batch: GlazeBatch) {
         trailHue += dt
         if (!session.trail || session.handler.state != BallState.LOOSE) {
             // Se recoge desde la cola en lugar de desaparecer de golpe.
-            if (trailCount > 0) trailCount--
+            trailClock += dt
+            while (trailClock >= TRAIL_INTERVAL) {
+                trailClock -= TRAIL_INTERVAL
+                if (trailCount > 0) trailCount--
+            }
             return
         }
         perfect = session.perfectShot
@@ -253,17 +277,18 @@ class VfxRenderer(private val batch: GlazeBatch) {
             val t1 = (i + 1) / (points.size - 1f)
             val w0 = Court.R_BALL * width * (1f - t0)
             val w1 = Court.R_BALL * width * (1f - t1)
-            fun point(at: Vector3, w: Float, t: Float) {
-                ink.set(head).lerp(tail, t).a = alpha * (1f - t)
-                vertex(at.x + side.x * w, at.y + side.y * w, at.z + side.z * w, ink)
-            }
-            point(p, w0, t0)
-            point(p, -w0, t0)
-            point(q, -w1, t1)
-            point(p, w0, t0)
-            point(q, -w1, t1)
-            point(q, w1, t1)
+            point(p, w0, t0, head, tail, alpha)
+            point(p, -w0, t0, head, tail, alpha)
+            point(q, -w1, t1, head, tail, alpha)
+            point(p, w0, t0, head, tail, alpha)
+            point(q, -w1, t1, head, tail, alpha)
+            point(q, w1, t1, head, tail, alpha)
         }
+    }
+
+    private fun point(at: Vector3, w: Float, t: Float, head: Color, tail: Color, alpha: Float) {
+        ink.set(head).lerp(tail, t).a = alpha * (1f - t)
+        vertex(at.x + side.x * w, at.y + side.y * w, at.z + side.z * w, ink)
     }
 
     private fun ink(base: Color, alpha: Float): Color {

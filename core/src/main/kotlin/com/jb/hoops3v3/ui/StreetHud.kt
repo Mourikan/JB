@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
+import com.jb.hoops3v3.gameplay.AntiExploitBalancer
 import com.jb.hoops3v3.gameplay.BallState
 import com.jb.hoops3v3.gameplay.FoulSystem
 import com.jb.hoops3v3.gameplay.GameSession
@@ -41,8 +42,12 @@ class StreetHud(private val ui: UiCanvas) {
     fun render(session: GameSession, controls: TouchControls, rivalColor: Color, camera: Camera, feet: (Int) -> Vector3) {
         val cx = ui.width / 2
         scoreboard(session, cx, rivalColor)
-        session.meter.player?.let { meter.render(session, camera, feet(it.index)) }
-        session.contest.shooter?.let { if (it !== session.meter.player) meter.tag(session, camera, feet(it.index)) }
+        // Un aviso de regla ocupa el centro: la barra ya soltada y las etiquetas se retiran para no pisarlo.
+        val ruling = session.feedback.life > RULE_LIFE && session.feedback.age < session.feedback.life
+        val shooter = session.meter.player
+        if (shooter != null && !(ruling && session.meter.released)) meter.render(session, camera, feet(shooter.index))
+        val contested = session.contest.shooter
+        if (contested != null && contested !== shooter && !ruling) meter.tag(session, camera, feet(contested.index))
         if (session.match.phase == Phase.OVER) return
         notices(session, cx)
         controls(session, controls)
@@ -54,46 +59,44 @@ class StreetHud(private val ui: UiCanvas) {
 
     private fun scoreboard(session: GameSession, cx: Float, rivalColor: Color) {
         val match = session.match
-        val y = UiCanvas.HEIGHT - 78f
-        val half = 262f
-        ui.panel(cx - half, y, half * 2, 60f, 30f, Palette.INK, 0.62f)
-        ui.border(cx - half, y, half * 2, 60f, 30f, 2f, Palette.IVORY, 0.26f)
+        val y = UiCanvas.HEIGHT - 76f
+        val half = 226f
         val mid = y + 30f
-        ui.text("TÚ", cx - 158f, mid, 26f, Palette.CORAL, 1f, Align.CENTER)
-        ui.text("RIVAL", cx + 158f, mid, 26f, readable(rivalColor), 1f, Align.CENTER)
-        ui.text(number(match.score[0]), cx - 26f, mid, 46f, Palette.IVORY, 1f, Align.RIGHT)
-        ui.text("-", cx, mid, 34f, Palette.IVORY, 0.6f, Align.CENTER)
-        ui.text(number(match.score[1]), cx + 26f, mid, 46f, Palette.IVORY, 1f, Align.LEFT)
-
-        for (p in session.players) {
-            if (p.index % GameSession.TEAM >= session.config.teamSize) continue
-            foulDots(
-                if (p.team == 0) cx - half + 20f else cx + half - 20f - 4 * 9f, y + 45f - (p.index % GameSession.TEAM) * 15f,
-                p.fouls, p.ejected, p === session.controlled, if (p.team == 0) Palette.CORAL else readable(rivalColor)
-            )
+        ui.panel(cx - half, y, half * 2, 60f, 30f, Palette.INK, 0.72f)
+        ui.border(cx - half, y, half * 2, 60f, 30f, 1.5f, Palette.IVORY, 0.20f)
+        ui.text(number(match.score[0]), cx - 24f, mid, 48f, Palette.IVORY, 1f, Align.RIGHT)
+        ui.rect(cx - 9f, mid - 1.5f, 18f, 3f, Palette.IVORY, 0.45f)
+        ui.text(number(match.score[1]), cx + 24f, mid, 48f, Palette.IVORY, 1f, Align.LEFT)
+        for (team in 0..1) {
+            val x = cx + if (team == 0) -152f else 152f
+            val color = if (team == 0) Palette.CORAL else readable(rivalColor)
+            ui.text(if (team == 0) "TÚ" else "RIVAL", x, mid + 7f, 24f, color, 1f, Align.CENTER)
+            // Faltas del equipo hacia el bonus: cuatro rayas que se encienden.
+            val fouls = session.balance.teamFouls[team]
+            for (i in 0 until AntiExploitBalancer.BONUS_FOULS) {
+                val on = i < fouls
+                ui.rect(x - PIP_ROW / 2f + i * (PIP + PIP_GAP), y + 11f, PIP, 4f, if (on) color else Palette.IVORY, if (on) 1f else 0.22f)
+            }
+            // Con el otro equipo cargado, la próxima intencional vale un punto y el balón.
+            if (session.balance.inBonus(1 - team)) tag("BONUS", x, y - 14f, Palette.SUN_YELLOW, Palette.INK)
+            // Balón: quién ataca.
+            if (match.possession == team && match.phase != Phase.OVER) ui.circle(cx + if (team == 0) -206f else 206f, mid, 5f, Palette.SUN_YELLOW, 1f)
         }
-        // Con el otro equipo cargado de faltas, la próxima intencional vale un punto y el balón.
-        for (team in 0..1) if (session.balance.inBonus(1 - team)) {
-            ui.text("BONUS", cx + if (team == 0) -158f else 158f, y + 10f, 13f, Palette.SUN_YELLOW, 1f, Align.CENTER)
-        }
-        // Balón: quién ataca.
-        val bx = if (match.possession == 0) cx - 112f else cx + 100f
-        ui.circle(bx + if (match.possession == 0) 0f else 6f, y + 9f, 4f, Palette.SUN_YELLOW, 0.95f)
-
         val urgent = match.phase == Phase.LIVE_PLAY && match.shotClock < 5f
-        ui.panel(cx - 62f, y - 26f, 124f, 24f, 12f, if (urgent) Palette.BAD else Palette.INK, if (urgent) 0.95f else 0.55f)
-        if (urgent) ui.text(countdown[ceil(match.shotClock).toInt().coerceIn(0, 5)], cx, y - 14f, 17f, Palette.IVORY, 1f, Align.CENTER)
-        else ui.text(if (match.exact) "A 21 EXACTOS" else goalText(match.target), cx, y - 14f, 17f, Palette.IVORY, 0.9f, Align.CENTER)
+        if (urgent) tag(countdown[ceil(match.shotClock).toInt().coerceIn(0, 5)], cx, y - 14f, Palette.BAD, Palette.IVORY)
+        else tag(if (match.exact) "A 21 EXACTOS" else goalText(match.target), cx, y - 14f, Palette.INK, Palette.IVORY)
+        // Las faltas propias solo aparecen cuando de verdad importan.
+        val me = session.controlled ?: return
+        if (me.fouls >= FoulSystem.LIMIT - 2 && match.phase != Phase.OVER) {
+            tag(if (me.fouls >= FoulSystem.LIMIT - 1) "4 FALTAS: ¡CUIDADO!" else "3 FALTAS", cx, y - 42f, if (me.fouls >= FoulSystem.LIMIT - 1) Palette.BAD else Palette.INK, Palette.IVORY)
+        }
     }
 
-    /** Cinco puntos por jugador; se encienden con cada falta. */
-    private fun foulDots(x: Float, y: Float, fouls: Int, ejected: Boolean, mine: Boolean, color: Color) {
-        for (i in 0 until FoulSystem.LIMIT) {
-            val on = i < fouls
-            val tint = if (ejected) Palette.BAD else if (on) color else Palette.IVORY
-            val r = if (on) 3.4f else 2.4f
-            ui.rect(x + i * 9f - r, y - r, r * 2f, r * 2f, tint, if (on) 1f else if (mine) 0.55f else 0.24f)
-        }
+    /** Etiqueta pequeña bajo el marcador, del ancho de su texto. */
+    private fun tag(text: String, x: Float, y: Float, base: Color, ink: Color) {
+        val w = ui.measure(text, 16f) + 26f
+        ui.panel(x - w / 2f, y - 12f, w, 24f, 12f, base, if (base === Palette.INK) 0.62f else 0.95f)
+        ui.text(text, x, y, 16f, ink, 0.95f, Align.CENTER)
     }
 
     /** Los colores casi negros de algunos rivales se aclaran para leerse sobre el panel oscuro. */
@@ -115,9 +118,9 @@ class StreetHud(private val ui: UiCanvas) {
             val pop = 1f + 0.30f * (1f - feedback.age / 0.12f).coerceIn(0f, 1f)
             val alpha = ((feedback.life - feedback.age) / 0.30f).coerceAtMost(1f)
             // Los avisos de regla son largos y se leen con el juego parado: arriba y más grandes.
-            val rule = feedback.life > 2f
-            val y = if (rule) 566f else 112f
-            val size = (if (rule) 52f else 42f) * pop
+            val rule = feedback.life > RULE_LIFE
+            val y = if (rule) 560f else 112f
+            val size = (if (rule) 40f else 38f) * pop
             val room = ui.width * if (rule) 0.7f else 0.46f
             ui.text(feedback.text, cx + 2.5f, y - 2.5f, size, Palette.INK, (if (rule) 0.9f else 0.6f) * alpha, Align.CENTER, maxWidth = room)
             ui.text(feedback.text, cx, y, size, tone, alpha, Align.CENTER, maxWidth = room)
@@ -264,6 +267,14 @@ class StreetHud(private val ui: UiCanvas) {
 
     private companion object {
         const val GUIDE_STEPS = 6
+
+        /** Los avisos de regla duran más que los de jugada. */
+        const val RULE_LIFE = 2f
+
+        /** Raya de falta de equipo: ancho y separación. */
+        const val PIP = 15f
+        const val PIP_GAP = 4f
+        const val PIP_ROW = AntiExploitBalancer.BONUS_FOULS * (PIP + PIP_GAP) - PIP_GAP
 
         /** Latido del AJUSTE, en radianes por segundo. */
         const val ADJUST_BEAT = 17f

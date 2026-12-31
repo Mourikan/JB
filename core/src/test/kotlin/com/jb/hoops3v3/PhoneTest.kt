@@ -68,6 +68,7 @@ object PhoneTest {
         }
         if (wants("balon")) TrueBallTest(failures).run()
         if (wants("contacto")) ContactTest.all(failures)
+        if (wants("autor")) SignatureTest.all(failures)
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)

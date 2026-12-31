@@ -17,6 +17,7 @@ import com.badlogic.gdx.utils.Disposable
 import com.badlogic.gdx.utils.Pool
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -27,7 +28,7 @@ class CrowdPaint(theme: CourtTheme) {
 
 /**
  * Público de las dos gradas en una sola malla y una sola llamada de dibujo. Cada escalón reparte a su gente en grupos
- * con ritmo propio; cada grupo mueve cuerpo y brazos.
+ * con ritmo propio; cada grupo mueve cuerpo, brazos y piernas.
  */
 class CrowdStand(theme: CourtTheme, paint: CrowdPaint) : RenderableProvider, Disposable {
     private val texture = PaintedTexture(CrowdSculptor.palette(theme), Texture.TextureWrap.ClampToEdge, 1f)
@@ -35,7 +36,7 @@ class CrowdStand(theme: CourtTheme, paint: CrowdPaint) : RenderableProvider, Dis
     private val total = paint.body.count
     private val split = paint.body.firstIndex(CrowdSculptor.GROUPS)
     private val mesh: Mesh = paint.body.upload()
-    private val bones = Array(CrowdSculptor.GROUPS * 2) { Matrix4() }
+    private val bones = Array(CrowdSculptor.GROUPS * BONES) { Matrix4() }
     private val flip = Matrix4().setToRotation(Vector3.Y, 180f).setTranslation(0f, 0f, CrowdSculptor.CENTER_Z * 2f)
     private val back = Matrix4(flip).inv()
 
@@ -44,39 +45,69 @@ class CrowdStand(theme: CourtTheme, paint: CrowdPaint) : RenderableProvider, Dis
     var showLeft = true
 
     private var clock = 0f
-    private var joy = 0f
+
+    /** Euforia 0..[ROAR] que se consume sola: por encima de [STAND] se ponen en pie. */
+    var joy = 0f
+        private set
+
+    /** 0 sentados, 1 en pie. */
+    var standing = 0f
+        private set
 
     fun react(cue: Cue) {
-        when (cue.kind) {
-            CueKind.DUNK, CueKind.TRIPLE -> joy = 1f
-            CueKind.BASKET -> joy = max(joy, 0.45f)
-            else -> Unit
+        val wanted = when (cue.kind) {
+            CueKind.VICTORY -> ROAR
+            CueKind.POSTER, CueKind.PIN -> 1.30f
+            CueKind.SHOWTIME -> 1.15f
+            CueKind.DUNK -> 0.95f
+            CueKind.TRIPLE -> cue.power
+            CueKind.BLOCK -> 0.55f
+            CueKind.BASKET -> 0.40f
+            else -> return
         }
+        joy = max(joy, wanted)
     }
 
     fun update(dt: Float) {
         clock += dt
-        joy = max(0f, joy - dt / 3.2f)
-        val wild = MathUtils.clamp(joy * 1.8f, 0f, 1f)
+        joy = max(0f, joy - dt / 3.0f)
+        val wild = MathUtils.clamp(joy * 1.6f, 0f, 1f)
+        val rise = if (joy > STAND) 1f else 0f
+        standing += (rise - standing) * (1f - exp(-dt * if (rise > standing) 9f else 3.5f))
         for (g in 0 until CrowdSculptor.GROUPS) {
             val step = g % 3
             val phase = g * 1.7f
-            // En reposo se mecen; en la celebración botan con los brazos arriba.
+            // En reposo se mecen; con una canasta aplauden sentados y con un jugadón saltan en pie, cada fila a su ritmo.
+            val up = MathUtils.clamp(standing * 1.25f - 0.05f * (g % 5), 0f, 1f)
             val sway = sin(clock * 1.5f + phase) * 2.2f * (1f - wild)
-            val beat = abs(sin(clock * 8.2f + phase))
-            val hop = (0.02f + 0.30f * beat) * wild
+            val beat = abs(sin(clock * (6.6f + 0.5f * (g % 4)) + phase))
+            val hop = (0.02f + 0.06f * beat + 0.20f * beat * up) * wild
             val x = CrowdSculptor.seatX(step)
             val y = CrowdSculptor.seatY(step)
-            val body = bones[g * 2]
-            val arms = bones[g * 2 + 1]
-            body.setToTranslation(x, y + hop, 0f).rotate(Vector3.Z, -7f * wild + 2f * beat * wild).rotate(Vector3.X, sway).translate(-x, -y, 0f)
-            val lift = -(138f + 22f * sin(clock * 12f + phase)) * wild
+            val body = bones[g * BONES]
+            val arms = bones[g * BONES + 1]
+            val legs = bones[g * BONES + 2]
+            body.setToTranslation(x - STAND_FORWARD * up, y + hop + STAND_RISE * up, 0f).rotate(Vector3.Z, (-7f + 2f * beat) * wild * (1f - 0.7f * up)).rotate(Vector3.X, sway).translate(-x, -y, 0f)
+            // Sentados, las manos aplauden a la altura del pecho; en pie, arriba del todo.
+            val lift = -((62f + 26f * beat) * (1f - up) + (146f + 20f * sin(clock * 11f + phase)) * up) * wild
             arms.set(body).translate(x, y + CrowdSculptor.SHOULDER, 0f).rotate(Vector3.Z, lift).translate(-x, -y - CrowdSculptor.SHOULDER, 0f)
-            if (g >= CrowdSculptor.GROUPS / 2) {
-                body.mulLeft(flip).mul(back)
-                arms.mulLeft(flip).mul(back)
-            }
+            // Las piernas se estiran desde el pie: el muslo se recoge y la pantorrilla crece hasta la cadera.
+            legs.setToTranslation(x + FOOT_X, y + FOOT_Y + hop, 0f).scale(1f - 0.62f * up, 1f + STAND_RISE / HIP * up, 1f).translate(-x - FOOT_X, -y - FOOT_Y, 0f)
+            if (g >= CrowdSculptor.GROUPS / 2) for (b in 0 until BONES) bones[g * BONES + b].mulLeft(flip).mul(back)
         }
+    }
+
+    private companion object {
+        const val BONES = CrowdSculptor.BONES
+        const val ROAR = 2.2f
+        const val STAND = 0.60f
+        const val STAND_RISE = 0.36f
+        const val STAND_FORWARD = 0.27f
+
+        /** Pie del espectador respecto a su asiento, y altura de la cadera sobre él. */
+        const val FOOT_X = -0.44f
+        const val FOOT_Y = -0.36f
+        const val HIP = 0.46f
     }
 
     override fun getRenderables(renderables: GdxArray<Renderable>, pool: Pool<Renderable>) {
@@ -114,7 +145,7 @@ class CrowdSculptor(private val theme: CourtTheme) {
             val id = (side * 3 + step) * SEATS + seat
             if (seatHash(id, 11) > density) continue
             val group = side * GROUPS / 2 + step + 3 * (seat % 2)
-            person(side, seatX(step), seatY(step), (seat - (SEATS - 1) / 2f) * 0.74f + (seatHash(id, 3) - 0.5f) * 0.2f, group * 2, id)
+            person(side, seatX(step), seatY(step), (seat - (SEATS - 1) / 2f) * 0.74f + (seatHash(id, 3) - 0.5f) * 0.2f, group * BONES, id)
         }
         out.finish()
         return out
@@ -136,10 +167,10 @@ class CrowdSculptor(private val theme: CourtTheme) {
         out.loft(hair, 4, listOf(ring(0.67f, 0.145f, 0.155f), ring(0.82f, 0.05f, 0.05f)), Vector3.Z, Vector3.X)
         // Piernas juntas en dos piezas: muslos y pantorrillas.
         out.loft(pants, 3, listOf(
-            Section(at(0.02f, 0.06f, 0f), 0.22f, 0.13f, 0.13f, 0.5f, body), Section(at(-0.46f, 0.08f, 0f), 0.23f, 0.12f, 0.12f, 0.5f, body)
+            Section(at(0.02f, 0.06f, 0f), 0.22f, 0.13f, 0.13f, 0.5f, body + 2), Section(at(-0.46f, 0.08f, 0f), 0.23f, 0.12f, 0.12f, 0.5f, body + 2)
         ), Vector3.Z, Vector3.Y)
         out.loft(pants, 3, listOf(
-            Section(at(-0.42f, 0.14f, 0f), 0.22f, 0.12f * sign, 0.12f * sign, 0.5f, body), Section(at(-0.44f, -0.36f, 0f), 0.16f, 0.09f * sign, 0.09f * sign, 0.5f, body)
+            Section(at(-0.42f, 0.14f, 0f), 0.22f, 0.12f * sign, 0.12f * sign, 0.5f, body + 2), Section(at(-0.44f, -0.36f, 0f), 0.16f, 0.09f * sign, 0.09f * sign, 0.5f, body + 2)
         ), Vector3.Z, Vector3.X)
         for (s in -1..1 step 2) arm(if (seatHash(id, 23) > 0.5f) skin else shirt, body + 1, at(0f, SHOULDER, s * 0.22f), at(-0.30f, 0.17f, s * 0.14f))
     }
@@ -160,8 +191,9 @@ class CrowdSculptor(private val theme: CourtTheme) {
     companion object {
         private const val SEATS = 10
 
-        /** Tres escalones por dos ritmos en cada una de las dos gradas; cada grupo usa dos huesos. */
+        /** Tres escalones por dos ritmos en cada una de las dos gradas; cada grupo usa tres huesos: cuerpo, brazos y piernas. */
         const val GROUPS = 12
+        const val BONES = 3
         const val SHOULDER = 0.40f
         const val CENTER_Z = (Court.FENCE_BACK_Z + Court.FENCE_FRONT_Z) / 2f
 

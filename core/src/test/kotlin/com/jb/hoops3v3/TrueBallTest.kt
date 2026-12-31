@@ -270,7 +270,7 @@ class TrueBallTest(private val failures: MutableList<String>) {
                     hops++
                     where.merge("$state>${session.handler.state} ${owner?.move}", 1, Int::plus)
                 }
-                if (state == BallState.BOUNCE && session.handler.state == BallState.LOOSE && session.steals.pokes == 0) strays++
+                if (state == BallState.BOUNCE && session.handler.state == BallState.LOOSE && session.steals.pokes == 0 && session.match.phase == Phase.LIVE_PLAY) strays++
             }
             seconds += clock
             pounds += session.handler.pounds

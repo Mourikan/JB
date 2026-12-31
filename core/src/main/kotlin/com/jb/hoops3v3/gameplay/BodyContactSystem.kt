@@ -143,9 +143,10 @@ class BodyContactSystem(private val session: GameSession) {
     // ---------------------------------------------------------------- choque
 
     private fun radius(p: Player) =
-        if (p.move == Move.DUNK && !p.grounded) Player.BODY_RADIUS * 0.8f else if (p.sealing) Player.BODY_RADIUS + HIPS else Player.BODY_RADIUS
+        if (!p.grounded && (p.move == Move.DUNK || p.signature == Signature.BLOCK_CHASEDOWN_PIN)) Player.BODY_RADIUS * 0.8f else if (p.sealing) Player.BODY_RADIUS + HIPS else Player.BODY_RADIUS
 
     private fun weight(p: Player, other: Player) = when {
+        session.signatures.over(p, other) -> 60f
         p.move == Move.DUNK && !p.grounded -> 3f
         // Los pies clavados de una pantalla no ceden, y los de quien ya ganó la posición, casi nada.
         p.screening -> 14f

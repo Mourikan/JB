@@ -9,11 +9,12 @@ import kotlin.math.tanh
 import kotlin.random.Random
 
 /** Efectos del juego, sintetizados muestra a muestra. */
-enum class Sfx { BOUNCE, SWISH, RIM, BOARD, SQUEAK, WHISTLE, CHEER, FENCE, THUD, CLAP, CHIRP, CHIME }
+enum class Sfx { BOUNCE, SWISH, RIM, BOARD, SQUEAK, WHISTLE, CHEER, FENCE, THUD, CLAP, CHIRP, CHIME, PIN, ROAR, AMBIENT }
 
 /** Genera cada efecto en memoria como un `.wav` PCM de 16 bits mono. */
 object StreetAudioSynth {
     const val RATE = 32000
+    private const val PARK_SECONDS = 8f
 
     fun wav(sfx: Sfx): ByteArray = encode(render(sfx))
 
@@ -26,7 +27,10 @@ object StreetAudioSynth {
             Sfx.BOARD -> board()
             Sfx.SQUEAK -> squeak()
             Sfx.WHISTLE -> whistle()
-            Sfx.CHEER -> cheer()
+            Sfx.CHEER -> cheer(26, 2.3f, 61)
+            Sfx.ROAR -> cheer(40, 3.1f, 67)
+            Sfx.PIN -> pin()
+            Sfx.AMBIENT -> park()
             Sfx.FENCE -> fence()
             Sfx.THUD -> thud()
             Sfx.CLAP -> clap()
@@ -34,6 +38,8 @@ object StreetAudioSynth {
             Sfx.CHIME -> chime()
         }
         val peak = wave.maxOf { abs(it) }.coerceAtLeast(1e-4f)
+        // El bucle ya casa consigo mismo: abrirlo y cerrarlo a cero lo delataría en cada vuelta.
+        if (sfx == Sfx.AMBIENT) return FloatArray(wave.size) { wave[it] / peak * 0.92f }
         val attack = RATE / 1000
         val release = RATE / 80
         return FloatArray(wave.size) { i ->
@@ -193,14 +199,13 @@ object StreetAudioSynth {
     }
 
     /** Público: muchas voces con formantes de «¡oh!» que se abren, silbidos y palmas dispersas. */
-    private fun cheer(): FloatArray {
-        val random = Random(61)
-        val seconds = 2.3f
+    private fun cheer(voices: Int, seconds: Float, seed: Int): FloatArray {
+        val random = Random(seed)
         val out = FloatArray((seconds * RATE).toInt())
-        repeat(26) { k ->
+        repeat(voices) { k ->
             val pitch = (if (k % 2 == 0) 135f else 225f) * (0.85f + 0.4f * random.nextFloat())
             val delay = 0.22f * random.nextFloat() * random.nextFloat()
-            val length = 1.1f + 0.9f * random.nextFloat()
+            val length = (1.1f + 0.9f * random.nextFloat()) * seconds / 2.3f
             val vibrato = 4.5f + 2f * random.nextFloat()
             val voice = Array(9) { Oscillator() }
             val gain = 0.6f + 0.5f * random.nextFloat()
@@ -225,14 +230,62 @@ object StreetAudioSynth {
             val t = i / RATE.toFloat()
             out[i] += crowd.band(950f + 350f * min(t, 1f), 0.9f) * min(1f, t / 0.12f) * (1f - t / seconds) * 3.0f
         }
-        repeat(34) { k ->
-            val from = ((0.25f + 1.7f * random.nextFloat()) * RATE).toInt()
+        repeat(voices * 13 / 10) { k ->
+            val from = ((0.25f + (seconds - 0.6f) * random.nextFloat()) * RATE).toInt()
             val clap = Noise(100 + k)
             val hz = 1100f + 900f * random.nextFloat()
             val gain = 2.2f * random.nextFloat()
             for (i in 0 until RATE / 25) if (from + i < out.size) out[from + i] += clap.band(hz, 1.4f) * exp(-i / RATE.toFloat() * 150f) * gain
         }
-        for (i in out.indices) out[i] = tanh(out[i] * 0.16f)
+        for (i in out.indices) out[i] = tanh(out[i] * 4.2f / voices)
+        return out
+    }
+
+    /** Balón estampado contra el cristal: palmada, lámina que se comba y goma aplastada en un solo golpe. */
+    private fun pin(): FloatArray {
+        val sheet = Oscillator()
+        val pane = Oscillator()
+        val ball = Oscillator()
+        val skin = Noise(91)
+        val dust = Noise(92)
+        return synth(0.32f) { t ->
+            tanh((sheet.next(116f + 70f * exp(-t * 70f)) * exp(-t * 19f) + pane.next(361f) * exp(-t * 30f) * 0.6f + ball.next(224f) * exp(-t * 34f) * 0.4f +
+                skin.band(1500f, 1.2f) * exp(-t * 95f) * 1.9f + dust.band(3300f, 0.8f) * exp(-t * 170f) * 0.8f) * 1.3f)
+        }
+    }
+
+    /** Parque de barrio en bucle: rumor de ciudad, hojas, voces lejanas sin palabras y algún pájaro. */
+    private fun park(): FloatArray {
+        val size = (PARK_SECONDS * RATE).toInt()
+        val over = RATE
+        val city = Noise(101)
+        val leaves = Noise(102)
+        val voices = Noise(103)
+        val long = FloatArray(size + over) { i ->
+            val t = i / RATE.toFloat()
+            // Todas las ondulaciones dan vueltas enteras en el bucle.
+            val slow = t * 2f * PI.toFloat() / PARK_SECONDS
+            city.low(210f) * (1.0f + 0.25f * sin(slow)) + leaves.band(2400f, 0.6f) * 0.055f * (1f + 0.5f * sin(slow * 2f + 1f)) +
+                voices.band(620f + 120f * sin(slow * 3f), 2.2f) * 0.075f * (1f + 0.6f * sin(slow * 5f + 2f))
+        }
+        val out = FloatArray(size) { i ->
+            // El último segundo se funde con lo que venía antes del primero.
+            if (i >= over) long[i] else {
+                val k = i / over.toFloat()
+                long[i] * kotlin.math.sqrt(k) + long[size + i] * kotlin.math.sqrt(1f - k)
+            }
+        }
+        val random = Random(104)
+        for (at in floatArrayOf(1.4f, 1.75f, 4.6f, 6.1f, 6.38f)) {
+            val tone = Oscillator()
+            val base = 2500f + 900f * random.nextFloat()
+            val from = (at * RATE).toInt()
+            val length = (0.11f * RATE).toInt()
+            for (i in 0 until length) if (from + i < size) {
+                val u = i / length.toFloat()
+                out[from + i] += tone.next(base + 700f * sin(u * PI.toFloat() * 2f)) * sin(u * PI.toFloat()) * 0.10f
+            }
+        }
         return out
     }
 

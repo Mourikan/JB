@@ -6,6 +6,7 @@ import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.entities.SpringVector
 import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
 import kotlin.math.exp
@@ -14,7 +15,8 @@ import kotlin.math.min
 
 /**
  * Cámara de retransmisión: desde detrás del perímetro, alta y mirando a canasta, con los seis jugadores, el balón y el aro
- * siempre dentro. La lente no cambia nunca: se acerca o se aleja sobre raíles, despacio y sin sacudidas.
+ * siempre dentro. La lente no cambia nunca: se acerca o se aleja sobre raíles, despacio y sin cortes. Un mate o el punto final la empujan
+ * unos centímetros hacia el aro, siempre dentro del margen de seguridad.
  */
 class RealisticBasketballCamera {
     val camera = PerspectiveCamera(LENS, 1280f, 720f).apply {
@@ -35,6 +37,27 @@ class RealisticBasketballCamera {
     private var orbiting = false
     private var orbitClock = 0f
 
+    /** Empujón hacia la jugada, en metros, con su velocidad; y acercamiento sostenido al terminar el partido. */
+    private var push = 0f
+    private var pushSpeed = 0f
+    private var close = 0f
+
+    fun react(cue: Cue) {
+        val kick = when (cue.kind) {
+            CueKind.POSTER, CueKind.VICTORY -> 1f
+            CueKind.SHOWTIME, CueKind.PIN -> 0.8f
+            CueKind.DUNK -> 0.55f
+            else -> return
+        }
+        pushSpeed = max(pushSpeed, kick * KICK)
+    }
+
+    private fun recoil(dt: Float, ended: Boolean) {
+        pushSpeed += (-PUSH_OMEGA * PUSH_OMEGA * push - 2f * PUSH_DAMP * PUSH_OMEGA * pushSpeed) * dt
+        push = MathUtils.clamp(push + pushSpeed * dt, -0.05f, MAX_PUSH)
+        close += ((if (ended) END_CLOSE else 0f) - close) * min(1f, 1.4f * dt)
+    }
+
     fun resize(width: Int, height: Int) {
         camera.viewportWidth = width.toFloat()
         camera.viewportHeight = height.toFloat()
@@ -44,6 +67,9 @@ class RealisticBasketballCamera {
     /** Olvida la posición anterior: el siguiente encuadre entra directo. */
     fun cut() {
         started = false
+        push = 0f
+        pushSpeed = 0f
+        close = 0f
     }
 
     /** Órbita lenta de los menús alrededor de la jugada, con la acción desplazada hacia la derecha. */
@@ -111,7 +137,8 @@ class RealisticBasketballCamera {
         val c = MathUtils.cos(rail.value.x)
         // El eje horizontal de la vista es (-sin, -cos); su derecha, (cos, -sin).
         point.set(rail.value.z * c, AIM_Y, AIM_Z - rail.value.z * s)
-        val back = rail.value.y
+        recoil(dt, session.match.phase == Phase.OVER)
+        val back = rail.value.y - push - close
         wantedPosition.set(point.x + s * back * COS_TILT, point.y + back * SIN_TILT, point.z + c * back * COS_TILT)
         look(wantedPosition, point)
     }
@@ -174,6 +201,13 @@ class RealisticBasketballCamera {
         const val SAFE_BOTTOM = 0.84f
         const val PLAYER_TOP = 1.95f
         const val HOOP_TOP = 3.75f
+
+        /** Empujón: arranque en m/s, muelle y tope. Queda por debajo de [SPARE]: nadie se sale. */
+        const val KICK = 5.2f
+        const val PUSH_OMEGA = 9f
+        const val PUSH_DAMP = 0.85f
+        const val MAX_PUSH = 0.30f
+        const val END_CLOSE = 0.25f
 
         /** Un balón muy alto puede salirse un instante: no se aleja la cámara por él. */
         const val HIGHEST = 4.2f

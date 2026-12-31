@@ -82,6 +82,8 @@ class AutoSwitchController(private val session: GameSession) {
         }
         if (busy(me)) return
         if (urgent) {
+            // Dos pases encadenados no marean al usuario: el segundo cambio espera a que asiente el primero.
+            if (me.active && sinceSwitch < COOLDOWN) return
             urgent = false
             session.takeControl(stopper(me, foe))
             return
@@ -113,7 +115,8 @@ class AutoSwitchController(private val session: GameSession) {
     private fun closer(me: Player, foe: Player): Player? {
         val limit = if (me.active) me.distanceTo(foe) - MARGIN else Float.MAX_VALUE
         var best: Player? = null
-        var bestCost = Float.MAX_VALUE
+        // Más cerca pero ya superado no mejora lo que hay.
+        var bestCost = if (me.active) cost(me, foe) else Float.MAX_VALUE
         for (p in session.players) {
             if (p === me || p.team != me.team || !p.active || p.distanceTo(foe) > limit) continue
             val c = cost(p, foe)

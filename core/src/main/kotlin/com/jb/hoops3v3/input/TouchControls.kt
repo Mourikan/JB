@@ -173,11 +173,11 @@ class TouchControls(var session: GameSession, private val onPause: () -> Unit) :
                 feintPointer = pointer
                 if (session.hasBall(me) || !attacking) session.pressSecondary(me)
             }
-            boardVisible && hits(boardCenter, satelliteRadius, x, y) -> {
+            boardVisible && hits(boardCenter, satelliteRadius, x, y) -> if (boardPointer == NONE) {
                 boardPointer = pointer
                 session.pressLob(me)
             }
-            screenVisible && hits(screenCenter, screenRadius, x, y) -> {
+            screenVisible && hits(screenCenter, screenRadius, x, y) -> if (screenPointer == NONE) {
                 screenPointer = pointer
                 session.pressScreen(me)
             }

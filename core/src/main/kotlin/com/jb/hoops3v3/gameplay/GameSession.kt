@@ -4,6 +4,7 @@ import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.ai.AiSkill
 import com.jb.hoops3v3.ai.TeamAI3v3
+import com.jb.hoops3v3.physics.BreakawayRim
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.TrueBallPhysics240Hz
 import com.jb.hoops3v3.physics.ScoreDetector
@@ -55,6 +56,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val balance = AntiExploitBalancer(this)
     val post = PostUpAndPivotSystem(this)
     val picks = PickAndRollSystem(this, config.seed)
+    val signatures = SignatureMoves(this)
     val check = CheckBall(this, world)
     val meter = ShotMeter()
     private val detector = ScoreDetector()
@@ -78,6 +80,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     /** El último tiro salió en la franja verde: estela verde y dorada. */
     var perfectShot = false
+        private set
+
+    /** Tiros perfectos del usuario desde el inicio: lo vigila el render. */
+    var perfects = 0
         private set
 
     /** Tapones, mates y manotazos limpios. Contador monótono: ni congela ni frena nada. */
@@ -123,6 +129,11 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         private set
     private var shotValue = 1
     private var shotMove = Move.JUMP_SHOT
+    private var shotSignature = Signature.NONE
+
+    /** Jugada de autor con la que se metió la última canasta. */
+    var basketSignature = Signature.NONE
+        private set
     private var takeoffDistance = 0f
     private var shotIsOop = false
     private var hoopHitsSeen = 0
@@ -317,7 +328,9 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     /** Segundo toque de TIRO o FINTA en el aire: rectifica (double-clutch). */
     fun pressClutch(p: Player): Boolean {
+        val from = p.move
         if (!playing || !hasBall(p) || !aerial.clutch(p, foeOf(p))) return false
+        signatures.onClutch(p, from)
         p.holdTime = -1f
         finta.onAdjust(p)
         return true
@@ -374,6 +387,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     /** Llega el quiebre: es ahora, y no al pulsar, cuando el defensor pica o aguanta. */
     private fun sell(p: Player) {
         p.sold = true
+        if (signatures.onSell(p)) {
+            p.opened = true
+            return
+        }
         p.opened = if (p.move == Move.HESI) freeze(p) else wrongFoot(p, p.burst.x, p.burst.z)
     }
 
@@ -509,6 +526,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         balance.step(dt)
         finta.step(dt)
         contacts.step(dt)
+        signatures.step()
         contest.step(dt)
         meter.step(dt, this)
         detector.tick(dt)
@@ -597,7 +615,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             Move.JAB -> if (p.moveTime > JAB_TIME) p.begin(Move.NONE)
             Move.DROP_STEP -> if (p.moveTime > PostUpAndPivotSystem.DROP_TIME) finishWithBall(p)
             Move.STEAL -> steals.step(p, dt)
-            Move.BLOCK -> if (p.reaching) steals.stepIntercept(p)
+            Move.BLOCK -> when {
+                p.reaching -> steals.stepIntercept(p)
+                !p.grounded && p.airTime <= 1.5f * Court.DT && p.signature == Signature.NONE -> signatures.onLeap(p)
+            }
             Move.PASS -> if (!hasBall(p)) p.begin(Move.NONE)
             else -> Unit
         }
@@ -661,7 +682,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val d = p.hoopDistance
         post.shotFrom(p)?.let { return it }
         return when {
-            p.canDunk && (p.pos.z - Court.HOOP_Z) > DUNK_FRONT_COS * d && !wallAhead(p) -> Move.DUNK
+            p.canDunk && (p.pos.z - Court.HOOP_Z) > DUNK_FRONT_COS * d && (!wallAhead(p) || signatures.canPosterize(p)) -> Move.DUNK
             d < Player.LAYUP_RANGE && p.attackingRim() -> Move.LAYUP
             d < Player.HOOK_RANGE && p.pos.z > Court.HOOP_Z - 0.5f -> Move.HOOK
             else -> Move.JUMP_SHOT
@@ -687,7 +708,10 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         takeoffDistance = p.hoopDistance
         p.contested = false
         when (shotKind(p)) {
-            Move.DUNK -> p.jumpToDunk()
+            Move.DUNK -> {
+                p.jumpToDunk()
+                signatures.onDunk(p)
+            }
             Move.LAYUP -> p.jumpToLayup()
             Move.HOOK -> p.jumpToHook()
             else -> takeOffShooting(p)
@@ -696,6 +720,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
 
     /** Presionado y con el stick en contra del aro, el tiro se deja caer hacia atrás. */
     private fun takeOffShooting(p: Player) {
+        if (signatures.onJumpShot(p)) return
         val d = max(p.hoopDistance, 0.01f)
         val x = (p.pos.x - Court.HOOP_X) / d
         val z = (p.pos.z - Court.HOOP_Z) / d
@@ -716,7 +741,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val error = p.holdTime - TAP_TIME - p.optimalAir
         // Soltar muy pronto deja un instante para el segundo toque que rectifica en el aire.
         val grace = if (p.move != Move.CLUTCH && !p.clutched && error < -RETAP_ERROR) RETAP_TIME else 0f
-        if (p.holdTime >= 0f && p.pressClock >= p.holdTime + grace) {
+        if (p.holdTime >= 0f && p.pressClock >= p.holdTime + grace && signatures.loaded(p)) {
             if (p.move == Move.DUNK) releaseDunk(p, error) else releaseShot(p)
         } else if (p.move == Move.DUNK && p.vel.y < 0f && touchesRim()) {
             // Bajó con el balón en la mano: el aro se lo arranca y el choque lo resuelve el motor.
@@ -747,16 +772,22 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val dz = Court.HOOP_Z - p.pos.z
         val sway = (p.vel.z * dx - p.vel.x * dz) / max(sqrt(dx * dx + dz * dz), 0.1f)
         val move = p.move
+        val signature = p.signature
         val touch = move == Move.LAYUP || move == Move.CLUTCH && p.hoopDistance < Player.LAYUP_RANGE
         solver.launch(world.ball, fill, contest.level(p), contestSide(p), sway, touch, balance.greenScale(p))
         startShot(p, move)
         finishRelease(p, fill)
+        if (signature != Signature.NONE) {
+            shotSignature = signature
+            signatures.complete(p, signature)
+        }
     }
 
     private fun releaseDunk(p: Player, error: Float) {
         val ball = world.ball
         val fill = p.fillAt(p.holdTime)
         val oop = aerial.lob?.catcherId == p.index
+        val signature = p.signature
         val dx = Court.HOOP_X - ball.pos.x
         val dz = Court.HOOP_Z - ball.pos.z
         val d = sqrt(dx * dx + dz * dz)
@@ -780,10 +811,14 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         shotIsOop = oop
         if (short == 0f) {
             impact()
-            world.rim.dunk()
+            world.rim.dunk(if (signature == Signature.DUNK_POSTERIZER) BreakawayRim.POSTER_FLEX else if (signature.dunk) BreakawayRim.SHOW_FLEX else BreakawayRim.DUNK_FLEX)
         }
         trail = true
         if (!oop) finishRelease(p, fill)
+        if (signature.dunk && short == 0f) {
+            shotSignature = signature
+            signatures.complete(p, signature)
+        }
     }
 
     private fun finishRelease(p: Player, fill: Float) {
@@ -791,6 +826,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val scale = balance.greenScale(p)
         perfectShot = grade.green(fill, scale)
         trail = trail || perfectShot
+        if (perfectShot && p === controlled) perfects++
         if (p !== controlled) return
         meter.release(fill, grade, scale)
         when {
@@ -806,6 +842,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         shooter = p
         assister = feederOf(p)
         shotMove = kind
+        shotSignature = Signature.NONE
         shotIsOop = false
         shotValue = ScoreDetector.valueFrom(takeoffDistance)
         shotLive = true
@@ -842,7 +879,13 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         }
         // La cápsula corta la cáscara del balón; en bandejas y ganchos el cuerpo va por medio y hay que llegar al centro.
         val kind = if (inHands) owner!!.move else shotMove
-        if (gap > if (kind == Move.LAYUP || kind == Move.CLUTCH || kind == Move.HOOK) BLOCK_RADIUS else BLOCK_RADIUS + Court.R_BALL) return
+        val reach = when {
+            // En persecución llega con el brazo entero y la palma abierta por detrás del balón.
+            p.signature == Signature.BLOCK_CHASEDOWN_PIN -> BLOCK_RADIUS + 0.75f * Court.R_BALL
+            kind == Move.LAYUP || kind == Move.CLUTCH || kind == Move.HOOK -> BLOCK_RADIUS
+            else -> BLOCK_RADIUS + Court.R_BALL
+        }
+        if (gap > reach) return
 
         // Choque contra una mano que sube con el cuerpo y cierra hacia el balón: se resuelve en el marco de la mano.
         push.set(ball.pos).sub(hand)
@@ -860,8 +903,9 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         feedback.show("TAPÓN", toneFor(p.team))
         blocker = p
         blockPoint.set(ball.pos)
+        val pinned = signatures.pin(p)
         // Pegado al cristal: la palma lo aplasta contra el tablero y cae muerto.
-        if (ball.pos.y > PIN_HEIGHT && ball.pos.z in Court.BOARD_Z..Court.BOARD_Z + PIN_DEPTH && abs(ball.pos.x) < 0.95f) {
+        if (ball.pos.y > PIN_HEIGHT && ball.pos.z in Court.BOARD_Z..Court.BOARD_Z + PIN_DEPTH && abs(ball.pos.x) < 0.95f && !pinned) {
             ball.vel.set(ball.vel.x * 0.25f, -0.6f, -2.4f)
         }
         blockAge = 0f
@@ -948,6 +992,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         val label = when {
             points == 0 -> "NO VALE"
             clean && shotIsOop -> "ALLEY-OOP"
+            clean && shotSignature != Signature.NONE -> shotSignature.label
             clean && shotMove == Move.DUNK -> "CLAVADA"
             clean && shotMove == Move.LAYUP -> "DEJADA"
             clean && shotMove == Move.HOOK -> "GANCHO"
@@ -966,6 +1011,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
             basketValue = points
             basketMove = if (clean && shotIsOop) Move.OOP else if (clean) shotMove else Move.NONE
             scorer = shooter?.takeIf { it.team == team }
+            basketSignature = if (clean) shotSignature else Signature.NONE
             celebration.begin(scorer, team, match.busted)
         }
         shotLive = false
@@ -1179,6 +1225,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         contacts.reset()
         bodies.reset()
         contest.reset()
+        signatures.reset()
         inbounding = false
         scorer = null
         assister = null

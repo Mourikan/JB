@@ -230,21 +230,32 @@ class TrueBallPhysics240Hz {
         }
     }
 
-    /** Un balón dormido entre el aro y el tablero, o encima, acaba venciéndose hacia la cancha. */
+    /**
+     * Un balón dormido encima del aro, del canto del tablero, del soporte o del poste acaba venciéndose. Por delante del
+     * cristal cae hacia la cancha; por detrás, hacia fuera.
+     */
     private fun freeStuckBall(dt: Float) {
         val p = ball.pos
-        val perched = p.y > Court.BOARD_MIN_Y - Court.R_BALL && Court.distanceToHoop(p.x, p.z) < STUCK_RANGE
-        val still = p.dst2(before) < STUCK_SPEED * STUCK_SPEED * dt * dt
-        if (!perched || !still) {
+        val perched = p.y > Court.BOARD_MIN_Y - Court.R_BALL && abs(p.x - Court.HOOP_X) < STUCK_SIDE && p.z in STUCK_BACK..STUCK_FRONT
+        if (!perched) {
+            stuckTime = 0f
+            return
+        }
+        if (p.dst2(before) >= STUCK_SPEED * STUCK_SPEED * dt * dt) {
             stuckTime = max(0f, stuckTime - 2f * dt)
-            if (!perched) stuckTime = 0f
             return
         }
         stuckTime += dt
         if (stuckTime < STUCK_TIME) return
         stuckTime = 0f
-        ball.vel.set(if (p.x >= Court.HOOP_X) 0.35f else -0.35f, 0.9f, 1.1f)
+        rescues++
+        val side = if (p.x >= Court.HOOP_X) 1f else -1f
+        if (p.z > Court.BOARD_Z - Court.R_BALL) ball.vel.set(0.30f * side, 0.60f, 1.0f) else ball.vel.set(0.90f * side, 0.60f, -0.35f)
     }
+
+    /** Empujones a balones dormidos desde el inicio (telemetría). */
+    var rescues = 0
+        private set
 
     private fun collideRim(flexing: Boolean = false) {
         val dx = ball.pos.x - Court.HOOP_X
@@ -359,9 +370,10 @@ class TrueBallPhysics240Hz {
         const val HAND_E = 0.45f
         const val BODY_MU = 0.40f
 
-        /** El que suelta el balón no choca con él durante este tiempo. */
         /** Metros por paso con que un cuerpo se quita de encima un balón que ya tenía dentro: lo aparta, no lo teletransporta. */
         private const val BODY_PUSH = 0.02f
+
+        /** El que suelta el balón no choca con él durante este tiempo. */
         const val THROWER_GRACE = 0.15f
 
         /** Relieve de cada superficie, en radianes, y desde qué golpe se nota. */
@@ -376,8 +388,10 @@ class TrueBallPhysics240Hz {
         const val ROLLING_RESISTANCE = 0.025f
         const val HELD_SPIN_DECAY = 0.97f
         private const val CONTACT_SKIN = 0.001f
-        private const val STUCK_RANGE = 1.1f
+        private const val STUCK_SIDE = 1.15f
+        private const val STUCK_BACK = 0f
+        private const val STUCK_FRONT = 2.6f
         private const val STUCK_SPEED = 0.15f
-        private const val STUCK_TIME = 0.6f
+        private const val STUCK_TIME = 0.55f
     }
 }

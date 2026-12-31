@@ -2,6 +2,7 @@ package com.jb.hoops3v3.ai
 
 import com.badlogic.gdx.math.MathUtils
 import com.jb.hoops3v3.gameplay.GameSession
+import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.gameplay.ShotSolver
 import com.jb.hoops3v3.physics.Court
@@ -63,6 +64,8 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
             if (p.fading) FADE_STRAIN else 0f
         val craft = skill.pulse * (1f - 0.02f * (p.attributes.shot - 4))
         return when {
+            // Colgarse del aro no pide la puntería de una bandeja: basta con llegar arriba.
+            p.move == Move.DUNK -> (FAR_AIM + touch * SPREAD_DUNK * craft).coerceIn(0.72f, 1.09f)
             d < INSIDE -> (CLOSE_AIM + touch * (SPREAD_IN - 0.03f * pressure) * type.inside * craft).coerceIn(0.36f, 1.09f)
             d < Court.THREE_POINT_RADIUS -> (FAR_AIM + touch * (SPREAD_MID + 0.01f * pressure) * type.mid * craft).coerceIn(0.72f, 1.09f)
             else -> (FAR_AIM + touch * (SPREAD_THREE - 0.05f * pressure) * type.three * craft).coerceIn(0.74f, 1.09f)
@@ -90,6 +93,7 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
         private const val FAR_AIM = ShotSolver.SWEET - 0.005f
 
         /** Dispersión del pulso sin nadie delante; tapado ya castiga la franja, que se estrecha. */
+        private const val SPREAD_DUNK = 0.09f
         private const val SPREAD_IN = 0.205f
         private const val SPREAD_MID = 0.137f
         private const val SPREAD_THREE = 0.172f

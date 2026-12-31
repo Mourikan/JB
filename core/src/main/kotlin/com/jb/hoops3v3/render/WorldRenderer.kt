@@ -11,7 +11,6 @@ import com.badlogic.gdx.graphics.g3d.attributes.ColorAttribute
 import com.badlogic.gdx.graphics.g3d.environment.DirectionalLight
 import com.badlogic.gdx.math.Vector3
 import com.badlogic.gdx.utils.Disposable
-import com.jb.hoops3v3.animation.Bone
 import com.jb.hoops3v3.gameplay.GameSession
 import java.util.Collections
 import java.util.concurrent.Callable
@@ -85,12 +84,15 @@ class WorldRenderer : Disposable {
     private val handPos = Vector3()
     private var lastSession: GameSession? = null
 
+    /** Euforia de la grada, para el murmullo de fondo. */
+    val excitement: Float get() = court?.crowd?.joy ?: 0f
+
     /** Verdadero mientras falta la cancha pedida o alguno de los jugadores de [session]. */
     fun loading(session: GameSession): Boolean {
         val theme = requested
-        return court?.theme !== theme || session.players.any {
-            it.active && (cast[it.index] == null || (it.index >= GameSession.TEAM && dressed[it.index] !== theme))
-        }
+        if (court?.theme !== theme) return true
+        for (p in session.players) if (p.active && (cast[p.index] == null || p.index >= GameSession.TEAM && dressed[p.index] !== theme)) return true
+        return false
     }
 
     fun request(theme: CourtTheme) {
@@ -198,6 +200,7 @@ class WorldRenderer : Disposable {
             val cue = watcher.cues[i]
             vfx.react(cue, scene.theme)
             scene.crowd.react(cue)
+            view.react(cue)
         }
         scene.crowd.update(dt)
         vfx.update(dt, session, ballPos)
@@ -210,12 +213,12 @@ class WorldRenderer : Disposable {
             val animator = figure(p.index).animator
             // Tras soltarlo, el balón dibujado vuelve poco a poco a su trayectoria en vez de saltar.
             drawnBall.add(animator.ballOffset)
-            if (animator.streaking) hand = animator.joint3d(Bone.R_HAND, handPos)
+            if (animator.streaking) hand = animator.joint3d(animator.streakHand, handPos)
         }
-        if (dt > 0f) vfx.swing(hand)
+        vfx.swing(dt, hand)
         ball.transform.set(drawnBall, body.orientation)
 
-        scene.flex(body.let { session.world.rim })
+        scene.flex(session.world.rim)
         characters.begin()
         for (p in session.players) if (p.active) characters.add(figure(p.index))
         characters.shadows(view.camera, casters)
@@ -224,14 +227,13 @@ class WorldRenderer : Disposable {
         sky.render(dt, view.camera, scene.theme)
 
         batch.begin(view.camera)
-        scene.flex(session.world.rim)
         scene.renderOpaque(batch, environment)
         batch.render(ball, environment)
         batch.end()
         characters.colors()
 
         glaze.begin(view.camera, depth = true)
-        overlay.render(view.camera, session, scene.theme, positions, drawnBall)
+        overlay.render(dt, view.camera, session, scene.theme, positions, drawnBall)
         vfx.render(view.camera, scene.theme, drawnBall)
         glaze.end()
 

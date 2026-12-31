@@ -13,6 +13,7 @@ import com.jb.hoops3v3.gameplay.MatchConfig
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.gameplay.Player
+import com.jb.hoops3v3.gameplay.Signature
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.render.CourtTheme
 import com.jb.hoops3v3.render.GltfCharacter
@@ -25,7 +26,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/** Los 22 estados sobre los `.glb` de verdad: papel, articulaciones, pies, palmas y suavidad en partidos completos. Necesita GL. */
+/** Los 29 estados sobre los `.glb` de verdad: papel, articulaciones, pies, palmas y suavidad en partidos completos. Necesita GL. */
 class CleanAnimatorTest(private val failures: MutableList<String>) {
     private fun verify(ok: Boolean, message: () -> String) {
         if (!ok) failures.add(message())
@@ -36,7 +37,7 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
     private fun blame(kind: String) = where.merge(kind, 1, Int::plus)
 
     fun run() {
-        verify(AnimState.entries.size == 22) { "Hay ${AnimState.entries.size} estados" }
+        verify(AnimState.entries.size == 29) { "Hay ${AnimState.entries.size} estados" }
         val sun = SunShadow(1024, 18f, 40f).apply { set(Color.WHITE, Vector3(-0.4f, -1f, -0.35f).nor()) }
         val renderer = GltfCharacterRenderer(sun, true)
         val theme = CourtTheme.ROOFTOP
@@ -45,7 +46,8 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
             renderer.create(look, KitPainter.paint(look, it + 1, renderer.mask(look.gender)))
         }
         play(cast, 600, 21)
-        play(cast, 60 * 40, 47, ::stage)
+        play(cast, 60 * 40, 47, director = ::stage)
+        play(cast, ACT * 7 * 6, 19, scenes = true)
         play(cast, 60 * 150, 33)
         cast.forEach { it.dispose() }
         renderer.dispose()
@@ -67,6 +69,13 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
             AnimState.DRIBBLE, AnimState.FINTA_CROSSOVER -> if (!has) "$state sin balón" else null
             AnimState.JUMP_SHOT -> if (!has && p.grounded) "tiro sin balón" else null
             AnimState.LAYUP, AnimState.DUNK -> if (!has && p.grounded) "$state en el suelo sin balón" else null
+            AnimState.DUNK_360_SPIN -> star(p, Signature.DUNK_360_SPIN)
+            AnimState.DUNK_WINDMILL_EXTREME -> star(p, Signature.DUNK_WINDMILL_EXTREME)
+            AnimState.DUNK_POSTERIZER -> star(p, Signature.DUNK_POSTERIZER)
+            AnimState.LAYUP_JELLY_360 -> star(p, Signature.LAYUP_JELLY_360)
+            AnimState.SHAMMGOD_BREAK -> if (!has) "shammgod sin balón" else star(p, Signature.SHAMMGOD_BREAK)
+            AnimState.BLOCK_CHASEDOWN_PIN -> star(p, Signature.BLOCK_CHASEDOWN_PIN)
+            AnimState.STEPBACK_FADE_SIGNATURE -> if (p.signature == Signature.STEPBACK_FADE_SIGNATURE || p.follow > 0f) null else "paso atrás sin tiro"
             AnimState.IDLE -> if (live && p.grounded && !has && session.handler.owner?.let { it.team != p.team } == true) "defensor en IDLE" else null
             AnimState.DEFENSE_STANCE -> if (live && session.handler.owner?.team == p.team) "defensa con el balón en su equipo" else null
             AnimState.CELEBRATE -> if (session.celebration.roleOf(p) != Celebration.CELEBRATE) "festejo sin canasta" else null
@@ -75,6 +84,8 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
             else -> null
         }
     }
+
+    private fun star(p: Player, s: Signature) = if (p.signature == s) null else "$s sin jugada"
 
     /** Las jugadas de fundamentos que la IA hace de vez en cuando, seguidas y con la mano del usuario. Verdadero si acaba de recolocar. */
     private fun stage(session: GameSession, n: Int): Boolean {
@@ -135,8 +146,9 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
     private val total = IntArray(AnimState.entries.size)
     private var act = 0
 
-    private fun play(cast: Array<GltfCharacter>, frames: Int, seed: Int, director: ((GameSession, Int) -> Boolean)? = null) {
-        val session = GameSession(MatchConfig(target = 999, userControlled = director != null, seed = seed))
+    private fun play(cast: Array<GltfCharacter>, frames: Int, seed: Int, scenes: Boolean = false, director: ((GameSession, Int) -> Boolean)? = null) {
+        var act: SignatureStage? = null
+        var session = GameSession(MatchConfig(target = 999, userControlled = director != null, seed = seed))
         val at = Array(6) { Vector3() }
         val ball = Vector3()
         val a = Vector3()
@@ -181,8 +193,16 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
             return 180f - MathUtils.acos(MathUtils.clamp(a.dot(c), -1f, 1f)) * MathUtils.radiansToDegrees
         }
         for (n in 0 until frames) {
-            val moved = director?.invoke(session, n) ?: false
-            session.update(FRAME)
+            var moved = director?.invoke(session, n) ?: false
+            if (scenes) {
+                // Cada jugada de autor, varias veces por cada lado, con los botones del partido.
+                if (n % ACT == 0) {
+                    act = (1 + n / ACT % 7).let { SignatureStage(Signature.entries[it], n / ACT / 7, tired = it == 2 && n / ACT / 7 > 3) }
+                    session = act.session
+                    moved = true
+                }
+                act!!.tick()
+            } else session.update(FRAME)
             ball.set(session.world.ball.prevPos).lerp(session.world.ball.pos, session.alpha)
             for (p in session.players) {
                 at[p.index].set(p.prevPos).lerp(p.pos, session.alpha)
@@ -282,11 +302,14 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
         verify(gripSum / max(grips, 1) < 0.04f) { "Balón a ${gripSum / grips} m de la palma" }
         verify(snaps <= frames / 300) { "$snaps tirones de mano" }
         for (s in AnimState.entries) total[s.ordinal] += seen[s.ordinal]
-        if (frames > 5000) for (s in AnimState.entries) verify(total[s.ordinal] > 0) { "El estado $s no aparece nunca" }
+        if (frames > 5000 && !scenes) for (s in AnimState.entries) verify(total[s.ordinal] > 0) { "El estado $s no aparece nunca" }
         where.clear()
     }
 
     private companion object {
         const val FRAME = 1f / 60f
+
+        /** Cuadros de cada jugada de autor. */
+        const val ACT = 170
     }
 }

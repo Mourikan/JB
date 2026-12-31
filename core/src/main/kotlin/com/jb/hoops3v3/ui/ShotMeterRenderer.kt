@@ -1,5 +1,6 @@
 package com.jb.hoops3v3.ui
 
+import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.MathUtils
@@ -7,6 +8,7 @@ import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.Contest
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.render.Palette
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
@@ -46,7 +48,7 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
         val edge = BORDER / tall
         val perfect = meter.perfect
         val grade = meter.grade
-        val follow = if (meter.released || meter.fill < 0.02f) 1f else GLIDE
+        val follow = if (meter.released || meter.fill < 0.02f) 1f else 1f - exp(-GLIDE * Gdx.graphics.deltaTime)
         from += (meter.greenFrom - from) * follow
         to += (meter.greenTo - to) * follow
         val burnt = meter.fill > meter.greenTo
@@ -116,8 +118,8 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
         const val TAG_TIME = 0.95f
         const val LABEL = 21f
 
-        /** Parte del camino que recorre la franja en cada cuadro. */
-        const val GLIDE = 0.22f
+        /** Rapidez con que la franja se desliza a su nuevo ancho, por segundo. */
+        const val GLIDE = 15f
         val TRACK = Color(0.10f, 0.09f, 0.16f, 1f)
         val ORANGE = Color(1f, 0.42f, 0.12f, 1f)
         val LIME = Color(0.80f, 0.95f, 0.18f, 1f)

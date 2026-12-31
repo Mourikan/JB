@@ -6,8 +6,10 @@ import com.jb.hoops3v3.physics.BallMode
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.TrueBallPhysics240Hz
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class BallState {
@@ -305,7 +307,13 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
                 side = 0.10f
                 rate = 32f
             }
-            Move.DUNK -> {
+            Move.DUNK -> if (p.signature.dunk && p.airTime < p.apexTime) {
+                showcase(p)
+                height = ideal.y
+                front = ideal.z
+                side = ideal.x
+                rate = 38f
+            } else {
                 height = DUNK_HEIGHT
                 // Pasado el ápice el brazo sigue de largo: soltar tarde estrella el balón contra el aro.
                 front = p.armReach + max(0f, p.airTime - p.apexTime) * DUNK_ARM_SWING
@@ -314,12 +322,13 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
             }
             Move.CLUTCH -> {
                 // Retracción: abajo y al costado, fuera del alcance del taponador; luego muñeca.
-                val tucked = p.airTime < p.optimalAir - 0.17f
-                height = if (tucked) 1.22f else CLUTCH_RELEASE_HEIGHT
+                val jelly = p.signature == Signature.LAYUP_JELLY_360
+                val tucked = p.airTime < p.optimalAir - if (jelly) 0.22f else 0.17f
+                height = if (tucked) (if (jelly) 1.38f else 1.22f) else CLUTCH_RELEASE_HEIGHT
                 front = if (tucked) 0.24f else 0.30f
                 // Junto al aro el brazo se estira para soltar por el costado.
-                side = (if (tucked) 0.26f else if (p.hoopDistance < 1.1f) 0.58f else 0.34f) * p.clutchSide
-                rate = 36f
+                side = (if (tucked) 0.26f else if (p.hoopDistance < 1.1f && !jelly) 0.58f else 0.34f) * p.clutchSide
+                rate = if (jelly) 27f else 36f
             }
             Move.LAYUP -> {
                 // Sube con una mano, del costado a lo más alto.
@@ -384,6 +393,11 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
         ideal.setZero().mulAdd(p.forward, front).mulAdd(p.right, side)
         ideal.y = height
         clearRim(p)
+        if (p.twirl != 0f) {
+            // El balón gira con el cuerpo que lo abraza: el muelle solo corrige lo demás.
+            offset.rotateRad(Vector3.Y, p.twirl)
+            handVel.rotateRad(Vector3.Y, p.twirl)
+        }
         // Los brazos son un muelle con amortiguamiento crítico: el balón pesa, frena y arranca, nunca salta.
         val limit = if (p.move == Move.NONE) HAND_SPEED else GESTURE_SPEED
         val x = 1f / (1f + 2f * rate * dt + rate * rate * dt * dt)
@@ -393,6 +407,35 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
         if (ball.pos.y < Court.R_BALL) ball.pos.y = Court.R_BALL
         world.keepOffBackboard()
         ball.vel.set(ball.pos).sub(previous).scl(1f / dt)
+    }
+
+    /** Recorrido del balón en los mates de autor, en [ideal]: x al costado derecho, y de altura, z por delante. */
+    private fun showcase(p: Player) {
+        // El brazo llega con unas centésimas de retraso: se le manda ya adónde tiene que estar.
+        val u = MathUtils.clamp((p.airTime + SHOW_LEAD) / p.apexTime, 0f, 1f)
+        val hand = p.handSide
+        when (p.signature) {
+            Signature.DUNK_360_SPIN -> {
+                // Recogido contra el pecho mientras gira y arriba al abrirse.
+                val k = MathUtils.clamp((u - 0.56f) / 0.38f, 0f, 1f).let { it * it * (3f - 2f * it) }
+                ideal.set(MathUtils.lerp(0.02f, 0.10f, k) * hand, MathUtils.lerp(1.40f, DUNK_HEIGHT, k), MathUtils.lerp(0.30f, p.armReach, k))
+            }
+            Signature.DUNK_WINDMILL_EXTREME -> {
+                // Círculo entero en el plano del costado: baja por delante, pasa junto a la cadera, sube por detrás y remata.
+                val s = 0.30f * u + 0.70f * u * u * (3f - 2f * u)
+                val angle = MathUtils.lerp(WINDMILL_FROM, WINDMILL_TO, s)
+                val r = if (s < 0.7f) MathUtils.lerp(0.48f, 0.60f, s / 0.7f) else MathUtils.lerp(0.60f, 1.02f, (s - 0.7f) / 0.3f)
+                // Por detrás del hombro el brazo se abre: ahí no llega más allá.
+                val back = max(0f, -cos(angle))
+                ideal.set((MathUtils.lerp(0.20f, 0.40f, sin(MathUtils.PI * s)) + 0.06f * back) * hand, WINDMILL_HEIGHT + r * sin(angle), r * cos(angle) * (1f - 0.42f * back))
+            }
+            else -> {
+                // Póster: el balón, armado atrás y arriba con una sola mano, cae por encima del que está debajo.
+                val k = MathUtils.clamp((u - 0.62f) / 0.36f, 0f, 1f).let { it * it * (3f - 2f * it) }
+                val load = MathUtils.clamp(u / 0.40f, 0f, 1f)
+                ideal.set(MathUtils.lerp(0.26f, 0.08f, k) * hand, MathUtils.lerp(MathUtils.lerp(1.85f, 2.18f, load), DUNK_HEIGHT, k), MathUtils.lerp(MathUtils.lerp(0.24f, -0.10f, load), p.armReach, k))
+            }
+        }
     }
 
     /**
@@ -435,6 +478,8 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
         stateTime = 0f
         val d = p.dribble
         armPoint(p, d, p.handSide, to)
+        // En la de autor el brazo se estira del todo: se le ve ofrecer el balón.
+        if (p.signature == Signature.SHAMMGOD_BREAK) to.mulAdd(p.right, 0.10f * p.handSide).mulAdd(p.forward, 0.08f)
         toVel.set(0f, 0f, 0f)
         stroke = max((loadOf(d) - p.feint) * d.time / p.pace, to.dst(from) / CARRY_SPEED).coerceIn(0.05f, 0.26f)
     }
@@ -698,6 +743,12 @@ class BallHandler(private val world: TrueBallPhysics240Hz) {
         private const val PIVOT_SPEED = 0.7f
         const val RELEASE_HEIGHT = 2.28f
         private const val DUNK_HEIGHT = 2.44f
+        private const val SHOW_LEAD = 0.05f
+
+        /** Molino: centro del círculo y ángulos desde el frente, en radianes. */
+        private const val WINDMILL_HEIGHT = 1.46f
+        private const val WINDMILL_FROM = 1.00f
+        private const val WINDMILL_TO = 1.22f - MathUtils.PI2
         private const val DUNK_ARM_SWING = 3.4f
         private const val CLUTCH_RELEASE_HEIGHT = 2.24f
         private const val HAND_SWITCH_SPEED = 1.2f

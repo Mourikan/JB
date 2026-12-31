@@ -11,6 +11,7 @@ import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.NetPhysics
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 /** Geometría dinámica en el mundo: sombras, anillos, brillo del arco, halos y conos de las farolas, barra de tiro y red. */
@@ -26,8 +27,9 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     private var arcGlow = 0f
     private var arcBeat = 0f
 
+    /** [dt]: el brillo del arco late en segundos, no en cuadros. */
     fun render(
-        camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
+        dt: Float, camera: Camera, session: GameSession, theme: CourtTheme, positions: Array<Vector3>, ballPos: Vector3
     ) {
         net(camera, session.world.net)
         for (p in session.players) {
@@ -37,7 +39,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         }
         shadow(ballPos.x, ballPos.z, Court.R_BALL * 1.7f, Court.R_BALL * 1.7f, 0f, ballPos.y - Court.R_BALL, 0.020f)
         session.controlled?.let { markers(session, it, positions) }
-        arc(session)
+        arc(dt, session)
         batch.luminous = true
         lamps(camera, theme)
         batch.luminous = false
@@ -47,8 +49,8 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     private fun markers(session: GameSession, me: Player, positions: Array<Vector3>) {
         val at = positions[me.index]
         // Contorno oscuro bajo el amarillo: se lee igual sobre asfalto, pintura o tierra.
-        ring(at.x, at.z, 0.45f, 0.64f, ink(Palette.INK, 0.55f))
-        ring(at.x, at.z, 0.49f, 0.60f, ink(Palette.SUN_YELLOW, 1f))
+        ring(at.x, at.z, 0.50f, 0.62f, ink(Palette.INK, 0.45f))
+        ring(at.x, at.z, 0.53f, 0.59f, ink(Palette.SUN_YELLOW, 1f))
         // Al cambiar de jugador una onda se cierra sobre él.
         val fresh = 1f - session.autoSwitch.sinceSwitch / SWITCH_FLASH
         if (fresh > 0f) ring(at.x, at.z, 0.64f + 0.75f * fresh, 0.72f + 0.80f * fresh, ink(Palette.SUN_YELLOW, 0.85f * fresh))
@@ -137,11 +139,11 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     }
 
     /** Con el balón recién ganado, la línea pintada del arco brilla hasta que se cruza hacia fuera. */
-    private fun arc(session: GameSession) {
+    private fun arc(dt: Float, session: GameSession) {
         val on = session.match.mustClear && session.match.phase == Phase.LIVE_PLAY
-        arcGlow += ((if (on) 1f else 0f) - arcGlow) * if (on) 0.10f else 0.06f
+        arcGlow += ((if (on) 1f else 0f) - arcGlow) * (1f - exp(-dt * if (on) 6.3f else 3.7f))
         if (arcGlow < 0.02f) return
-        arcBeat = (arcBeat + 0.05f) % MathUtils.PI2
+        arcBeat = (arcBeat + 3f * dt) % MathUtils.PI2
         val alpha = arcGlow * (0.50f + 0.14f * sin(arcBeat))
         val color = if (session.match.possession == 0) Palette.SUN_YELLOW else Palette.IVORY
         val line = Court.THREE_POINT_RADIUS - LINE_HALF
@@ -233,7 +235,11 @@ class OverlayRenderer(private val batch: GlazeBatch) {
 
     private fun net(camera: Camera, net: NetPhysics) {
         val cords = net.cords
-        for (i in cords.indices step 2) cord(camera, net, cords[i], cords[i + 1])
+        var i = 0
+        while (i + 1 < cords.size) {
+            cord(camera, net, cords[i], cords[i + 1])
+            i += 2
+        }
         val last = NetPhysics.NODES - NetPhysics.COLUMNS
         for (c in 0 until NetPhysics.COLUMNS) cord(camera, net, last + c, last + (c + 1) % NetPhysics.COLUMNS)
     }
