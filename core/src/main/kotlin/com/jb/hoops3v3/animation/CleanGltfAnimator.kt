@@ -14,6 +14,7 @@ import com.jb.hoops3v3.gameplay.Dribble
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Move
 import com.jb.hoops3v3.gameplay.Phase
+import com.jb.hoops3v3.gameplay.OffBall
 import com.jb.hoops3v3.gameplay.Player
 import com.jb.hoops3v3.gameplay.Signature
 import com.jb.hoops3v3.physics.Court
@@ -150,6 +151,10 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
     // Brazos: peso, muñeca, dedos y dorso, en el espacio del modelo.
     private val armWeight = FloatArray(2)
     private val armWant = FloatArray(2)
+
+    /** Mano levantada pidiendo el balón, de 0 a 1. */
+    var calling = 0f
+        private set
     private val wrist = Array(2) { Vector3() }
     private val fingers = Array(2) { Vector3() }
     private val back = Array(2) { Vector3() }
@@ -322,7 +327,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
             has && handler.dribbling -> if (p.posting) AnimState.POST_UP_BACKDOWN else AnimState.DRIBBLE
             has && handler.heldClock < CATCH_TIME || !has && arriving(session, p) -> AnimState.CATCH
             p.screening && p.grounded -> AnimState.SCREEN_SET
-            p.sealing && p.grounded -> AnimState.BOX_OUT_SEAL
+            p.sealing && p.grounded && handler.owner == null -> AnimState.BOX_OUT_SEAL
             p.grounded && p.closeout > (if (state == AnimState.CLOSEOUT_HAND_UP) 0.10f else 0.35f) && guarding(session, p) -> AnimState.CLOSEOUT_HAND_UP
             guarding(session, p) && !(running(p, speed)) -> AnimState.DEFENSE_STANCE
             speed > (if (state == AnimState.SPRINT) 2.9f else 3.3f) -> AnimState.SPRINT
@@ -401,6 +406,8 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         carriage(dt, player, session, cut)
         torso()
         for (side in 0..1) leg(dt, side, player, cut)
+        val asks = !has && player.grounded && (player.offBall == OffBall.CALL || player.offBall == OffBall.ROLL)
+        calling = if (cut) (if (asks) 1f else 0f) else MathUtils.clamp(calling + (if (asks) dt else -dt) / CALL_FADE, 0f, 1f)
         for (side in 0..1) armWant[side] = 0f
         for (s in STATES) if (weights[s.ordinal] > 0.001f) reachFor(s, weights[s.ordinal], session, player)
         for (side in 0..1) arm(dt, side, cut)
@@ -795,7 +802,14 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         val holding = has && session.handler.state == BallState.HELD
         val main = if (p.handSide > 0f) 1 else 0
         when (s) {
-            AnimState.IDLE, AnimState.JOG, AnimState.SPRINT -> if (holding) bothHands(w)
+            AnimState.IDLE, AnimState.JOG, AnimState.SPRINT -> if (holding) bothHands(w) else if (calling > 0.01f) {
+                // Abierto: una mano arriba, a la vista del que lleva el balón.
+                // Sube por delante del cuerpo, de la cadera a la cabeza, no en cruz.
+                val lift = ease(calling)
+                tips.set(0f, MathUtils.lerp(-0.2f, 0.96f, lift), MathUtils.lerp(0.98f, 0.28f, lift))
+                dorsal.set(0f, MathUtils.lerp(0.98f, 0.28f, lift), MathUtils.lerp(0.2f, -0.96f, lift))
+                pointAt(main, w * min(calling * 4f, 1f), 0.24f, MathUtils.lerp(0.98f, 1.96f, lift), 0.20f + 0.18f * MathUtils.sin(lift * MathUtils.PI))
+            }
             AnimState.CATCH -> if (holding) bothHands(w) else for (side in 0..1) {
                 // Los brazos salen al encuentro del balón que llega.
                 tips.set(0f, 0.75f, 0.65f)
@@ -1343,6 +1357,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
 
         /** Parte del ciclo en que cada pie apoya y no puede moverse. */
         private const val STANCE_SHARE = 0.30f
+        private const val CALL_FADE = 0.38f
         private const val MAX_SLIP = 0.26f
         private const val STEP_LIFT = 0.3f
         private const val FEET_GAP = 0.05f

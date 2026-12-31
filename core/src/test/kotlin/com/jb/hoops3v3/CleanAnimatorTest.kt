@@ -182,6 +182,8 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
         var open = 0f
         var squat = 0f
         var runs = 0
+        var raised = 0
+        var high = 0
         var crosses = 0
 
         fun flex(c0: GltfCharacter, x: Bone, y: Bone, z: Bone): Float {
@@ -260,6 +262,11 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
                 }
                 // Brazos en cruz: muñeca a la altura del hombro y separada del cuerpo sin que nadie lo pida.
                 if (anim.weightOf(AnimState.IDLE) + anim.weightOf(AnimState.JOG) + anim.weightOf(AnimState.SPRINT) > 0.999f && !session.hasBall(p)) for (side in 0..1) {
+                    // La que pide el balón la pide él: arriba del todo tiene que verse por encima de la cabeza.
+                    if (anim.calling > 0f && side == (if (p.handSide > 0f) 1 else 0)) {
+                        if (anim.calling >= 1f) { raised++; if (anim.joint3d(Bone.HANDS[side], b).y - at[p.index].y > 1.75f) high++ }
+                        continue
+                    }
                     anim.joint3d(Bone.UPPER_ARMS[side], a)
                     anim.joint3d(Bone.HANDS[side], b)
                     if (b.y > a.y - 0.15f && sqrt((a.x - b.x).let { it * it } + (a.z - b.z).let { it * it }) > 0.35f) { crosses++; blame("brazo en cruz en ${anim.state}") }
@@ -292,7 +299,8 @@ class CleanAnimatorTest(private val failures: MutableList<String>) {
             gripSum / max(grips, 1), gripWorst, gaps.sorted().getOrElse(gaps.size / 2) { 0f }, 100f * slide / max(travel, 0.01f), snaps, fastest,
             if (idles > 0 && guards > 0) guardHip / guards - idleHip / idles else 0f, open, squat / max(runs, 1)))
         println("    " + AnimState.entries.joinToString { "$it ${seen[it.ordinal]}" })
-        println("    peor agarre en $worstGrip")
+        println("    peor agarre en $worstGrip; $high de $raised cuadros pidiendo el balón con la mano por encima de la cabeza")
+        verify(high >= raised * 0.9f) { "Solo $high de $raised manos llegan arriba al pedir el balón" }
         where.entries.sortedByDescending { it.value }.take(8).forEach { println("    ${it.key}: ${it.value}") }
         verify(invalid == 0) { "$invalid estados inválidos" }
         verify(broken == 0) { "$broken cuerpos con NaN" }

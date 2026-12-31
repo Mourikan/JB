@@ -12,7 +12,12 @@ import kotlin.math.sqrt
  * bloqueador continúa al aro o se abre al triple según lo hundido que esté su par.
  */
 class PickAndRollSystem(private val session: GameSession, seed: Int) {
-    enum class Stage { IDLE, COMING, SET, ROLL, POP }
+    enum class Stage {
+        IDLE, COMING, SET, ROLL, POP,
+
+        /** La defensa salta antes del contacto: el bloqueador se va al aro sin llegar a bloquear. */
+        SLIP
+    }
 
     /** Respuesta de la defensa. */
     enum class Coverage { NONE, SWITCH, UNDER, OVER }
@@ -48,6 +53,12 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
     var rolls = 0
         private set
     var pops = 0
+        private set
+    var slips = 0
+        private set
+
+    /** Pantallas que el portador no quiso: el bloqueador se despega y abre la cancha. */
+    var unused = 0
         private set
     val coverages = IntArray(Coverage.entries.size)
 
@@ -97,13 +108,14 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
     /** Botón PANTALLA. */
     fun request(p: Player): Boolean = available(p) && call(p)
 
-    /** El compañero sin balón más cercano. */
+    /** El compañero que mejor puede subir a bloquear. */
     private fun mateFor(p: Player): Player? {
         var best: Player? = null
         var nearest = Float.MAX_VALUE
         for (m in session.players) {
             if (m === p || m.team != p.team || !m.active || !m.balanced) continue
-            val d = m.distanceTo(p)
+            // Bloquear es cosa del grande: sube él aunque le pille algo más lejos.
+            val d = m.distanceTo(p) - if (m.index % GameSession.TEAM == BIG) BIG_BONUS else 0f
             if (d < nearest) {
                 nearest = d
                 best = m
@@ -164,7 +176,7 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
         when (stage) {
             Stage.COMING -> coming(p, s, g)
             Stage.SET -> set(p, s, g)
-            Stage.ROLL, Stage.POP -> if (clock > CONTINUE_TIME || owner == null && session.passes.active == null) end(REST) else follow(s)
+            Stage.ROLL, Stage.POP, Stage.SLIP -> if (clock > CONTINUE_TIME || owner == null && session.passes.active == null) end(REST) else follow(s)
             Stage.IDLE -> Unit
         }
     }
@@ -198,10 +210,14 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
         aim(p, g)
         val x = spot.x - s.pos.x
         val z = spot.z - s.pos.z
-        if (x * x + z * z < ARRIVED * ARRIVED && s.grounded) {
+        if (x * x + z * z < ARRIVED * ARRIVED && s.grounded && s.speed < PLANT_SPEED) {
             s.screening = true
             sets++
             enter(Stage.SET)
+            return
+        }
+        if (clock > SLIP_FROM && x * x + z * z < SLIP_RANGE * SLIP_RANGE && jumped(p, s, g)) {
+            slip(s)
             return
         }
         if (clock > COMING_LIMIT || p.pos.z < PERIMETER_Z - 1.2f) end(RETRY)
@@ -210,21 +226,45 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
     private fun set(p: Player, s: Player, g: Player) {
         // Los pies ya no se mueven: la dirección del carril se queda como estaba al plantarse.
         spot.set(s.pos)
+        if (!struck && jumped(p, s, g)) {
+            slip(s)
+            return
+        }
         val along = (p.pos.x - s.pos.x) * lane.x + (p.pos.z - s.pos.z) * lane.z
         val coming = p.vel.x * lane.x + p.vel.z * lane.z
         if (coverage == Coverage.NONE && (struck || coming > 0.8f && along > -1.3f)) cover(p, s, g)
         val used = along > -0.15f && p.distanceTo(s) < 1.7f || struck && g.distanceTo(p) > 1.35f
-        if (used && clock > 0.15f || clock > SCREEN_TIME) release(p, s)
+        if (used && clock > 0.15f) release(p, s)
+        else if (clock > SCREEN_TIME) {
+            // No la ha querido: fuera de ahí, que estorba.
+            unused++
+            end(REST)
+        }
     }
 
-    /** Decide la defensa, con lo que tiene delante: al tirador se le persigue; al resto, por detrás; y a veces, cambio. */
+    /** La defensa se adelanta: el del balón ya pelea por encima, o el del bloqueador ha saltado al portador. */
+    private fun jumped(p: Player, s: Player, g: Player): Boolean {
+        val over = (g.pos.x - s.pos.x) * lane.x + (g.pos.z - s.pos.z) * lane.z
+        if (over > OVER_EARLY && g.distanceTo(p) < 1.7f && g.distanceTo(s) < 2.2f) return true
+        val big = defenderOf(s) ?: return false
+        return big !== g && big.distanceTo(p) < HEDGE && big.distanceTo(s) > 1.1f && big.hoopDistance > s.hoopDistance - 0.3f
+    }
+
+    private fun slip(s: Player) {
+        s.screening = false
+        slips++
+        enter(Stage.SLIP)
+        follow(s)
+    }
+
+    /** Lee la defensa según quién lleva el balón: al tirador se le persigue por encima; al que solo penetra, por detrás; y si el bloqueo ha atrapado de lleno, cambio. */
     private fun cover(p: Player, s: Player, g: Player) {
         val big = defenderOf(s)
         val roll = next()
         val shooter = p.index % GameSession.TEAM == 0 && p.hoopDistance < 7.8f
         coverage = when {
-            big != null && big !== g && big.balanced && big.distanceTo(p) < 3.2f && roll < 0.45f -> Coverage.SWITCH
-            shooter && roll < 0.85f -> Coverage.OVER
+            big != null && big !== g && big.balanced && big.distanceTo(p) < 3.2f && roll < (if (struck && g.snagged > 0f) 0.65f else 0.20f) -> Coverage.SWITCH
+            shooter -> Coverage.OVER
             else -> Coverage.UNDER
         }
         coverages[coverage.ordinal]++
@@ -245,15 +285,15 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
         s.screening = false
         val big = defenderOf(s)
         val sunk = big == null || big.hoopDistance < s.hoopDistance - SUNK || big.distanceTo(p) < 1.2f && big.distanceTo(s) > 2f
-        // Con cambio de marca hay un pequeño a la espalda: se continúa siempre.
-        val pop = sunk && coverage != Coverage.SWITCH && s.hoopDistance > 4f
+        // Con cambio de marca, o con el defensor atrapado en el bloqueo, hay dos contra uno hacia el aro: se continúa.
+        val pop = sunk && !(coverage == Coverage.OVER && guard!!.snagged > 0f) && coverage != Coverage.SWITCH && s.hoopDistance > 4f
         if (pop) pops++ else rolls++
         enter(if (pop) Stage.POP else Stage.ROLL)
         follow(s)
     }
 
     private fun follow(s: Player) {
-        if (stage == Stage.ROLL) spot.set(MathUtils.clamp(s.pos.x * 0.25f, -0.9f, 0.9f), 0f, Court.HOOP_Z + 1.1f)
+        if (stage != Stage.POP) spot.set(MathUtils.clamp(s.pos.x * 0.25f, -0.9f, 0.9f), 0f, Court.HOOP_Z + 1.1f)
         else {
             val d = max(s.hoopDistance, 0.5f)
             val out = Court.THREE_POINT_RADIUS + 0.45f
@@ -269,7 +309,11 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
 
     /** Un rival se ha estampado contra la pantalla de [s]: el cuerpo lo para y lo deja enganchado un momento. */
     internal fun onContact(s: Player, foe: Player, closing: Float) {
-        if (stage != Stage.SET || s !== screener) return
+        if (s !== screener) {
+            session.ai.offense.onScreen(s, foe)
+            return
+        }
+        if (stage != Stage.SET) return
         foe.snagged = SNAG_TIME
         if (struck) return
         struck = true
@@ -308,7 +352,7 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
         private const val TIGHT = 1.25f
 
         /** Lo que aguanta plantado. */
-        const val SCREEN_TIME = 1.8f
+        const val SCREEN_TIME = 1.5f
 
         /** Entre una pantalla y la siguiente. */
         const val REST = 6.5f
@@ -316,10 +360,19 @@ class PickAndRollSystem(private val session: GameSession, seed: Int) {
         private const val RETRY = 1.2f
         private const val LATE = 4.5f
         private const val GUARDED = 2.9f
+        private const val BIG = 2
+        private const val BIG_BONUS = 2.5f
+        private const val SLIP_FROM = 0.35f
+        private const val SLIP_RANGE = 1.5f
+        private const val OVER_EARLY = -0.45f
+        private const val HEDGE = 2f
         private const val SHOULDER = 0.80f
         private const val BEHIND = 0.10f
         private const val LEAD = 0.12f
         private const val ARRIVED = 0.22f
+
+        /** Llega frenado: nadie se planta patinando. */
+        private const val PLANT_SPEED = 0.8f
         private const val COMING_LIMIT = 2.8f
         private const val CONTINUE_TIME = 1.9f
         private const val SWITCH_TIME = 3f

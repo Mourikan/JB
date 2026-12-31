@@ -63,7 +63,7 @@ class DefenseTest(private val failures: MutableList<String>) {
                 victim.input.body = i % 2 == 0
                 // Siempre con la mano lejana: el defensor llega por -z.
                 victim.handSide = if (victim.right.z >= 0f) 1f else -1f
-                session.step(Court.DT)
+                session.step(Court.DT, brains = false)
             }
             thief.place(0f, 6f - gap)
             hold(session, thief, 0f, 6f - gap, 0f)
@@ -73,7 +73,7 @@ class DefenseTest(private val failures: MutableList<String>) {
             for (step in 0 until 70) {
                 hold(session, victim, 0f, 6f, toThief + turn)
                 victim.input.body = i % 2 == 0
-                session.step(Court.DT)
+                session.step(Court.DT, brains = false)
                 if (session.match.phase != Phase.LIVE_PLAY) break
             }
             if (session.steals.pokes > 0 || session.handler.owner?.team == 0) stolen++
@@ -103,7 +103,7 @@ class DefenseTest(private val failures: MutableList<String>) {
                 hold(session, victim, 0f, 6f, toThief)
                 victim.input.body = false
                 victim.handSide = if (i % 2 == 0) 1f else -1f
-                session.step(Court.DT)
+                session.step(Court.DT, brains = false)
             }
             thief.place(0f, 6f - gap)
             // Cruza el balón y el defensor mete la mano al verlo salir.
@@ -116,7 +116,7 @@ class DefenseTest(private val failures: MutableList<String>) {
                 val z = session.world.ball.pos.z
                 hold(session, thief, 0f, 6f - gap, 0f)
                 if (session.hasBall(victim)) hold(session, victim, 0f, 6f, toThief)
-                session.step(Court.DT)
+                session.step(Court.DT, brains = false)
                 if (session.steals.pokes == 0) continue
                 val ball = session.world.ball
                 val speed = ball.vel.len()
@@ -186,8 +186,8 @@ class DefenseTest(private val failures: MutableList<String>) {
         // Bajo el aro el defensor salta a la vez y desde debajo: con mano y antebrazo físicos, casi todo lo que cambia es tapón.
         val list = listOf(Triple("bajo aro", 1.2f, 68f..84f to 12f..48f), Triple("media", 4.5f, 48f..64f to 18f..32f))
         for ((name, distance, range) in list) {
-            val alone = HumanShots.shoot(150, distance, false, 9000)
-            val guarded = HumanShots.shoot(150, distance, true, 9000)
+            val alone = HumanShots.shoot(450, distance, false, 9000)
+            val guarded = HumanShots.shoot(450, distance, true, 9000)
             println("IA humana, $name: %.0f%% solo, %.0f%% punteado".format(alone.rate, guarded.rate))
             verify(alone.rate in range.first && guarded.rate in range.second) { "Porcentajes de $name fuera de lo humano: ${alone.rate} / ${guarded.rate}" }
         }

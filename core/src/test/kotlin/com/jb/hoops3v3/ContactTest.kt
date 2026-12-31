@@ -221,11 +221,13 @@ class ContactTest(private val failures: MutableList<String>) {
             if (session.finta.sent == before) continue
             signals++
             val s = session.finta.signalTo(foe)
-            val start = foe.pos.x * s.falseX + foe.pos.z * s.falseZ
+            // El desplazamiento cuenta desde que muerde: hasta entonces trae la inercia de su propia guardia.
+            var start = foe.pos.x * s.falseX + foe.pos.z * s.falseZ
             var most = 0f
             repeat(110) {
                 me.input.clear()
                 step(session, brains = true)
+                if (session.finta.bites == bitten) start = foe.pos.x * s.falseX + foe.pos.z * s.falseZ
                 most = max(most, foe.pos.x * s.falseX + foe.pos.z * s.falseZ - start)
             }
             if (session.finta.bites > bitten) {

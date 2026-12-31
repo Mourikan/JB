@@ -3,7 +3,7 @@ package com.jb.hoops3v3.gameplay
 import com.badlogic.gdx.math.MathUtils
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.ai.AiSkill
-import com.jb.hoops3v3.ai.TeamAI3v3
+import com.jb.hoops3v3.ai.Real3v3Brain
 import com.jb.hoops3v3.physics.BreakawayRim
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.physics.TrueBallPhysics240Hz
@@ -61,7 +61,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
     val meter = ShotMeter()
     private val detector = ScoreDetector()
     private val solver = ShotSolver()
-    val ai = TeamAI3v3(this, config.rivalSkill, config.seed)
+    val ai = Real3v3Brain(this, config.rivalSkill, config.seed)
 
     /** Fracción entre los dos últimos sub-pasos, para interpolar el render. */
     var alpha = 0f
@@ -362,7 +362,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         return true
     }
 
-    /** TABLERO: pase contra el cuadro. */
+    /** Doble toque de PASE atacando el aro: pase contra el cuadro. */
     fun pressLob(p: Player) {
         if (playing) aerial.beginLob(p)
     }
@@ -657,7 +657,7 @@ class GameSession(val config: MatchConfig = MatchConfig()) {
         shotIsOop = false
         trail = true
         p.pickupLock = 0.35f
-        if (p.team == 0) feedback.show("TABLERO", Tone.NEUTRAL)
+        if (p.team == 0) feedback.show("ALLEY-OOP", Tone.NEUTRAL)
     }
 
     /** Alguien atrapó el pase en el aire: de ahí directo a la clavada. */

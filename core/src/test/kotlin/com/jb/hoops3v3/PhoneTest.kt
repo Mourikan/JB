@@ -69,6 +69,10 @@ object PhoneTest {
         if (wants("balon")) TrueBallTest(failures).run()
         if (wants("contacto")) ContactTest.all(failures)
         if (wants("autor")) SignatureTest.all(failures)
+        if (wants("cerebro")) {
+            BrainTest(failures).run()
+            BrainTest(failures).run(400, 460, user = true)
+        }
         val folder: Path = createTempDirectory("hoops")
         val config = Lwjgl3ApplicationConfiguration().apply {
             setWindowedMode(WIDTH / 5, HEIGHT / 5)
@@ -323,9 +327,14 @@ object PhoneTest {
                     val runner = session.controlled!!
                     attack(session, runner, 0f, 5.2f)
                     runner.vel.set(0f, 0f, -4f)
-                    down(pad.boardCenter, 1)
+                    down(pad.anchorCenter, 1)
                 }
-                104 -> up(pad.boardCenter, 1)
+                103 -> up(pad.anchorCenter, 1)
+                106 -> {
+                    down(pad.anchorCenter, 1)
+                    check(session.controlled?.move == Move.LOB || session.aerial.lob != null) { "Dos toques de PASE no lanzan el alley-oop" }
+                }
+                110 -> up(pad.anchorCenter, 1)
                 120 -> hide()
                 130 -> {
                     val rival = session.players[GameSession.TEAM]
@@ -354,7 +363,7 @@ object PhoneTest {
         val slop = 1.12f
         val zones = listOf(
             pad.anchorCenter to pad.anchorRadius * slop, pad.actionCenter to pad.actionRadius * slop,
-            pad.feintCenter to pad.satelliteRadius * slop, pad.boardCenter to pad.satelliteRadius * slop,
+            pad.feintCenter to pad.satelliteRadius * slop, pad.screenCenter to pad.screenRadius * slop,
             pad.pauseCenter to pad.pauseRadius * 1.6f
         )
         for ((i, a) in zones.withIndex()) {
@@ -511,7 +520,7 @@ object PhoneTest {
 
         // Manos torpes: seis dedos al azar durante un partido.
         val random = java.util.Random(7)
-        val spots = listOf(pad.stickHome, pad.anchorCenter, pad.actionCenter, pad.feintCenter, pad.boardCenter)
+        val spots = listOf(pad.stickHome, pad.anchorCenter, pad.actionCenter, pad.feintCenter, pad.screenCenter)
         live("manos torpes")
         repeat(1500) {
             val at = spots[random.nextInt(spots.size)]
@@ -525,7 +534,7 @@ object PhoneTest {
             if (it % 8 == 0) tick("manos torpes")
         }
         for (finger in 0 until 6) up(pad.stickHome, finger)
-        check(!pad.stickActive && !pad.anchorPressed && !pad.actionPressed && !pad.feintPressed && !pad.boardPressed) { "Botón pegado tras soltar todos los dedos" }
+        check(!pad.stickActive && !pad.anchorPressed && !pad.actionPressed && !pad.feintPressed && !pad.screenPressed) { "Botón pegado tras soltar todos los dedos" }
 
         println("Deslizamientos: $exact/24 exactos, $accidents disparos en 96 cuadros de zona muerta, $stolen robos de dedo, 1500 toques al azar sin botones pegados")
         if (exact != 24) failures.add("Solo $exact de 24 deslizamientos dieron su acción")

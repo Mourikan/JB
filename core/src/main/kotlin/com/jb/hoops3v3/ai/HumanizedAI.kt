@@ -9,6 +9,7 @@ import com.jb.hoops3v3.physics.Court
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** Carácter de un equipo. Solo cambia decisiones y pulso; la física es la misma para todos. */
@@ -34,12 +35,14 @@ enum class Archetype(
     /** Prisa por decidir con el balón: 1 agota el margen. */
     val patience: Float,
     val drive: Float, val post: Float, val stepBack: Float, val pumpFake: Float,
+    /** Facilidad para tirar en cuanto se ve solo, y para pedir pantalla. */
+    val trigger: Float, val screen: Float,
     /** Multiplican la agresividad y la credulidad en defensa. */
     val bite: Float, val steal: Float, val foul: Float
 ) {
-    SHOOTER(0.92f, 0.95f, 1.08f, 7.7f, 0.70f, 0.40f, 0.04f, 0.38f, 0.16f, 0.88f, 0.7f, 0.6f),
-    SLASHER(1.18f, 1.04f, 0.94f, 6.9f, 0.85f, 0.85f, 0.06f, 0.16f, 0.24f, 1.0f, 1.2f, 1.0f),
-    BIG(1.30f, 1.12f, 0.94f, 4.8f, 1f, 0.55f, 0.45f, 0.04f, 0.20f, 1.12f, 0.6f, 1.8f);
+    SHOOTER(0.92f, 0.95f, 1.08f, 7.7f, 0.70f, 0.40f, 0.04f, 0.38f, 0.16f, 0.85f, 0.30f, 0.88f, 0.7f, 0.6f),
+    SLASHER(1.18f, 1.04f, 0.94f, 6.9f, 0.85f, 0.85f, 0.06f, 0.16f, 0.24f, 0.45f, 0.35f, 1.0f, 1.2f, 1.0f),
+    BIG_SCREEN(1.30f, 1.12f, 0.94f, 4.8f, 1f, 0.55f, 0.45f, 0.04f, 0.20f, 0.65f, 0.10f, 1.12f, 0.6f, 1.8f);
 
     companion object {
         fun of(p: Player) = entries[p.index % GameSession.TEAM]
@@ -72,8 +75,8 @@ class HumanizedAI(private val session: GameSession, private val next: () -> Floa
         }
     }
 
-    /** Tiempo que mira la cancha con el balón antes de decidirse, 0.6-2.2 s. */
-    fun thinkTime(p: Player) = 0.6f + 1.6f * Archetype.of(p).patience * next()
+    /** Triple amenaza sin ventaja: entre 0.50 y 1.35 s mirando la cancha antes de decidirse. */
+    fun thinkTime(p: Player) = min(0.5f + 0.85f * Archetype.of(p).patience * next(), 1.35f)
 
     /** Probabilidad de saltar ante un amago de tiro: siempre entre el 40 y el 65 %. */
     fun biteChance(p: Player, skill: AiSkill, closeness: Float, recentFakes: Float): Float {

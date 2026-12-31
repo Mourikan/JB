@@ -97,7 +97,10 @@ class FundamentalsTest(private val failures: MutableList<String>) {
         var freed = 0f
         val coverages = IntArray(4)
         var held = 0f
-        for (round in 0 until 24) {
+        // La IA puede mover el balón antes de que suba nadie: cuentan las jugadas en que la pantalla llega a pedirse.
+        var plays = 0
+        var round = -1
+        while (plays < 24 && ++round < 80) {
             val session = live(1800 + round)
             val picks = session.picks
             val p = session.players[0]
@@ -134,12 +137,13 @@ class FundamentalsTest(private val failures: MutableList<String>) {
                 }
                 if (was != Stage.IDLE && picks.stage == Stage.IDLE) done = true
             }
+            if (picks.called > 0 && (planted != null || session.hasBall(p))) plays++
             hits += picks.hits
             rolls += picks.rolls
             pops += picks.pops
             for (i in 0..3) coverages[i] += picks.coverages[i]
         }
-        println("PICK & ROLL: 24 jugadas, $sets SCREEN_SET ($auto automáticas), $hits choques con el defensor, $rolls roll y $pops pop, cambio ${coverages[1]} / por detrás ${coverages[2]} / por delante ${coverages[3]}; el bloqueador se mueve %.3f m, defensor a %.2f m como mínimo, plantado hasta %.2f s, separación al salir %.2f m".format(
+        println("PICK & ROLL: $plays jugadas, $sets SCREEN_SET ($auto automáticas), $hits choques con el defensor, $rolls roll y $pops pop, cambio ${coverages[1]} / por detrás ${coverages[2]} / por delante ${coverages[3]}; el bloqueador se mueve %.3f m, defensor a %.2f m como mínimo, plantado hasta %.2f s, separación al salir %.2f m".format(
             drift, closest, held, freed / max(rolls + pops, 1)))
         verify(sets >= 18) { "Solo $sets/24 pantallas plantadas" }
         verify(hits >= 8) { "Solo $hits pantallas frenan al defensor" }

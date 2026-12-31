@@ -91,7 +91,7 @@ class AerialMoves(private val session: GameSession, private val world: TrueBallP
             (it.vel.x * -it.pos.x + it.vel.z * (Court.HOOP_Z - it.pos.z)) > 1.2f * it.hoopDistance
     }
 
-    /** Atacando hacia la pintura entre 2.6 y 5.8 m del aro: la zona en la que existe el botón TABLERO. */
+    /** Atacando hacia la pintura entre 2.6 y 5.8 m del aro: la zona en la que dos toques de PASE son un alley-oop. */
     fun canLob(p: Player): Boolean {
         if (!session.hasBall(p) || !p.balanced || lob != null || session.match.mustClear) return false
         if (session.match.phase != Phase.LIVE_PLAY) return false

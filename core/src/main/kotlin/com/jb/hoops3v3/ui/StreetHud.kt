@@ -176,7 +176,7 @@ class StreetHud(private val ui: UiCanvas) {
                 (me.guardPress / FoulSystem.HOLD_TIME).coerceIn(0.02f, 1f)
             )
         }
-        if (attacking) button(c.anchorCenter, c.anchorRadius, "PASE", passDetail(session, me, mine), 38f * k, Palette.SUN_YELLOW, Palette.INK, c.anchorPressed, !mine)
+        if (attacking) button(c.anchorCenter, c.anchorRadius, "PASE", if (c.oopReady) "2 TOQUES: OOP" else passDetail(session, me, mine), 38f * k, Palette.SUN_YELLOW, Palette.INK, c.anchorPressed, !mine)
         else button(c.anchorCenter, c.anchorRadius, "MARCA", guardDetail(session), 35f * k, GUARD_BLUE, Palette.IVORY, c.guardHeld, false)
         if (c.defense.active && !attacking) guides(c)
         val small = c.satelliteRadius
@@ -189,7 +189,6 @@ class StreetHud(private val ui: UiCanvas) {
             button(c.feintCenter, small * (1.04f + 0.08f * beat), "AJUSTE", "", 21f * k, glow, Palette.INK, c.feintPressed, false)
         } else button(c.feintCenter, small, if (attacking) "FINTA" else "ROBO", if (mine && me.posting) "GIRO" else "", 22f * k, Palette.INK, Palette.IVORY, c.feintPressed, busy || attacking && !mine)
         if (c.screenVisible || c.screenPressed) button(c.screenCenter, c.screenRadius, "PANTALLA", "", 17f * k, Palette.INK, Palette.IVORY, c.screenPressed, false)
-        if (c.boardVisible || c.boardPressed) button(c.boardCenter, small, "TABLERO", "", 20f * k, Palette.IVORY, Palette.INK, c.boardPressed, false)
     }
 
     /** Con MARCA mantenida: dos arcos hacia SALTO y ROBO y una goma que sigue al pulgar. */

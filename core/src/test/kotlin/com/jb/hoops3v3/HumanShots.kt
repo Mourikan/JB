@@ -39,6 +39,8 @@ object HumanShots {
             // Quietos hasta que la memoria de reacción de la IA olvide la escena anterior.
             repeat(90) {
                 me.place(cos(angle) * distance, Court.HOOP_Z + sin(angle) * distance)
+                // Aún no tira ni pasa: el tiro que se mide es el que se le pide.
+                me.begin(Move.NONE)
                 if (contested) foe.place(cos(angle) * reach, Court.HOOP_Z + sin(angle) * reach)
                 session.step(Court.DT)
             }
