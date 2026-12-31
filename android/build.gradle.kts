@@ -22,8 +22,8 @@ android {
         applicationId = "com.jb.hoops3v3"
         minSdk = 24
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.19.0"
+        versionCode = 20
+        versionName = "0.19.1"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
         }

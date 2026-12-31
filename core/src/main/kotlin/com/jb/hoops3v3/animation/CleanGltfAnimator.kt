@@ -402,7 +402,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         torso()
         for (side in 0..1) leg(dt, side, player, cut)
         for (side in 0..1) armWant[side] = 0f
-        for (s in AnimState.entries) if (weights[s.ordinal] > 0.001f) reachFor(s, weights[s.ordinal], session, player)
+        for (s in STATES) if (weights[s.ordinal] > 0.001f) reachFor(s, weights[s.ordinal], session, player)
         for (side in 0..1) arm(dt, side, cut)
         restrain(dt, cut)
         clench(dt, session, player, cut)
@@ -459,7 +459,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
     /** Elige el clip de base y mezcla todos los que aún pesan. */
     private fun play(dt: Float, session: GameSession, p: Player, cut: Boolean) {
         var top = BakedClip.IDLE
-        for (clip in BakedClip.entries) if (clipWeights[clip.ordinal] > clipWeights[top.ordinal]) top = clip
+        for (clip in CLIPS) if (clipWeights[clip.ordinal] > clipWeights[top.ordinal]) top = clip
         val speed = p.speed
         val next = when {
             state == AnimState.CELEBRATE && speed < 0.4f && session.celebration.cheerOf(p) == Cheer.CHEER -> BakedClip.CHEER
@@ -475,13 +475,14 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         fade(clipWeights, next.ordinal, if (cut) 1f else dt / FADE)
         gaitMix = 0f
         // Un hueso que el clip no toca se queda en reposo, no donde lo dejó el cuadro anterior.
-        for (node in nodes) {
+        for (i in nodes.indices) {
+            val node = nodes[i]
             node.isAnimated = false
             node.calculateLocalTransform()
         }
         mixer.open()
         var total = 0f
-        for (clip in BakedClip.entries) {
+        for (clip in CLIPS) {
             val w = clipWeights[clip.ordinal]
             if (w <= 0f) continue
             total += w
@@ -508,7 +509,7 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
         var turn = 0f
         var side = 0f
         val right = if (p.handSide > 0f) -1f else 1f
-        for (s in AnimState.entries) {
+        for (s in STATES) {
             val w = weights[s.ordinal]
             if (w <= 0f) continue
             when (s) {
@@ -1306,6 +1307,10 @@ class CleanGltfAnimator(private val body: ModelInstance, private val moves: Bake
     }
 
     companion object {
+        /** Copias en array: recorrer `entries` crea un iterador por vuelta, y esto corre para los seis en cada cuadro. */
+        private val STATES = AnimState.entries.toTypedArray()
+        private val CLIPS = BakedClip.entries.toTypedArray()
+
         /** Fundido entre estados y entre clips. */
         const val FADE = 0.14f
 
