@@ -136,11 +136,11 @@ private class BoardPainter : PixelPainter() {
     override fun pixel(u: Float, v: Float) {
         val x = (u - 0.5f) * 2f * Court.BOARD_HALF_WIDTH
         val y = MathUtils.lerp(Court.BOARD_MAX_Y, Court.BOARD_MIN_Y, v)
-        ink.set(Palette.GLASS).a = 0.24f
+        ink.set(Palette.GLASS).a = 0.10f
         // Reflejo diagonal: dos bandas anchas y tenues.
         val band = x * 0.8f + (y - 3.4f)
         val glare = max(0f, 1f - abs(band + 0.25f) / 0.16f) * 0.7f + max(0f, 1f - abs(band - 0.12f) / 0.05f) * 0.5f
-        ink.lerp(Color.WHITE, glare * 0.6f).a = 0.24f + glare * 0.16f
+        ink.lerp(Color.WHITE, glare * 0.6f).a = 0.10f + glare * 0.16f
 
         fun frame(halfWidth: Float, y0: Float, y1: Float, thick: Float, color: Color) {
             val outer = max(abs(x) - halfWidth, max(y0 - y, y - y1))
@@ -150,9 +150,8 @@ private class BoardPainter : PixelPainter() {
             mix(color, c)
             ink.a = alpha
         }
-        frame(Court.BOARD_HALF_WIDTH + 0.01f, Court.BOARD_MIN_Y - 0.01f, Court.BOARD_MAX_Y + 0.01f, 0.06f, Palette.IVORY)
-        frame(0.315f, 3.05f, 3.52f, 0.018f, Palette.IVORY)
-        frame(0.295f, 3.07f, 3.50f, 0.045f, Palette.RIM)
+        frame(Court.BOARD_HALF_WIDTH + 0.01f, Court.BOARD_MIN_Y - 0.01f, Court.BOARD_MAX_Y + 0.01f, 0.06f, Palette.LINE)
+        frame(0.315f, 3.05f, 3.52f, 0.05f, Palette.LINE)
     }
 }
 
@@ -248,140 +247,61 @@ class CourtPaint(theme: CourtTheme, draft: Boolean) {
     }
 }
 
+/** Parqué claro de tablas, zona y banda de color plano, líneas blancas y arco en la tinta de la zona. */
 private class FloorPainter(private val theme: CourtTheme) : PixelPainter() {
-    private val light = Color(theme.asphalt).lerp(Color.WHITE, 0.10f)
-    private val deep = Color(theme.asphalt).lerp(Palette.INK, 0.22f)
+    private val seam = Color(theme.asphalt).lerp(Palette.WOOD, 0.55f)
 
     override fun pixel(u: Float, v: Float) {
         val x = MathUtils.lerp(-Court.FENCE_X, Court.FENCE_X, u)
         val z = MathUtils.lerp(Court.FENCE_BACK_Z, Court.FENCE_FRONT_Z, v)
         val m = abs(x)
-        val inside = m < Court.HALF_WIDTH && z > 0f && z < Court.LENGTH
         val hoop = Court.distanceToHoop(x, z)
-        ink.set(if (inside) theme.asphalt else theme.apron)
-        if (inside) {
-            mix(light, coverage(hoop - Court.THREE_POINT_RADIUS))
-            perimeter(m, z, hoop)
-            if (hoop < Court.THREE_POINT_RADIUS + 0.02f) mural(x, z, hoop)
-            key(m, z)
+        ink.set(theme.apron)
+        val court = coverage(max(m - Court.HALF_WIDTH, max(-z, z - Court.LENGTH)))
+        if (court > 0f) {
+            mix(theme.asphalt, court)
+            wood(x, z, court)
+            centre(m, z)
+            mix(theme.paintA, coverage(max(m - Court.KEY_HALF_WIDTH, max(z - Court.KEY_LENGTH, -z))))
         }
-
-        // Asfalto: manchas anchas, poro fino, árido claro suelto y rozaduras de goma.
-        val patches = TiledNoise.at(x * 0.9f + 40f, z * 0.9f + 40f)
-        val pore = hash((u * 2048f).toInt(), (v * 2048f).toInt())
-        val coarse = TiledNoise.at(x * 26f, z * 26f)
-        val swirl = TiledNoise.at(x * 1.3f + 71f, z * 1.3f + 51f) * 9f
-        val streak = TiledNoise.at(x * 1.7f + swirl, z * 7f - swirl)
-        val traffic = MathUtils.clamp(1.1f - hoop / 7.5f, 0f, 1f)
-        val rubber = MathUtils.clamp((streak - 0.66f) * 2.6f, 0f, 1f) * traffic * 0.24f
-        val shade = (0.93f + 0.13f * patches) * (0.955f + 0.05f * pore + 0.05f * coarse) * (1f - rubber)
+        // Barniz vivo: manchas muy anchas y un grano mínimo.
+        val shade = (0.965f + 0.07f * TiledNoise.at(x * 0.7f + 40f, z * 0.7f + 40f)) * (0.990f + 0.02f * hash((u * 2048f).toInt(), (v * 2048f).toInt()))
         ink.mul(shade, shade, shade, 1f)
-        if (pore > 0.985f) mix(Color.WHITE, 0.10f)
-        // Grietas finas selladas con brea.
-        val crack = abs(TiledNoise.at(x * 0.55f + 13f, z * 0.55f + 90f) - 0.5f)
-        if (!inside || hoop > Court.THREE_POINT_RADIUS) mix(Palette.INK, 0.30f * MathUtils.clamp(1f - crack / 0.0035f, 0f, 1f))
-
-        val line = lines(m, z)
-        if (line > 0f) {
-            val chipped = MathUtils.clamp((TiledNoise.at(x * 5f, z * 5f + 3f) - 0.60f) * 1.8f, 0f, 0.26f)
-            mix(Palette.IVORY, line * (1f - chipped) * (0.93f + 0.07f * pore))
+        val h = LINE / 2
+        if (court > 0f) {
+            // El arco acaba en la línea de fondo.
+            mix(theme.paintA, court * coverage(abs(hoop - Court.THREE_POINT_RADIUS + h) - h))
+            mix(Palette.LINE, lines(m, z))
         }
     }
 
-    /** Pintura que se descascarilla donde más se pisa y deja ver el asfalto. */
-    private fun wear(x: Float, z: Float, traffic: Float) =
-        1f - MathUtils.clamp((TiledNoise.at(x * 3.4f + 7f, z * 3.4f) * 0.7f + TiledNoise.at(x * 13f, z * 13f) * 0.3f - 0.60f) * 6f, 0f, 1f) * traffic * 0.75f
-
-    /** Zona: base plana, cuña central y galones que apuntan al aro, desgastados bajo el aro. */
-    private fun key(x: Float, z: Float) {
-        val fz = z - Court.KEY_LENGTH
-        val circle = sqrt(x * x + fz * fz)
-        if (fz > 0f && circle < Court.FREE_THROW_RADIUS + 0.02f) {
-            // Semicírculo de tiros libres: rayos de sol.
-            val ray = (atan2(fz, x) / MathUtils.PI * 10f).toInt()
-            val cover = coverage(circle - Court.FREE_THROW_RADIUS) * wear(x, z, 0.45f)
-            mix(if (ray % 2 == 0) theme.paintB else theme.paintA, cover)
-            mix(theme.paintC, coverage(circle - 0.72f) * wear(x, z, 0.45f))
-        }
-        val shape = coverage(max(x - Court.KEY_HALF_WIDTH, max(z - Court.KEY_LENGTH, -z)))
-        if (shape <= 0f) return
-        val tip = Court.distanceToHoop(x, z)
-        val area = shape * wear(x, z, MathUtils.clamp(0.95f - tip * 0.10f, 0.35f, 0.9f))
-        mix(theme.paintA, area)
-        val chevron = (z + x * 0.85f) / 1.45f
-        val stripe = abs(chevron - floor(chevron) - 0.5f) * 1.45f
-        mix(theme.paintB, area * coverage(stripe - 0.20f))
-        mix(theme.paintC, area * coverage((x - (Court.KEY_LENGTH - z) * 0.20f) * 0.98f))
-        mix(theme.paintB, area * coverage(tip - 0.92f))
+    /** Tablas a lo largo de la cancha, cada una con su tono, y juntas que apenas se adivinan. */
+    private fun wood(x: Float, z: Float, cover: Float) {
+        val across = x / PLANK
+        val row = MathUtils.floor(across)
+        val along = z / PLANK_LENGTH + hash(row, 31)
+        val board = MathUtils.floor(along)
+        val grain = TiledNoise.at(x * 21f, z * 1.6f + row * 3.7f)
+        val tone = 0.58f * hash(row, board + 57) + 0.42f * grain
+        mix(seam, cover * 0.17f * tone)
+        val edge = min((0.5f - abs(across - row - 0.5f)) * PLANK, (0.5f - abs(along - board - 0.5f)) * PLANK_LENGTH)
+        mix(seam, cover * 0.28f * MathUtils.clamp(1f - edge / 0.006f, 0f, 1f))
     }
 
-    /** Gran pieza de arte urbano que llena el interior del arco: estallido desde el aro, discos partidos, rayo y dientes de sierra. */
-    private fun mural(x: Float, z: Float, hoop: Float) {
-        val arc = coverage(hoop - Court.THREE_POINT_RADIUS)
-        val paint = arc * wear(x, z, 0.40f)
-        val angle = atan2(z - Court.HOOP_Z, x) / MathUtils.PI
-        val ray = angle * 18f
-        val split = abs(ray - floor(ray) - 0.5f) * 2f
-        val width = MathUtils.PI / 18f * hoop
-        // Rayos alternos que se abren desde el aro.
-        mix(deep, paint * 0.85f * MathUtils.clamp(0.5f - (split - 0.5f) * width * 0.5f / 0.012f, 0f, 1f))
-        // Ala izquierda: discos concéntricos partidos por una diagonal que invierte las tintas.
-        val lx = x + 4.45f
-        val lz = z - 3.55f
-        val disc = sqrt(lx * lx + lz * lz)
-        val flip = lx + lz * 0.6f > 0f
-        mix(if (flip) theme.paintC else theme.paintB, paint * coverage(disc - 1.62f))
-        mix(if (flip) theme.paintA else theme.paintC, paint * coverage(disc - 1.18f))
-        mix(if (flip) theme.paintB else theme.paintA, paint * coverage(disc - 0.70f))
-        mix(Palette.IVORY, paint * coverage(disc - 0.24f))
-        // Ala derecha: rombo grande con un rayo que lo cruza.
-        val rx = x - 4.45f
-        val rz = z - 3.55f
-        val diamond = (abs(rx) + abs(rz)) * 0.7071f
-        mix(theme.paintA, paint * coverage(diamond - 1.36f))
-        mix(theme.paintC, paint * coverage(abs(diamond - 1.08f) - 0.07f))
-        mix(theme.paintB, paint * coverage(bolt(rx, rz)))
-        // Corona central entre la zona y el arco: dientes que apuntan a la cancha.
-        val crown = z - Court.KEY_LENGTH - 0.55f
-        val tooth = x * 0.95f + 0.5f
-        val saw = 0.62f - 1.15f * abs(tooth - floor(tooth) - 0.5f)
-        mix(theme.paintC, paint * coverage(max(max(-crown, crown - 0.55f - saw * 0.9f), abs(x) - 3.68f)))
-        mix(theme.paintB, paint * coverage(max(max(-crown, crown - 0.28f), abs(x) - 3.68f)))
-        mix(Palette.IVORY, paint * coverage(max(abs(crown - 0.36f) - 0.035f, abs(x) - 3.68f)))
-        // Triángulos sueltos en los costados altos.
-        for (s in -1..1 step 2) {
-            val tx = x * s - 4.7f
-            val tz = z - 5.95f
-            mix(if (s > 0) theme.paintB else theme.paintA, paint * coverage(max(-tz - 0.45f, tz * 0.55f + abs(tx) * 0.835f - 0.42f)))
+    /** Medio círculo central: disco de la banda con una diana propia. */
+    private fun centre(x: Float, z: Float) {
+        val dz = z - Court.LENGTH
+        val r = sqrt(x * x + dz * dz)
+        mix(theme.paintA, coverage(r - 1.80f))
+        mix(theme.apron, coverage(r - 1.68f))
+        // Tres galones que señalan la canasta.
+        for (i in 0..2) {
+            val tip = -dz - 0.50f - i * 0.38f + x * 0.75f
+            mix(theme.paintA, coverage(max(max(abs(tip) - 0.085f, r - 1.55f), x - 0.72f + i * 0.14f)))
         }
     }
 
-    /** Rayo de seis lados: distancia aproximada con signo. */
-    private fun bolt(x: Float, z: Float): Float {
-        val upper = max(max(-z - 1.05f, z - 0.16f), abs(x + z * 0.52f + 0.16f) - 0.27f - 0.10f * -z)
-        val lower = max(max(-z - 0.16f, z - 1.12f), abs(x + z * 0.52f - 0.14f) - 0.30f + 0.26f * z)
-        return min(upper, lower)
-    }
-
-    /** Formas planas repartidas por fuera del arco, simétricas. */
-    private fun perimeter(x: Float, z: Float, hoop: Float) {
-        // Corona rota siguiendo el arco de triple.
-        val angle = atan2(z - Court.HOOP_Z, x) / MathUtils.PI2 * 26f
-        val block = MathUtils.floor(angle)
-        val band = max(Court.THREE_POINT_RADIUS + 0.10f - hoop, hoop - Court.THREE_POINT_RADIUS - 0.62f)
-        if (block % 3 != 0) mix(if (block % 2 == 0) theme.paintA else theme.paintC, coverage(band) * 0.92f)
-        // Medio disco de fondo de cancha.
-        val top = sqrt(x * x + (z - Court.LENGTH) * (z - Court.LENGTH))
-        mix(theme.paintC, coverage(top - 1.75f))
-        mix(theme.paintB, coverage(top - 1.15f))
-        mix(theme.paintA, coverage(top - 0.55f))
-        // Triángulos en las esquinas del fondo.
-        val corner = (Court.HALF_WIDTH - x) + (Court.LENGTH - z)
-        mix(theme.paintB, coverage(corner - 2.6f))
-        mix(theme.paintA, coverage(corner - 1.5f))
-    }
-
-    /** Cobertura 0..1 de las líneas reglamentarias en un punto del suelo. */
+    /** Cobertura 0..1 de las líneas blancas en un punto del suelo; [x] sin signo. */
     private fun lines(x: Float, z: Float): Float {
         val h = LINE / 2
         if (z < -h || z > Court.LENGTH + h || x > Court.HALF_WIDTH + h) return 0f
@@ -390,9 +310,16 @@ private class FloorPainter(private val theme: CourtTheme) : PixelPainter() {
         if (z < Court.KEY_LENGTH) d = min(d, abs(x - k + h))
         if (x < k) d = min(d, abs(z - Court.KEY_LENGTH + h))
         val fz = z - Court.KEY_LENGTH
-        if (fz > 0f) d = min(d, abs(sqrt(x * x + fz * fz) - Court.FREE_THROW_RADIUS))
+        val circle = abs(sqrt(x * x + fz * fz) - Court.FREE_THROW_RADIUS)
+        if (fz > 0f) d = min(d, circle)
+        else {
+            // Dentro de la zona el círculo va a trazos.
+            val beat = atan2(-fz, x) / MathUtils.PI * 11f
+            if (beat - floor(beat) < 0.5f) d = min(d, circle + 0.008f)
+        }
+        // Marcas de los puestos de rebote.
+        if (x > k && x < k + 0.22f) for (mark in MARKS) d = min(d, abs(z - mark))
         val hoop = Court.distanceToHoop(x, z)
-        d = min(d, abs(hoop - Court.THREE_POINT_RADIUS + h))
         if (z > Court.HOOP_Z) d = min(d, abs(hoop - Court.NO_CHARGE_RADIUS))
         else if (z > Court.BOARD_Z) d = min(d, abs(x - Court.NO_CHARGE_RADIUS))
         return coverage(d - h)
@@ -403,6 +330,9 @@ private class FloorPainter(private val theme: CourtTheme) : PixelPainter() {
 
     private companion object {
         const val LINE = 0.06f
+        const val PLANK = 0.15f
+        const val PLANK_LENGTH = 2.4f
+        val MARKS = floatArrayOf(1.75f, 2.60f, 3.45f, 4.30f)
     }
 }
 

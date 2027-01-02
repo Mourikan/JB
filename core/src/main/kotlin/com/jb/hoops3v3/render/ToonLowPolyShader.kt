@@ -188,6 +188,14 @@ float litAt(HIGH vec2 offset, HIGH float bias) {
 }
 
 float shadow(float facing) {
+#ifdef specularColorFlag
+    // El suelo lleva penumbra ancha: dos anillos de muestras.
+    HIGH float r = u_shadowPCFOffset * 3.2;
+    HIGH float s = u_shadowPCFOffset * 6.0;
+    return 0.16 * litAt(vec2(0.0), 0.0010)
+        + 0.12 * (litAt(vec2(r, r * 0.4), 0.0012) + litAt(vec2(-r * 0.4, r), 0.0012) + litAt(vec2(-r, -r * 0.4), 0.0012) + litAt(vec2(r * 0.4, -r), 0.0012))
+        + 0.09 * (litAt(vec2(s * 0.7, -s * 0.7), 0.0016) + litAt(vec2(s * 0.7, s * 0.7), 0.0016) + litAt(vec2(-s * 0.7, s * 0.7), 0.0016) + litAt(vec2(-s * 0.7, -s * 0.7), 0.0016));
+#endif
     HIGH float o = u_shadowPCFOffset * 2.4;
     HIGH float bias = mix(0.0022, 0.0006, facing);
     return 0.28 * litAt(vec2(0.0), bias) + 0.18 * (litAt(vec2(o, o * 0.4), bias) + litAt(vec2(-o * 0.4, o), bias)
@@ -221,12 +229,17 @@ void main() {
             level *= shadow(level);
         #endif
     #endif
+    #ifdef specularColorFlag
+    // Parqué: sombra cálida y difusa, sin bandas, para que los pies se lean asentados.
+    vec3 light = mix(vec3(0.72, 0.655, 0.64), vec3(1.0), clamp(level * 1.10, 0.0, 1.0));
+    #else
     // Tres bandas con borde suave en 0.15 y 0.55.
     float low = smoothstep(0.11, 0.19, level);
     float high = smoothstep(0.50, 0.60, level);
     vec3 light = mix(mix(u_shade, u_middle, low), u_lit, high);
     // Las caras que miran abajo se enfrían un punto más: separa volúmenes dentro de la sombra.
     light *= 0.93 + 0.07 * normal.y;
+    #endif
     vec3 color = diffuse.rgb * light;
     #ifdef colorFlag
         // Alfa del vértice: piezas con luz propia.
@@ -236,13 +249,22 @@ void main() {
     vec3 view = vec3(toEye / range);
     #ifdef lightingFlag
     #ifdef specularColorFlag
-        // Sol rasante sobre el asfalto pintado, roto por el grano de la textura.
-        vec3 bounce = reflect(u_dirLights[0].direction, normal);
-        float glare = pow(max(dot(bounce, view), 0.0), 9.0);
-        color += u_specularColor.rgb * glare * high * (0.35 + 0.9 * dot(diffuse.rgb, vec3(0.333)));
+        // Barniz: refleja los paneles de luz del techo como manchas alargadas que se mueven con la cámara.
+        HIGH vec2 panel = (v_world.xz - view.xz / max(view.y, 0.08) * 6.5) * vec2(0.20, 0.085);
+        vec2 cell = abs(fract(panel + vec2(0.5, 0.15)) - 0.5);
+        float gleam = (1.0 - smoothstep(0.05, 0.19, cell.x)) * (1.0 - smoothstep(0.10, 0.36, cell.y));
+        color += u_specularColor.rgb * gleam * (0.55 + 0.45 * level) * (1.15 - dot(diffuse.rgb, vec3(0.333)));
     #endif
     #endif
 #endif
+
+    // Solo la cancha está iluminada: de la reja hacia fuera todo cae en penumbra.
+    HIGH vec2 beyond = max(abs(v_world.xz - vec2(0.0, 5.55)) - vec2(8.45, 6.80), 0.0);
+    float away = length(beyond);
+#ifdef blendedFlag
+    away *= 5.0;
+#endif
+    color *= mix(1.0, 0.17, smoothstep(0.0, 1.1, away));
 
 #ifdef fogFlag
     color = mix(color, u_fogColor.rgb, smoothstep(18.0, 95.0, range) * 0.80);

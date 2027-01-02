@@ -125,7 +125,7 @@ void main() {
         float size = (0.150 - 0.055 * layer) * (0.75 + 0.6 * r);
         vec2 p = vec2((fract(x) - 0.5) * 6.2831853 / cells, ray.y - (0.20 + 0.15 * layer + 0.10 * hash(vec2(id + 3.0, 19.0)))) / size;
         vec2 c = cloud(p, r * 6.0) * vec2(step(0.28, r), 1.0);
-        vec3 shaded = mix(mix(u_middle, u_horizon, 0.55), mix(u_horizon, u_cloud, 0.62), c.y);
+        vec3 shaded = mix(mix(u_middle, u_horizon, 0.55), mix(u_horizon, u_cloud, 0.08), c.y);
         shaded = mix(shaded, u_zenith * 1.6 + 0.05, 0.45 * u_stars);
         color = mix(color, shaded, c.x * (0.88 - 0.22 * layer));
     }

@@ -34,7 +34,7 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
         val tall = MathUtils.clamp((head.y - feet.y) * 1.12f, MIN_HEIGHT, MAX_HEIGHT)
         val radius = tall * CURVE
         val half = tall * 0.5f / radius
-        val thickness = MathUtils.clamp(tall * 0.12f, 24f, 32f)
+        val thickness = MathUtils.clamp(tall * 0.095f, 20f, 26f)
         val x = min(feet.x + max(tall * 0.36f, 62f), ui.width - 60f)
         val cx = x - radius + thickness
         val cy = MathUtils.clamp((feet.y + head.y) * 0.5f, tall * 0.5f + 20f, UiCanvas.HEIGHT - 110f - tall * 0.5f)
@@ -57,7 +57,9 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
             val flash = 1f - meter.age / RELEASED_TIME
             slice(-0.03f, 1.03f, 10f + 26f * (1f - flash), NEON, 0.55f * flash)
         }
-        slice(-edge, 1f + edge, BORDER, Color.BLACK, 1f)
+        // Mismo acabado que el anillo del suelo: filo blanco fino sobre fondo negro.
+        slice(-edge * 2f, 1f + edge * 2f, BORDER * 2f, TRACK, 0.55f)
+        slice(-edge, 1f + edge, BORDER, Palette.LINE, 0.95f)
         slice(0f, 1f, 0f, TRACK, 1f)
         slice(from, to, 0f, NEON, 0.55f)
         val fill = min(meter.fill, 1f)
@@ -107,10 +109,10 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
     }
 
     private companion object {
-        const val MIN_HEIGHT = 210f
-        const val MAX_HEIGHT = 300f
+        const val MIN_HEIGHT = 180f
+        const val MAX_HEIGHT = 260f
         const val CURVE = 1.15f
-        const val BORDER = 5f
+        const val BORDER = 3f
         const val STEPS = 24
         const val CLOSE = 0.75f
         const val BLINK = 60f
@@ -120,7 +122,7 @@ class ShotMeterRenderer(private val ui: UiCanvas) {
 
         /** Rapidez con que la franja se desliza a su nuevo ancho, por segundo. */
         const val GLIDE = 15f
-        val TRACK = Color(0.10f, 0.09f, 0.16f, 1f)
+        val TRACK = Color(0.04f, 0.045f, 0.06f, 1f)
         val ORANGE = Color(1f, 0.42f, 0.12f, 1f)
         val LIME = Color(0.80f, 0.95f, 0.18f, 1f)
         val NEON = Color(0.16f, 1f, 0.36f, 1f)

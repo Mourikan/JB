@@ -131,8 +131,8 @@ class CourtEnvironmentRenderer(val theme: CourtTheme, textures: ProceduralTextur
         )
     }
 
-    /** Reflejo del suelo: sol cálido de tarde y brillo húmedo y frío de noche. */
-    private fun sheen() = Color(theme.horizon).lerp(Palette.LAMP, 0.45f).mul(0.30f + 0.08f * theme.stars)
+    /** Color que suman los reflejos del barniz. */
+    private fun sheen() = Color(0.15f, 0.20f, 0.13f, 1f)
 
     private fun buildGlass(): Model = textured(translucent(boardTexture)) {
         val x = Court.BOARD_HALF_WIDTH

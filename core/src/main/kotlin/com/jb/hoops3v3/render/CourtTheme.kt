@@ -5,12 +5,15 @@ import com.badlogic.gdx.graphics.Color
 /** Elementos del entorno propios de cada cancha. */
 enum class Scenery { PARK, BRIDGE, ROOFTOP, FINAL }
 
-/** Identidad visual de una cancha: pintura, cielo, luz y colores del equipo local. */
+/**
+ * Identidad visual de una cancha: pintura, cielo, luz y colores del rival. Todas comparten parqué claro, zona oscura y saturada, banda
+ * viva y alrededores en penumbra: lo que se juega es lo único iluminado.
+ */
 class CourtTheme(
     val name: String,
     val scenery: Scenery,
     asphalt: String, apron: String,
-    /** Tres tintas para la zona, el suelo y el mural. */
+    /** Zona y arco; las otras dos tintas son del círculo central y del mural. */
     paintA: String, paintB: String, paintC: String,
     horizon: String, middle: String, zenith: String,
     leaf: String, leafAlt: String,
@@ -37,26 +40,26 @@ class CourtTheme(
 
     companion object {
         val PARK = CourtTheme(
-            "Parque del Barrio", Scenery.PARK, "4E7488", "3E5A70", "FF7A59", "FFC857", "2EC4B6",
-            "FFC58A", "F5836B", "5B4B9A", "6FA35A", "E8A04C", "5C4B7D", "8A5F86", "C47A80", 0f,
+            "Parque del Barrio", Scenery.PARK, "FFEACC", "FFC310", "704A91", "FFC857", "2EC4B6",
+            "1C1712", "0D0B0A", "030303", "6FA35A", "E8A04C", "5C4B7D", "8A5F86", "C47A80", 1f,
             Color(0.44f, 0.41f, 0.70f, 1f), Color(0.82f, 0.73f, 0.80f, 1f), Color(1.12f, 1.00f, 0.84f, 1f),
             "1FC9B7", "20232E"
         )
         val BRIDGE = CourtTheme(
-            "Cancha del Puente", Scenery.BRIDGE, "5B5390", "433C6E", "FFB23E", "FF6F91", "6C4AB6",
-            "FF9E7A", "C95D92", "35306E", "4F8A6E", "B95F8A", "3C3568", "604A86", "9A5F92", 0.25f,
+            "Cancha del Puente", Scenery.BRIDGE, "FFEACC", "FF9E5E", "2C6E8F", "FF6F91", "6C4AB6",
+            "1A1520", "0D0A12", "030305", "4F8A6E", "B95F8A", "3C3568", "604A86", "9A5F92", 1f,
             Color(0.40f, 0.36f, 0.70f, 1f), Color(0.80f, 0.68f, 0.82f, 1f), Color(1.10f, 0.95f, 0.84f, 1f),
             "7B3FE4", "FFC233"
         )
         val ROOFTOP = CourtTheme(
-            "Azotea Nocturna", Scenery.ROOFTOP, "39477A", "2A335C", "28E0A0", "FF5FA2", "3D7BFF",
-            "5B4A9E", "2F2F72", "14163F", "3E7F6A", "4B6FA8", "272A58", "35356E", "4A4488", 1f,
+            "Azotea Nocturna", Scenery.ROOFTOP, "FFEACC", "4FD6C0", "3558B8", "FF5FA2", "28E0A0",
+            "141A2C", "0A0E1A", "030408", "3E7F6A", "4B6FA8", "272A58", "35356E", "4A4488", 1f,
             Color(0.34f, 0.35f, 0.70f, 1f), Color(0.68f, 0.67f, 0.90f, 1f), Color(1.08f, 1.00f, 0.92f, 1f),
             "7DFF3A", "3A3F4B"
         )
         val FINAL = CourtTheme(
-            "Final del Campeonato", Scenery.FINAL, "7A3E55", "4C2B49", "FFD166", "F25C54", "2D1E4F",
-            "FFB070", "E0567A", "3B1F5C", "5C8F62", "F28A4B", "3E2454", "6B3565", "B0506E", 0.45f,
+            "Final del Campeonato", Scenery.FINAL, "FFEACC", "F2C14E", "8E2F3C", "FFD166", "2D1E4F",
+            "201512", "100A0A", "040303", "5C8F62", "F28A4B", "3E2454", "6B3565", "B0506E", 1f,
             Color(0.42f, 0.35f, 0.66f, 1f), Color(0.83f, 0.70f, 0.78f, 1f), Color(1.13f, 1.00f, 0.86f, 1f),
             "E5383B", "FFF1D6"
         )

@@ -3,6 +3,7 @@ package com.jb.hoops3v3.render
 import com.badlogic.gdx.graphics.Camera
 import com.badlogic.gdx.graphics.Color
 import com.badlogic.gdx.math.MathUtils
+import com.badlogic.gdx.math.Vector2
 import com.badlogic.gdx.math.Vector3
 import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Phase
@@ -16,7 +17,7 @@ import kotlin.math.sin
 
 /** Geometría dinámica en el mundo: sombras, anillos, brillo del arco, halos y conos de las farolas, barra de tiro y red. */
 class OverlayRenderer(private val batch: GlazeBatch) {
-    private val shadowColor = Color(0.10f, 0.07f, 0.24f, Palette.SHADOW_ALPHA)
+    private val shadowColor = Color(0.16f, 0.08f, 0.05f, Palette.SHADOW_ALPHA)
     private val ink = Color()
     private val a = Vector3()
     private val b = Vector3()
@@ -48,28 +49,32 @@ class OverlayRenderer(private val batch: GlazeBatch) {
     /** Anillo del jugador controlado, discos de los compañeros y receptor al que iría el pase. */
     private fun markers(session: GameSession, me: Player, positions: Array<Vector3>) {
         val at = positions[me.index]
-        // Contorno oscuro bajo el amarillo: se lee igual sobre asfalto, pintura o tierra.
-        ring(at.x, at.z, 0.50f, 0.62f, ink(Palette.INK, 0.45f))
-        ring(at.x, at.z, 0.53f, 0.59f, ink(Palette.SUN_YELLOW, 1f))
+        // Aro negro con filos blancos: se lee igual sobre parqué claro que sobre la zona.
+        ring(at.x, at.z, 0.475f, 0.64f, ink(Palette.LINE, 0.95f))
+        ring(at.x, at.z, 0.50f, 0.615f, ink(RING_BLACK, 1f))
+        if (session.hasBall(me)) disc(at.x, at.z, 0.27f, ink(Palette.BALL, 0.92f))
         // Al cambiar de jugador una onda se cierra sobre él.
         val fresh = 1f - session.autoSwitch.sinceSwitch / SWITCH_FLASH
-        if (fresh > 0f) ring(at.x, at.z, 0.64f + 0.75f * fresh, 0.72f + 0.80f * fresh, ink(Palette.SUN_YELLOW, 0.85f * fresh))
+        if (fresh > 0f) ring(at.x, at.z, 0.64f + 0.75f * fresh, 0.72f + 0.80f * fresh, ink(RING_BLACK, 0.80f * fresh))
         fatigue(session, me, at)
-        // Punta que indica hacia dónde mira.
-        val fx = me.forward.x
-        val fz = me.forward.z
-        ink(Palette.SUN_YELLOW, 0.95f)
-        vertex(at.x + fx * 0.84f, RING_Y, at.z + fz * 0.84f, ink)
-        vertex(at.x + fx * 0.64f - fz * 0.13f, RING_Y, at.z + fz * 0.64f + fx * 0.13f, ink)
-        vertex(at.x + fx * 0.64f + fz * 0.13f, RING_Y, at.z + fz * 0.64f - fx * 0.13f, ink)
+        // Galones que indican hacia dónde mira: más, cuanto más corre.
+        val count = 1 + MathUtils.clamp((Vector2.len(me.vel.x, me.vel.z) / 2.2f).toInt(), 0, 2)
+        for (i in 0 until count) {
+            chevron(at, me, 0.74f + i * 0.17f, 0.155f, ink(RING_BLACK, 0.95f))
+            chevron(at, me, 0.765f + i * 0.17f, 0.105f, ink(Palette.LINE, 1f))
+        }
         val receiver = if (session.hasBall(me)) session.passes.targetFor(me) else null
         for (p in session.players) {
             if (p === me || p.team != 0 || !p.active) continue
             val q = positions[p.index]
             if (p === receiver) {
-                ring(q.x, q.z, 0.44f, 0.52f, ink(Palette.CORAL, 0.95f))
-                ring(q.x, q.z, 0.60f, 0.63f, ink(Palette.CORAL, 0.55f))
-            } else ring(q.x, q.z, 0.42f, 0.46f, ink(Palette.CORAL, 0.55f))
+                // Diana partida en cuatro: a quién iría el pase.
+                for (k in 0 until 4) {
+                    val t = MathUtils.PI2 * (k + 0.5f) / 4f
+                    sector(q.x, q.z, 0.425f, 0.615f, t - 0.60f, t + 0.60f, ink(RING_BLACK, 1f))
+                    sector(q.x, q.z, 0.450f, 0.590f, t - 0.55f, t + 0.55f, ink(Palette.LINE, 1f))
+                }
+            } else ring(q.x, q.z, 0.43f, 0.48f, ink(Palette.CORAL, 0.75f))
         }
     }
 
@@ -80,11 +85,53 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         if (left > 0.97f && !tired) return
         val shown = Math.round(FATIGUE_SIDES * left)
         for (i in 0 until FATIGUE_SIDES) {
-            ink(if (tired) Palette.BAD else Palette.IVORY, if (i < shown) 0.80f else 0.16f)
+            ink(if (tired) Palette.BAD else RING_BLACK, if (i < shown) 0.85f else 0.16f)
             // Centrado en la parte de abajo de la pantalla, delante de los pies.
             val t0 = MathUtils.PI * (0.75f - 0.5f * i / FATIGUE_SIDES)
             val t1 = MathUtils.PI * (0.75f - 0.5f * (i + 0.8f) / FATIGUE_SIDES)
             band(at.x, at.z, 0.70f, 0.76f, t1, t0)
+        }
+    }
+
+    /** Galón abierto de grosor [thick] cuya punta queda a [reach] más su anchura por delante del jugador. */
+    private fun chevron(at: Vector3, me: Player, reach: Float, thick: Float, color: Color) {
+        val fx = me.forward.x
+        val fz = me.forward.z
+        for (s in -1..1 step 2) {
+            val sx = -fz * s * CHEVRON
+            val sz = fx * s * CHEVRON
+            val near = reach - 0.11f
+            quad(
+                at.x + fx * reach, at.z + fz * reach, at.x + fx * (reach + thick), at.z + fz * (reach + thick),
+                at.x + fx * (near + thick) + sx, at.z + fz * (near + thick) + sz, at.x + fx * near + sx, at.z + fz * near + sz, color
+            )
+        }
+    }
+
+    private fun quad(ax: Float, az: Float, bx: Float, bz: Float, cx: Float, cz: Float, dx: Float, dz: Float, color: Color) {
+        vertex(ax, RING_Y, az, color)
+        vertex(bx, RING_Y, bz, color)
+        vertex(cx, RING_Y, cz, color)
+        vertex(ax, RING_Y, az, color)
+        vertex(cx, RING_Y, cz, color)
+        vertex(dx, RING_Y, dz, color)
+    }
+
+    private fun sector(x: Float, z: Float, r0: Float, r1: Float, from: Float, to: Float, color: Color) {
+        for (i in 0 until SECTOR_SIDES) {
+            val t0 = MathUtils.lerp(from, to, i / SECTOR_SIDES.toFloat())
+            val t1 = MathUtils.lerp(from, to, (i + 1) / SECTOR_SIDES.toFloat())
+            quad(x + cos(t0) * r0, z + sin(t0) * r0, x + cos(t0) * r1, z + sin(t0) * r1, x + cos(t1) * r1, z + sin(t1) * r1, x + cos(t1) * r0, z + sin(t1) * r0, color)
+        }
+    }
+
+    private fun disc(x: Float, z: Float, r: Float, color: Color) {
+        for (i in 0 until RING_SIDES) {
+            val t0 = MathUtils.PI2 * i / RING_SIDES
+            val t1 = MathUtils.PI2 * (i + 1) / RING_SIDES
+            vertex(x, RING_Y, z, color)
+            vertex(x + cos(t0) * r, RING_Y, z + sin(t0) * r, color)
+            vertex(x + cos(t1) * r, RING_Y, z + sin(t1) * r, color)
         }
     }
 
@@ -144,10 +191,9 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         arcGlow += ((if (on) 1f else 0f) - arcGlow) * (1f - exp(-dt * if (on) 6.3f else 3.7f))
         if (arcGlow < 0.02f) return
         arcBeat = (arcBeat + 3f * dt) % MathUtils.PI2
-        val alpha = arcGlow * (0.50f + 0.14f * sin(arcBeat))
-        val color = if (session.match.possession == 0) Palette.SUN_YELLOW else Palette.IVORY
+        val alpha = arcGlow * (0.74f + 0.20f * sin(arcBeat))
+        val color = if (session.match.possession == 0) Palette.CORAL else Palette.STEEL
         val line = Court.THREE_POINT_RADIUS - LINE_HALF
-        batch.luminous = true
         for (i in 0 until ARC_SIDES) {
             // De esquina a esquina, por dentro de la cancha.
             val t0 = MathUtils.lerp(ARC_FROM, MathUtils.PI - ARC_FROM, i / ARC_SIDES.toFloat())
@@ -156,7 +202,6 @@ class OverlayRenderer(private val batch: GlazeBatch) {
             strip(t0, t1, line - LINE_HALF, line + LINE_HALF, alpha, alpha, color)
             strip(t0, t1, line + LINE_HALF, line + ARC_SPREAD, alpha, 0f, color)
         }
-        batch.luminous = false
     }
 
     private fun strip(t0: Float, t1: Float, r0: Float, r1: Float, a0: Float, a1: Float, color: Color) {
@@ -173,7 +218,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
 
     /** Halos y charcos de luz de las farolas (mezcla aditiva). */
     private fun lamps(camera: Camera, theme: CourtTheme) {
-        val power = 0.45f + 0.75f * theme.stars
+        val power = 0.45f + 0.25f * theme.stars
         axisU.set(camera.direction).crs(camera.up).nor()
         axisV.set(axisU).crs(camera.direction).nor()
         for (x in CourtSculptor.LAMP_X) {
@@ -181,7 +226,7 @@ class OverlayRenderer(private val batch: GlazeBatch) {
             halo(0.45f, 0.75f * power)
             halo(1.7f, 0.30f * power)
             pool(x * 0.80f, 0.9f, 3.4f, 0.17f * power)
-            cone(camera, x * 0.80f, 0.9f, 0.13f * power)
+            cone(camera, x * 0.80f, 0.9f, 0.07f * power)
         }
     }
 
@@ -274,7 +319,12 @@ class OverlayRenderer(private val batch: GlazeBatch) {
         const val SHADOW_SIDES = 9
         private const val SWITCH_FLASH = 0.35f
         private const val FATIGUE_SIDES = 12
-        const val RING_SIDES = 20
+        const val RING_SIDES = 28
+        private const val SECTOR_SIDES = 5
+
+        /** Media anchura del galón, en metros. */
+        private const val CHEVRON = 0.19f
+        private val RING_BLACK = Color(0.04f, 0.045f, 0.06f, 1f)
         const val RING_Y = 0.024f
         const val HALO_SIDES = 9
         private const val ARC_SIDES = 28

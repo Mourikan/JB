@@ -19,21 +19,21 @@ import com.jb.hoops3v3.input.TouchControls
 import com.jb.hoops3v3.physics.Court
 import com.jb.hoops3v3.render.Palette
 import kotlin.math.ceil
+import kotlin.math.min
 
-/** Marcador minimalista, faltas, avisos breves y botones táctiles del partido. */
+/** Marcador de retransmisión, faltas, avisos breves y botones táctiles del partido. */
 class StreetHud(private val ui: UiCanvas) {
     private val meter = ShotMeterRenderer(ui)
 
     // Textos ya hechos: el marcador se dibuja en cada cuadro y no debe crear cadenas.
     private val numbers = Array(100) { it.toString() }
-    private val countdown = Array(6) { "TIRO $it" }
     private var goal = 0
     private var goalText = ""
     private fun number(n: Int) = if (n in numbers.indices) numbers[n] else n.toString()
     private fun goalText(target: Int): String {
         if (goal != target) {
             goal = target
-            goalText = "A $target PTS"
+            goalText = "A $target"
         }
         return goalText
     }
@@ -59,36 +59,49 @@ class StreetHud(private val ui: UiCanvas) {
 
     private fun scoreboard(session: GameSession, cx: Float, rivalColor: Color) {
         val match = session.match
-        val y = UiCanvas.HEIGHT - 76f
-        val half = 226f
-        val mid = y + 30f
-        ui.panel(cx - half, y, half * 2, 60f, 30f, Palette.INK, 0.72f)
-        ui.border(cx - half, y, half * 2, 60f, 30f, 1.5f, Palette.IVORY, 0.20f)
-        ui.text(number(match.score[0]), cx - 24f, mid, 48f, Palette.IVORY, 1f, Align.RIGHT)
-        ui.rect(cx - 9f, mid - 1.5f, 18f, 3f, Palette.IVORY, 0.45f)
-        ui.text(number(match.score[1]), cx + 24f, mid, 48f, Palette.IVORY, 1f, Align.LEFT)
-        for (team in 0..1) {
-            val x = cx + if (team == 0) -152f else 152f
-            val color = if (team == 0) Palette.CORAL else readable(rivalColor)
-            ui.text(if (team == 0) "TÚ" else "RIVAL", x, mid + 7f, 24f, color, 1f, Align.CENTER)
+        // Barra de retransmisión: equipo y tanteo, equipo y tanteo, meta y reloj de posesión. Mide la mitad del ancho de pantalla.
+        val width = MathUtils.clamp(ui.width * 0.49f, 600f, 800f)
+        val left = cx - width / 2f
+        val y = UiCanvas.HEIGHT - BAR_TOP - BAR
+        val mid = y + BAR / 2f
+        val team = width * 0.365f
+        val meta = width * 0.17f
+        val clock = width - 2f * team - meta
+        ui.rect(left - 2f, y - 2f, width + 4f, BAR + 4f, BAR_BLACK, 0.92f)
+        for (t in 0..1) {
+            val x = left + t * team
+            val color = if (t == 0) Palette.CORAL else rivalColor
+            barInk.set(color).lerp(BAR_BLACK, 0.38f)
+            ui.rect(x, y, team - 3f, BAR, barInk, 0.96f)
+            // La casilla del tanteo, un punto más oscura.
+            barInk.lerp(BAR_BLACK, 0.45f)
+            ui.rect(x + team * 0.68f, y, team * 0.32f - 3f, BAR, barInk, 0.96f)
+            // Balón: quién ataca.
+            if (match.possession == t && match.phase != Phase.OVER) ui.circle(x + 15f, mid, 5.5f, Palette.SUN_YELLOW, 1f)
+            ui.text(if (t == 0) "TÚ" else "RIVAL", x + 30f, mid + 5f, 27f, Palette.LINE, 1f, Align.LEFT)
+            ui.text(number(match.score[t]), x + team * 0.84f - 1f, mid, 38f, Palette.LINE, 1f, Align.CENTER)
             // Faltas del equipo hacia el bonus: cuatro rayas que se encienden.
-            val fouls = session.balance.teamFouls[team]
+            val fouls = session.balance.teamFouls[t]
             for (i in 0 until AntiExploitBalancer.BONUS_FOULS) {
                 val on = i < fouls
-                ui.rect(x - PIP_ROW / 2f + i * (PIP + PIP_GAP), y + 11f, PIP, 4f, if (on) color else Palette.IVORY, if (on) 1f else 0.22f)
+                ui.rect(x + 31f + i * (PIP + PIP_GAP), y + 5f, PIP, 4f, if (on) Palette.SUN_YELLOW else Palette.LINE, if (on) 1f else 0.28f)
             }
             // Con el otro equipo cargado, la próxima intencional vale un punto y el balón.
-            if (session.balance.inBonus(1 - team)) tag("BONUS", x, y - 14f, Palette.SUN_YELLOW, Palette.INK)
-            // Balón: quién ataca.
-            if (match.possession == team && match.phase != Phase.OVER) ui.circle(cx + if (team == 0) -206f else 206f, mid, 5f, Palette.SUN_YELLOW, 1f)
+            if (session.balance.inBonus(1 - t)) tag("BONUS", x + team / 2f, y - 16f, Palette.SUN_YELLOW, Palette.INK)
         }
+        val goalX = left + 2f * team
+        ui.rect(goalX, y, meta - 3f, BAR, PLATE, 0.96f)
+        ui.text(goalText(match.target), goalX + meta / 2f - 1f, mid, 22f, BAR_BLACK, 1f, Align.CENTER, maxWidth = meta - 14f)
+        // Reloj de posesión: rojo apagado, y encendido en los cinco últimos segundos.
+        val clockX = goalX + meta
         val urgent = match.phase == Phase.LIVE_PLAY && match.shotClock < 5f
-        if (urgent) tag(countdown[ceil(match.shotClock).toInt().coerceIn(0, 5)], cx, y - 14f, Palette.BAD, Palette.IVORY)
-        else tag(if (match.exact) "A 21 EXACTOS" else goalText(match.target), cx, y - 14f, Palette.INK, Palette.IVORY)
+        ui.rect(clockX, y, clock, BAR, if (urgent) CLOCK_HOT else CLOCK_RED, 0.98f)
+        if (match.phase != Phase.OVER) ui.text(number(ceil(match.shotClock).toInt().coerceAtLeast(0)), clockX + clock / 2f, mid, 36f, if (urgent) Palette.LINE else CLOCK_INK, 1f, Align.CENTER)
+        if (match.exact) tag("A 21 EXACTOS", goalX + meta / 2f, y - 16f, Palette.INK, Palette.IVORY)
         // Las faltas propias solo aparecen cuando de verdad importan.
         val me = session.controlled ?: return
         if (me.fouls >= FoulSystem.LIMIT - 2 && match.phase != Phase.OVER) {
-            tag(if (me.fouls >= FoulSystem.LIMIT - 1) "4 FALTAS: ¡CUIDADO!" else "3 FALTAS", cx, y - 42f, if (me.fouls >= FoulSystem.LIMIT - 1) Palette.BAD else Palette.INK, Palette.IVORY)
+            tag(if (me.fouls >= FoulSystem.LIMIT - 1) "4 FALTAS: ¡CUIDADO!" else "3 FALTAS", cx, y - 44f, if (me.fouls >= FoulSystem.LIMIT - 1) Palette.BAD else Palette.INK, Palette.IVORY)
         }
     }
 
@@ -99,12 +112,7 @@ class StreetHud(private val ui: UiCanvas) {
         ui.text(text, x, y, 16f, ink, 0.95f, Align.CENTER)
     }
 
-    /** Los colores casi negros de algunos rivales se aclaran para leerse sobre el panel oscuro. */
-    private val readableInk = Color()
-    private fun readable(c: Color): Color {
-        val light = 0.30f * c.r + 0.59f * c.g + 0.11f * c.b
-        return if (light > 0.50f) c else readableInk.set(c).lerp(Color.WHITE, 0.90f * (0.68f - light))
-    }
+    private val barInk = Color()
 
     private fun notices(session: GameSession, cx: Float) {
         val feedback = session.feedback
@@ -122,6 +130,11 @@ class StreetHud(private val ui: UiCanvas) {
             val y = if (rule) 560f else 112f
             val size = (if (rule) 40f else 38f) * pop
             val room = ui.width * if (rule) 0.7f else 0.46f
+            if (!rule) {
+                // Placa oscura: el parqué claro se come las letras.
+                val wide = min(ui.measure(feedback.text, size), room) + 52f
+                ui.panel(cx - wide / 2f, y - 29f, wide, 58f, 10f, BAR_BLACK, 0.66f * alpha)
+            }
             ui.text(feedback.text, cx + 2.5f, y - 2.5f, size, Palette.INK, (if (rule) 0.9f else 0.6f) * alpha, Align.CENTER, maxWidth = room)
             ui.text(feedback.text, cx, y, size, tone, alpha, Align.CENTER, maxWidth = room)
         }
@@ -140,13 +153,13 @@ class StreetHud(private val ui: UiCanvas) {
     private fun controls(session: GameSession, c: TouchControls) {
         val k = c.size
         if (c.stickActive) {
-            ui.circle(c.stickOrigin.x, c.stickOrigin.y, c.stickRadius, Palette.INK, 0.20f)
+            ui.circle(c.stickOrigin.x, c.stickOrigin.y, c.stickRadius, Palette.INK, 0.30f)
             ui.ring(c.stickOrigin.x, c.stickOrigin.y, c.stickRadius, 4f * k, Palette.IVORY, 0.6f)
             ui.circle(c.stickKnob.x, c.stickKnob.y, 40f * k, Palette.IVORY, 0.85f)
         } else {
-            ui.circle(c.stickHome.x, c.stickHome.y, c.stickRadius, Palette.INK, 0.16f)
-            ui.ring(c.stickHome.x, c.stickHome.y, c.stickRadius, 3f * k, Palette.IVORY, 0.32f)
-            ui.circle(c.stickHome.x, c.stickHome.y, 36f * k, Palette.IVORY, 0.32f)
+            ui.circle(c.stickHome.x, c.stickHome.y, c.stickRadius, Palette.INK, 0.26f)
+            ui.ring(c.stickHome.x, c.stickHome.y, c.stickRadius, 3f * k, Palette.IVORY, 0.55f)
+            ui.circle(c.stickHome.x, c.stickHome.y, 36f * k, Palette.IVORY, 0.50f)
         }
 
         val me = session.controlled ?: return
@@ -273,7 +286,15 @@ class StreetHud(private val ui: UiCanvas) {
         /** Raya de falta de equipo: ancho y separación. */
         const val PIP = 15f
         const val PIP_GAP = 4f
-        const val PIP_ROW = AntiExploitBalancer.BONUS_FOULS * (PIP + PIP_GAP) - PIP_GAP
+
+        /** Alto de la barra del marcador y margen superior, sobre 720. */
+        const val BAR = 46f
+        const val BAR_TOP = 18f
+        val BAR_BLACK = Color(0.03f, 0.03f, 0.045f, 1f)
+        val PLATE = Color(0.83f, 0.86f, 0.91f, 1f)
+        val CLOCK_RED = Color(0.47f, 0.01f, 0.02f, 1f)
+        val CLOCK_HOT = Color(0.90f, 0.06f, 0.08f, 1f)
+        val CLOCK_INK = Color(1f, 0.30f, 0.25f, 1f)
 
         /** Latido del AJUSTE, en radianes por segundo. */
         const val ADJUST_BEAT = 17f

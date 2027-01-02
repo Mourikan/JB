@@ -10,3 +10,5 @@ local.properties
 # Generado por :android:copyAndroidNatives
 android/libs/
 __pycache__/
+# Capturas de referencia externas
+ref_screens/

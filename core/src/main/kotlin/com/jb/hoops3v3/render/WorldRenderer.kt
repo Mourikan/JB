@@ -60,7 +60,7 @@ class WorldRenderer : Disposable {
     /** Sucesos del último cuadro, para el sonido. */
     val cues get() = watcher.cues
 
-    /** Sol bajo que cubre toda la media cancha. */
+    /** Foco alto y algo adelantado que cubre toda la media cancha: sombras cortas bajo los pies. */
     private val sun = SunShadow(SHADOW_SIZE, 21f, 48f).apply {
         set(SUN_TINT, Vector3(SHADOW_CENTER).sub(SUN_POSITION).nor())
         setCenter(SHADOW_CENTER)
@@ -276,11 +276,11 @@ class WorldRenderer : Disposable {
     private companion object {
         const val SHADOW_SIZE = 1024
         val SUN_TINT: Color = Color(1f, 0.94f, 0.85f, 1f)
-        val LAVENDER: Color = Color(0.74f, 0.69f, 0.88f, 1f)
+        val LAVENDER: Color = Color(0.70f, 0.64f, 0.62f, 1f)
         val SUNLIGHT: Color = Color(1.09f, 1.02f, 0.94f, 1f)
         val HOME_NUMBERS = intArrayOf(23, 7, 34)
         val RIVAL_NUMBERS = intArrayOf(10, 3, 91)
-        val SUN_POSITION = Vector3(12f, 16f, 10f)
+        val SUN_POSITION = Vector3(4.5f, 18f, 9.5f)
         val SHADOW_CENTER = Vector3(0f, 0f, 4.6f)
     }
 }

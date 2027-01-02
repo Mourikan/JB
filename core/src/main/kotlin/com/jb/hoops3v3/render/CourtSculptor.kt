@@ -31,12 +31,12 @@ class CourtSculptor(private val theme: CourtTheme) {
 
     private fun backdrop(out: FlatGeometry) {
         out.lit(theme.apron) { floorRect(-70f, -75f, 70f, 40f, -0.02f) }
+            .lit(Color(theme.paintA).lerp(Palette.INK, 0.25f)) { support() }
             .lit(Palette.STEEL) {
-                support()
                 fence(Court.FENCE_BACK_Z)
                 for (x in LAMP_X) lampPost(x)
             }
-            .lit(Palette.IVORY) {
+            .lit(Palette.LINE) {
                 boardFrame()
                 beam(0f, WALL_HEIGHT + 0.05f, WALL_Z - 0.12f, WALL_WIDTH + 0.2f, 0.10f, 0.34f)
             }

@@ -8,11 +8,11 @@ object Palette {
     val INK: Color = Color.valueOf("1B1730")
     val CORAL: Color = Color.valueOf("FF6B4A")
     val SUN_YELLOW: Color = Color.valueOf("FFC93C")
-    val RIM: Color = Color.valueOf("FF5722")
+    val RIM: Color = Color.valueOf("E8492B")
     val STEEL: Color = Color.valueOf("5A6180")
     val CONCRETE: Color = Color.valueOf("8D8FA6")
     val LAMP: Color = Color.valueOf("FFE2A8")
-    val BALL: Color = Color.valueOf("F07F2E")
+    val BALL: Color = Color.valueOf("C26A35")
     val BALL_SEAM: Color = Color.valueOf("3A2018")
     val GLASS: Color = Color.valueOf("CFE2F2")
     val GOOD: Color = Color.valueOf("7BE08F")
@@ -21,5 +21,7 @@ object Palette {
     val WOOD: Color = Color.valueOf("C98A58")
 
     val SUN = Color(1f, 1f, 1f, 1f)
-    const val SHADOW_ALPHA = 0.42f
+    /** Líneas de la cancha y marco del tablero. */
+    val LINE: Color = Color.valueOf("FFFAF4")
+    const val SHADOW_ALPHA = 0.46f
 }

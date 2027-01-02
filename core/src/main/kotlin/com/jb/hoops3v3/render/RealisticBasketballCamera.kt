@@ -9,13 +9,12 @@ import com.jb.hoops3v3.gameplay.GameSession
 import com.jb.hoops3v3.gameplay.Phase
 import com.jb.hoops3v3.physics.Court
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Cámara de retransmisión: desde detrás del perímetro, alta y mirando a canasta, con los seis jugadores, el balón y el aro
- * siempre dentro. La lente no cambia nunca: se acerca o se aleja sobre raíles, despacio y sin cortes. Un mate o el punto final la empujan
+ * Cámara de retransmisión: detrás del balón, a 3,7 m de altura y siempre de cara al aro, que queda centrado en el cuarto superior del
+ * cuadro. Los seis jugadores y el balón caben siempre. Ni la lente ni la inclinación cambian: se acerca o se aleja despacio y sin cortes. Un mate o el punto final la empujan
  * unos centímetros hacia el aro, siempre dentro del margen de seguridad.
  */
 class RealisticBasketballCamera {
@@ -24,7 +23,7 @@ class RealisticBasketballCamera {
         far = 110f
     }
 
-    /** x: panorámica; y: metros de raíl; z: punto del suelo al que mira, de lado. */
+    /** x: giro alrededor de la canasta; y: distancia a ella. */
     private val rail = SpringVector(3.0f, 1f)
     private val wanted = Vector3()
     private val position = SpringVector(4.6f, 0.95f)
@@ -101,61 +100,48 @@ class RealisticBasketballCamera {
         if (orbiting) started = false
         orbiting = false
         camera.fieldOfView = LENS
-        // Panorámica muy corta hacia el lado del balón: el stick sigue significando siempre lo mismo.
-        val pan = MathUtils.clamp(ballPos.x * PAN, -MAX_PAN, MAX_PAN)
+        // Se coloca detrás del balón y mira siempre al aro; bajo canasta vuelve al eje.
+        val depth = MathUtils.clamp(ballPos.z / PAN_DEPTH, 0f, 1f)
+        val pan = MathUtils.clamp(ballPos.x * PAN * depth, -MAX_PAN, MAX_PAN)
         val half = MathUtils.sinDeg(LENS / 2f) / MathUtils.cosDeg(LENS / 2f)
         val wide = half * camera.viewportWidth / camera.viewportHeight
-        // Ejes de la vista: la inclinación es fija, así que lo que falta por encuadrar se resuelve alejándose.
         val sin = MathUtils.sin(pan)
         val cos = MathUtils.cos(pan)
-        var left = Float.MAX_VALUE
-        var right = -Float.MAX_VALUE
-        for (p in session.players) if (p.active) {
-            val at = positions[p.index]
-            val x = across(at.x + p.vel.x * LOOK_AHEAD, at.z + p.vel.z * LOOK_AHEAD, sin, cos)
-            left = min(left, x)
-            right = max(right, x)
-        }
-        val ball = across(ballPos.x, ballPos.z, sin, cos)
-        left = min(left, ball)
-        right = max(right, ball)
-        val middle = MathUtils.lerp((left + right) / 2f, ball, BALL_WEIGHT)
         var reach = NEAREST
         for (p in session.players) if (p.active) {
             val at = positions[p.index]
-            reach = max(reach, need(at.x + p.vel.x * LOOK_AHEAD, 0f, at.z + max(p.vel.z, 0f) * LOOK_AHEAD, middle, sin, cos, wide, half))
-            reach = max(reach, need(at.x, PLAYER_TOP + at.y, at.z, middle, sin, cos, wide, half))
+            val x = at.x + p.vel.x * LOOK_AHEAD
+            val z = at.z + max(p.vel.z, 0f) * LOOK_AHEAD
+            reach = max(reach, need(x, 0f, z, sin, cos, wide, half))
+            reach = max(reach, need(x, PLAYER_TOP + at.y, z, sin, cos, wide, half))
         }
-        reach = max(reach, need(ballPos.x, min(ballPos.y, HIGHEST), ballPos.z, middle, sin, cos, wide, half))
-        reach = max(reach, need(Court.HOOP_X, HOOP_TOP, Court.HOOP_Z, middle, sin, cos, wide, half))
-        wanted.set(pan, min(reach + SPARE, FARTHEST), middle)
+        reach = max(reach, need(ballPos.x, min(ballPos.y, HIGHEST), ballPos.z, sin, cos, wide, half))
+        wanted.set(pan, min(reach + SPARE, FARTHEST), 0f)
         if (started) rail.step(dt, wanted) else {
             started = true
             rail.snap(wanted)
         }
         val s = MathUtils.sin(rail.value.x)
         val c = MathUtils.cos(rail.value.x)
-        // El eje horizontal de la vista es (-sin, -cos); su derecha, (cos, -sin).
-        point.set(rail.value.z * c, AIM_Y, AIM_Z - rail.value.z * s)
         recoil(dt, session.match.phase == Phase.OVER)
         val back = rail.value.y - push - close
-        wantedPosition.set(point.x + s * back * COS_TILT, point.y + back * SIN_TILT, point.z + c * back * COS_TILT)
+        wantedPosition.set(Court.HOOP_X + s * back, EYE_Y, Court.HOOP_Z + c * back)
+        point.set(-s * COS_TILT, -SIN_TILT, -c * COS_TILT).add(wantedPosition)
         look(wantedPosition, point)
     }
 
-    /** Coordenada horizontal en pantalla de un punto del suelo, en metros desde el eje de la canasta. */
-    private fun across(x: Float, z: Float, sin: Float, cos: Float) = x * cos - (z - AIM_Z) * sin
-
-    /** Metros de raíl con los que un punto entra justo en la zona segura del cuadro. */
-    private fun need(x: Float, y: Float, z: Float, middle: Float, sin: Float, cos: Float, wide: Float, half: Float): Float {
-        val side = across(x, z, sin, cos) - middle
-        val ahead = -(x * sin + (z - AIM_Z) * cos)
-        val up = y - AIM_Y
-        // Profundidad y altura respecto a la mira, ya con la inclinación.
-        val depth = ahead * COS_TILT - up * SIN_TILT
-        val lift = ahead * SIN_TILT + up * COS_TILT
-        val vertical = if (lift > 0f) lift / (half * SAFE_TOP) else -lift / (half * SAFE_BOTTOM)
-        return max(abs(side) / (wide * SAFE_X), vertical) - depth
+    /** Distancia a la canasta, medida en el suelo, con la que un punto entra justo en la zona segura del cuadro. */
+    private fun need(x: Float, y: Float, z: Float, sin: Float, cos: Float, wide: Float, half: Float): Float {
+        val dx = x - Court.HOOP_X
+        val dz = z - Court.HOOP_Z
+        val side = abs(dx * cos - dz * sin)
+        val up = y - EYE_Y
+        val across = (side / (wide * SAFE_X) + up * SIN_TILT) / COS_TILT
+        val low = half * SAFE_BOTTOM
+        val high = half * SAFE_TOP
+        val vertical = if (up > 0f) up * (COS_TILT + SIN_TILT * high) / (COS_TILT * high - SIN_TILT)
+        else -up * (COS_TILT - SIN_TILT * low) / (SIN_TILT + COS_TILT * low)
+        return max(across, vertical) + dx * sin + dz * cos
     }
 
     private fun look(from: Vector3, at: Vector3) {
@@ -176,31 +162,31 @@ class RealisticBasketballCamera {
 
     private companion object {
         /** Lente fija del partido y de los menús, en grados verticales. */
-        const val LENS = 36f
+        const val LENS = 42.5f
         const val MENU_LENS = 50f
 
-        /** Inclinación hacia abajo: 21 grados. */
-        const val TILT = 21f
+        /** Inclinación hacia abajo y altura del objetivo: con ambas fijas el aro no se mueve de su sitio en el cuadro. */
+        const val TILT = 12.7f
+        const val EYE_Y = 3.7f
         val SIN_TILT = MathUtils.sinDeg(TILT)
         val COS_TILT = MathUtils.cosDeg(TILT)
 
-        /** Punto al que apunta cuando nadie tira del encuadre: por delante de la bombilla. */
-        const val AIM_Y = 1.75f
-        const val AIM_Z = 4.6f
-        const val NEAREST = 9.5f
-        const val FARTHEST = 19f
-        const val SPARE = 0.6f
-        const val PAN = 0.022f
-        const val MAX_PAN = 0.15f
-        const val BALL_WEIGHT = 0.12f
-        const val LOOK_AHEAD = 0.45f
+        /** Distancia a la canasta. */
+        const val NEAREST = 13.6f
+        const val FARTHEST = 23f
+        const val SPARE = 0.35f
+
+        /** Giro por metro de balón descentrado, tope (10 grados) y profundidad a la que se aplica entero. */
+        const val PAN = 0.029f
+        const val MAX_PAN = 0.175f
+        const val PAN_DEPTH = 6f
+        const val LOOK_AHEAD = 0.40f
 
         /** Fracción del cuadro en la que tiene que caber todo: arriba manda el marcador; abajo, los pies. */
         const val SAFE_X = 0.90f
-        const val SAFE_TOP = 0.76f
+        const val SAFE_TOP = 0.78f
         const val SAFE_BOTTOM = 0.84f
         const val PLAYER_TOP = 1.95f
-        const val HOOP_TOP = 3.75f
 
         /** Empujón: arranque en m/s, muelle y tope. Queda por debajo de [SPARE]: nadie se sale. */
         const val KICK = 5.2f
